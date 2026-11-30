@@ -233,9 +233,6 @@ def _build_snapshot() -> dict:
                 "phase": int(getattr(c, "afov_phase", 0)),
                 "anchor": {"x": int(getattr(c, "afov_anchor_x", fcx)) + offset_x,
                            "y": int(getattr(c, "afov_anchor_y", fcy)) + offset_y},
-                "pred": ({"x": int(getattr(c, "afov_pred_x", fcx)) + offset_x,
-                          "y": int(getattr(c, "afov_pred_y", fcy)) + offset_y}
-                         if getattr(c, "afov_predict_enabled", False) else None),
             }
         except (TypeError, ValueError):
             fov_center_pt = afov = None

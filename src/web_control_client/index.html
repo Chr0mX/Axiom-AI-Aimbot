@@ -2,7 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0e1022">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Axiom">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <title>Axiom Web Control</title>
   <script>
     /* Interface style (Instrument / Studio) before first paint, so the page
@@ -12,30 +21,68 @@
       try { ui = localStorage.getItem("axiom_ui_style") || ui; } catch (e) {}
       if (ui !== "instrument" && ui !== "studio") ui = "studio";
       document.documentElement.setAttribute("data-ui", ui);
+      /* Colour theme + accent + motion, also before first paint (app.js owns changing them). */
+      var theme = "dark", accent = "", motion = "";
+      try {
+        theme = localStorage.getItem("axiom_theme") || theme;
+        accent = localStorage.getItem("axiom_accent") || "";
+        motion = localStorage.getItem("axiom_motion") || "";
+      } catch (e) {}
+      if (theme !== "light" && theme !== "dark") theme = "dark";
+      var reduce = !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+      document.documentElement.setAttribute("data-theme", theme);
+      document.documentElement.setAttribute("data-motion", (motion === "off" || (motion !== "on" && reduce)) ? "off" : "on");
+      if (/^#[0-9a-fA-F]{6}$/.test(accent)) {
+        var r = parseInt(accent.substr(1, 2), 16), g = parseInt(accent.substr(3, 2), 16), b = parseInt(accent.substr(5, 2), 16);
+        var st = document.documentElement.style;
+        st.setProperty("--accent", accent.toLowerCase());
+        st.setProperty("--accent-rgb", r + ", " + g + ", " + b);
+        st.setProperty("--on-accent", (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.62 ? "#14141c" : "#ffffff");
+        document.documentElement.setAttribute("data-accent", "custom");
+      }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=19">
+  <link rel="stylesheet" href="styles.css?v=27">
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-model" viewBox="0 0 24 24"><path d="M12 2.5 3.5 7v10L12 21.5 20.5 17V7L12 2.5Z M3.5 7 12 11.5 20.5 7 M12 11.5v10"/></symbol>
+      <symbol id="i-capture" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+      <symbol id="i-inference" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2-3 2M12.5 15H17"/></symbol>
+      <symbol id="i-aim" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.2"/></symbol>
+      <symbol id="i-trigger" viewBox="0 0 24 24"><path d="M13 2 5 13.5h6L10 22l9-12h-6z"/></symbol>
+      <symbol id="i-keys" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 3v6"/></symbol>
+      <symbol id="i-visuals" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-configs" viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5zM8 3v6h7V3M8 21v-7h8v7"/></symbol>
+      <symbol id="i-convert" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4.5L20 15M20 20v-5h-5"/></symbol>
+      <symbol id="i-other" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></symbol>
+    </defs>
+  </svg>
   <div class="app">
     <div class="topbar">
       <div class="wordmark">AXIOM<span>·</span> <span class="sub">Web Control</span></div>
       <div class="tabs" role="tablist" aria-label="Settings sections">
-        <button class="tab active" data-tab="model" role="tab" id="tab-model" aria-selected="true" aria-controls="panel-model" tabindex="0">Model</button>
-        <button class="tab" data-tab="capture" role="tab" id="tab-capture" aria-selected="false" aria-controls="panel-capture" tabindex="-1">Capture</button>
-        <button class="tab" data-tab="inference" role="tab" id="tab-inference" aria-selected="false" aria-controls="panel-inference" tabindex="-1">Inference</button>
-        <button class="tab" data-tab="aim" role="tab" id="tab-aim" aria-selected="false" aria-controls="panel-aim" tabindex="-1">Aim</button>
-        <button class="tab" data-tab="trigger" role="tab" id="tab-trigger" aria-selected="false" aria-controls="panel-trigger" tabindex="-1">Trigger</button>
-        <button class="tab" data-tab="keys" role="tab" id="tab-keys" aria-selected="false" aria-controls="panel-keys" tabindex="-1">Keys &amp; HW</button>
-        <button class="tab" data-tab="visuals" role="tab" id="tab-visuals" aria-selected="false" aria-controls="panel-visuals" tabindex="-1">Visuals</button>
-        <button class="tab" data-tab="configs" role="tab" id="tab-configs" aria-selected="false" aria-controls="panel-configs" tabindex="-1">Configs</button>
-        <button class="tab" data-tab="convert" role="tab" id="tab-convert" aria-selected="false" aria-controls="panel-convert" tabindex="-1">Convert</button>
-        <button class="tab" data-tab="other" role="tab" id="tab-other" aria-selected="false" aria-controls="panel-other" tabindex="-1">Other</button>
+        <span class="tab-capsule" aria-hidden="true"></span>
+        <button class="tab active" data-tab="model" role="tab" id="tab-model" aria-selected="true" aria-controls="panel-model" tabindex="0"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-model"/></svg><span class="tab-label">Model</span></button>
+        <button class="tab" data-tab="capture" role="tab" id="tab-capture" aria-selected="false" aria-controls="panel-capture" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-capture"/></svg><span class="tab-label">Capture</span></button>
+        <button class="tab" data-tab="inference" role="tab" id="tab-inference" aria-selected="false" aria-controls="panel-inference" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-inference"/></svg><span class="tab-label">Inference</span></button>
+        <button class="tab" data-tab="aim" role="tab" id="tab-aim" aria-selected="false" aria-controls="panel-aim" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-aim"/></svg><span class="tab-label">Aim</span></button>
+        <button class="tab" data-tab="trigger" role="tab" id="tab-trigger" aria-selected="false" aria-controls="panel-trigger" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-trigger"/></svg><span class="tab-label">Trigger</span></button>
+        <button class="tab" data-tab="keys" role="tab" id="tab-keys" aria-selected="false" aria-controls="panel-keys" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-keys"/></svg><span class="tab-label">Keys &amp; HW</span></button>
+        <button class="tab" data-tab="visuals" role="tab" id="tab-visuals" aria-selected="false" aria-controls="panel-visuals" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-visuals"/></svg><span class="tab-label">Visuals</span></button>
+        <button class="tab" data-tab="configs" role="tab" id="tab-configs" aria-selected="false" aria-controls="panel-configs" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-configs"/></svg><span class="tab-label">Configs</span></button>
+        <button class="tab" data-tab="convert" role="tab" id="tab-convert" aria-selected="false" aria-controls="panel-convert" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-convert"/></svg><span class="tab-label">Convert</span></button>
+        <button class="tab" data-tab="other" role="tab" id="tab-other" aria-selected="false" aria-controls="panel-other" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-other"/></svg><span class="tab-label">Other</span></button>
       </div>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch between dark and light theme" title="Dark / light"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg></button>
       <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-expanded="true" aria-controls="sidebar">Status</button>
       <div id="status" class="disconnected" role="status" aria-live="polite">connecting…</div>
     </div>
 
+    <div id="scroll-root">
     <div class="content">
       <div class="sidebar" id="sidebar">
         <div class="sidebar-section">
@@ -46,6 +93,19 @@
             <button id="token-show" type="button" title="Show/hide token" aria-label="Show or hide token" aria-pressed="false">👁</button>
           </div>
           <div class="hint">Find or regenerate this under the app's <b>Other</b> page → <b>Remote Control</b>. Stored only in this browser.</div>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="card-title">View</div>
+          <div class="field-card sidebar-switch">
+            <div class="field-info">
+              <div class="field-title">Show advanced settings</div>
+              <div class="field-desc">Also show fine-tuning options. Hidden options keep their values. Same switch as in the app.</div>
+            </div>
+            <div class="field-control">
+              <label class="switch"><input type="checkbox" id="adv-toggle" aria-label="Show advanced settings"><span class="slider"></span></label>
+            </div>
+          </div>
         </div>
 
         <div class="sidebar-section">
@@ -96,24 +156,24 @@
           <div class="card-title">Quick Presets</div>
           <div class="field-group">
             <div class="row">
-              <select id="preset-slot-0" data-slot="0"><option value="">— unassigned —</option></select>
-              <button id="preset-slot-load-0" data-slot="0" disabled>Load</button>
+              <select id="preset-slot-0" data-slot="0" aria-label="Quick preset 1"><option value="">— unassigned —</option></select>
+              <button id="preset-slot-load-0" data-slot="0" aria-label="Load quick preset 1" disabled>Load</button>
             </div>
             <div class="row">
-              <select id="preset-slot-1" data-slot="1"><option value="">— unassigned —</option></select>
-              <button id="preset-slot-load-1" data-slot="1" disabled>Load</button>
+              <select id="preset-slot-1" data-slot="1" aria-label="Quick preset 2"><option value="">— unassigned —</option></select>
+              <button id="preset-slot-load-1" data-slot="1" aria-label="Load quick preset 2" disabled>Load</button>
             </div>
             <div class="row">
-              <select id="preset-slot-2" data-slot="2"><option value="">— unassigned —</option></select>
-              <button id="preset-slot-load-2" data-slot="2" disabled>Load</button>
+              <select id="preset-slot-2" data-slot="2" aria-label="Quick preset 3"><option value="">— unassigned —</option></select>
+              <button id="preset-slot-load-2" data-slot="2" aria-label="Load quick preset 3" disabled>Load</button>
             </div>
             <div class="row">
-              <select id="preset-slot-3" data-slot="3"><option value="">— unassigned —</option></select>
-              <button id="preset-slot-load-3" data-slot="3" disabled>Load</button>
+              <select id="preset-slot-3" data-slot="3" aria-label="Quick preset 4"><option value="">— unassigned —</option></select>
+              <button id="preset-slot-load-3" data-slot="3" aria-label="Load quick preset 4" disabled>Load</button>
             </div>
             <div class="row">
-              <select id="preset-slot-4" data-slot="4"><option value="">— unassigned —</option></select>
-              <button id="preset-slot-load-4" data-slot="4" disabled>Load</button>
+              <select id="preset-slot-4" data-slot="4" aria-label="Quick preset 5"><option value="">— unassigned —</option></select>
+              <button id="preset-slot-load-4" data-slot="4" aria-label="Load quick preset 5" disabled>Load</button>
             </div>
           </div>
           <div class="hint">Pick a preset per slot, then <b>Load</b> for an instant swap — no confirmation prompt.</div>
@@ -126,14 +186,14 @@
 
           <div class="deck" data-label="Active model">
           <div class="field-group">
-            <input type="text" id="model-search-input" placeholder="Search models…">
+            <input type="text" id="model-search-input" placeholder="Search models…" aria-label="Search models">
             <div class="row model-select-row">
-              <select id="model-select"></select>
+              <select id="model-select" aria-label="Model"></select>
               <select id="model-precision-select" title="TensorRT precision for this model">
                 <option value="fp32">FP32</option>
                 <option value="fp16">FP16</option>
               </select>
-              <select id="backend-select">
+              <select id="backend-select" aria-label="Inference backend">
                 <option value="auto">Auto</option>
                 <option value="tensorrt">TensorRT</option>
                 <option value="directml">DirectML</option>
@@ -143,6 +203,7 @@
               <button id="model-refresh-btn" type="button" title="Reload Model/ listing">Refresh</button>
             </div>
             <div class="hint" id="model-switch-reason"></div>
+            <div class="hint" id="model-pending-hint" hidden>Selection changed — click Switch to apply it.</div>
             <div class="hint" id="model-empty-hint" hidden>No .onnx files found in Model/. Drop models there on the host machine, then click Refresh.</div>
             <div class="hint" id="model-cache-legend" hidden></div>
           </div>
@@ -155,14 +216,14 @@
 
           <div class="modules">
           <section class="module">
-            <div class="field-group-title module-title-only">Model Details</div>
+            <div class="field-group-title">Model Details</div>
           <div class="field-card stacked">
             <div class="field-title">Model Info</div>
             <div class="field-readonly" id="model-info-text">—</div>
           </div>
 
           <div class="field-card stacked">
-            <div class="row" style="justify-content: space-between;">
+            <div class="row row-split">
               <div class="field-title">Model Notes</div>
               <button id="model-notes-edit-btn">Edit</button>
             </div>
@@ -180,7 +241,7 @@
           </div>
           </section>
 
-          <section class="module">
+          <section class="module hidden" id="model-hud-module">
           <div class="field-group-title">Model HUD Settings</div>
           <div class="field-group">
             <div class="field-card">
@@ -267,7 +328,7 @@
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">UVC Capture Method</div>
-                <div class="field-desc">msmf recommended for 1080p60 on Windows 10/11. 'dshow' unlocks the DirectShow Version and FFmpeg options below.</div>
+                <div class="field-desc">msmf recommended for 1080p60 on Windows 10/11. 'dshow' unlocks the DirectShow Engine option below.</div>
               </div>
               <div class="field-control">
                 <select id="cap-uvc_capture_method" data-key="uvc_capture_method" data-type="choice">
@@ -277,28 +338,17 @@
                 </select>
               </div>
             </div>
-            <div class="field-card" id="cap-uvc-dshow-v2-card">
+            <div class="field-card" id="cap-uvc-engine-card">
               <div class="field-info">
-                <div class="field-title">Use Native DirectShow DLL (V2)</div>
-                <div class="field-desc">Off = OpenCV's DirectShow wrapper (V1). On = the native directshow_capture.dll — owns the capture graph directly for lower, OBS-like latency.</div>
+                <div class="field-title">DirectShow Engine</div>
+                <div class="field-desc">OpenCV: the standard wrapper. Native DLL: directshow_capture.dll owns the capture graph for lower, OBS-like latency (MJPEG and NV12 only). FFmpeg: an external ffmpeg.exe subprocess.</div>
               </div>
               <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="cap-uvc_dshow_backend" data-key="uvc_dshow_backend" data-type="dshow-toggle">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card" id="cap-uvc-ffmpeg-enabled-card">
-              <div class="field-info">
-                <div class="field-title">Use FFmpeg Subprocess</div>
-                <div class="field-desc">Captures via an external ffmpeg.exe process instead of OpenCV.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="cap-uvc_ffmpeg_enabled" data-key="uvc_ffmpeg_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
+                <select id="cap-uvc_engine" data-key="uvc_engine" data-advanced="1" data-type="choice">
+                  <option value="opencv">OpenCV (default)</option>
+                  <option value="native">Native DLL (v2)</option>
+                  <option value="ffmpeg">FFmpeg subprocess</option>
+                </select>
               </div>
             </div>
             <div class="field-card">
@@ -346,13 +396,13 @@
                 <div class="field-desc">Dynamic crops to the live Detection Range every frame. Fixed freezes a centered crop at capture-start.</div>
               </div>
               <div class="field-control">
-                <select id="cap-uvc_crop_mode" data-key="uvc_crop_mode" data-type="choice">
+                <select id="cap-uvc_crop_mode" data-key="uvc_crop_mode" data-advanced="1" data-type="choice">
                   <option value="dynamic">dynamic</option>
                   <option value="fixed">fixed</option>
                 </select>
               </div>
             </div>
-            <div class="field-card" id="cap-uvc-ffmpeg-path-card">
+            <div class="field-card" id="cap-uvc-ffmpeg-path-card" data-advanced="1">
               <div class="field-info">
                 <div class="field-title">FFmpeg Path</div>
                 <div class="field-desc">Set in the desktop app (Capture page). It names a program Axiom runs, so it can't be changed remotely.</div>
@@ -442,34 +492,40 @@
                 <button id="cap-udp-restart-btn">Restart</button>
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card hidden" id="cap-hud-udp-enable-card">
               <div class="field-info">
                 <div class="field-title">HUD UDP Stream</div>
                 <div class="field-desc">Read the HUD strip from its own UDP port when the main stream is a center crop that excludes it.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
-                  <input type="checkbox" id="cap-hud_udp_enabled" data-key="hud_udp_enabled" data-type="bool">
+                  <input type="checkbox" id="cap-hud_udp_enabled" data-key="hud_udp_enabled" data-advanced="1" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
             </div>
-            <div class="field-card" id="cap-hud-udp-port-card">
+            <div class="field-card hidden" id="cap-hud-udp-port-card">
               <div class="field-info">
                 <div class="field-title">HUD UDP Port</div>
                 <div class="field-desc">Default 5601 — must differ from the main stream port.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="cap-hud_udp_bind_port" data-key="hud_udp_bind_port" data-type="number" min="1" max="65535" step="1">
+                <input type="number" id="cap-hud_udp_bind_port" data-key="hud_udp_bind_port" data-advanced="1" data-type="number" min="1" max="65535" step="1">
               </div>
             </div>
+          </div>
+          </section>
+
+          <section class="module hidden" id="cap-weapon-module">
+          <div class="field-group-title">Weapon Detection</div>
+          <div class="field-group">
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Weapon Scan FPS</div>
-                <div class="field-desc">OCR / HUD ONNX scan rate (1–10).</div>
+                <div class="field-desc">How often the OCR / HUD scan runs (1–10). Lower values reduce CPU load.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="cap-second_inference_fps" data-key="second_inference_fps" data-type="number" min="1" max="10" step="1">
+                <input type="number" id="cap-second_inference_fps" data-key="second_inference_fps" data-advanced="1" data-type="number" min="1" max="10" step="1">
                 <span class="field-slider-value">fps</span>
               </div>
             </div>
@@ -490,11 +546,11 @@
 
           <div class="modules">
           <section class="module">
-          <div class="field-group-title">FOV &amp; Detect Range</div>
+          <div class="field-group-title">FOV &amp; Detection Range</div>
           <div class="field-group">
             <div class="micro-grid" data-cols="2" data-kind="pair">
             <div class="field-card">
-              <div class="field-info"><div class="field-title">FOV Size</div></div>
+              <div class="field-info"><div class="field-title">FOV Width</div></div>
               <div class="field-control">
                 <input type="number" id="inf-fov_size" data-key="fov_size" data-type="number" min="50" max="500" step="1">
                 <span class="field-slider-value">px</span>
@@ -509,7 +565,7 @@
             </div>
             </div>
             <div class="micro-grid" data-cols="2" data-kind="toggles">
-            <div class="field-card">
+            <div class="field-card" id="inf-follow-mouse-card">
               <div class="field-info"><div class="field-title">Follow Mouse</div></div>
               <div class="field-control">
                 <label class="switch">
@@ -530,23 +586,26 @@
                 </label>
               </div>
             </div>
-            <div class="field-card" id="inf-fov-reduce-card">
+            </div>
+            <div class="field-card" id="inf-fov-mode-card">
               <div class="field-info">
-                <div class="field-title">Reduce FOV on Active Target</div>
-                <div class="field-desc">Temporarily shrink the FOV while a target is locked, so a random target near the edge can't steal the lock mid-engagement.</div>
+                <div class="field-title">FOV Mode</div>
+                <div class="field-desc">Off: the FOV does not change while a target is locked. Fixed: always shrink to FOV Min Size. Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its radius is set independently.</div>
               </div>
               <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-fov_reduce_on_target_enabled" data-key="fov_reduce_on_target_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
+                <select id="inf-fov_mode" data-key="fov_mode" data-type="choice">
+                  <option value="off">Off</option>
+                  <option value="fixed">Fixed</option>
+                  <option value="adaptive">Adaptive</option>
+                  <option value="dynamic">Dynamic</option>
+                  <option value="anchor">Anchor</option>
+                </select>
               </div>
-            </div>
             </div>
             <div class="field-card" id="inf-fov-min-size-card">
               <div class="field-info">
                 <div class="field-title">FOV Min Size</div>
-                <div class="field-desc">How much to shrink the FOV to, as a % of FOV Size/Height, while a target is locked.</div>
+                <div class="field-desc">How much to shrink the FOV to, as a % of FOV Width/Height, while a target is locked.</div>
               </div>
               <div class="field-control">
                 <input type="number" id="inf-fov_min_size_pct" data-key="fov_min_size_pct" data-type="number" min="1" max="100" step="1">
@@ -563,20 +622,6 @@
                 <span class="field-slider-value">s</span>
               </div>
             </div>
-            <div class="field-card" id="inf-fov-mode-card">
-              <div class="field-info">
-                <div class="field-title">Shrink Mode</div>
-                <div class="field-desc">Fixed: always shrink to FOV Min Size. Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden direction changes or unstable detections. These three need Reduce FOV on Active Target. Anchor: the FOV centre follows an anchor and its radius is set independently — works on its own.</div>
-              </div>
-              <div class="field-control">
-                <select id="inf-fov_shrink_mode" data-key="fov_shrink_mode" data-type="choice">
-                  <option value="fixed">Fixed</option>
-                  <option value="adaptive">Adaptive</option>
-                  <option value="dynamic">Dynamic</option>
-                  <option value="anchor">Anchor</option>
-                </select>
-              </div>
-            </div>
             <div class="field-card" id="inf-fov-dynsafe-card">
               <div class="field-info">
                 <div class="field-title">Dynamic Safeguards</div>
@@ -589,34 +634,24 @@
                 </label>
               </div>
             </div>
-            <div class="field-card" id="inf-fov-delay-card">
-              <div class="field-info">
-                <div class="field-title">FOV Expansion Delay</div>
-                <div class="field-desc">After the lock is released, wait this long before the FOV starts growing back.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_expand_delay_ms" data-key="fov_expand_delay_ms" data-type="number" min="0" max="2000" step="10">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
             <div class="field-card" id="inf-fov-recovery-card">
               <div class="field-info">
                 <div class="field-title">FOV Recovery Duration</div>
                 <div class="field-desc">How long the FOV takes to grow from its minimum back to full size (0 = instant).</div>
               </div>
               <div class="field-control">
-                <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-type="number" min="0" max="3000" step="10">
+                <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-advanced="1" data-type="number" min="0" max="3000" step="10">
                 <span class="field-slider-value">ms</span>
               </div>
             </div>
             <div class="field-card" id="inf-fov-retention-card">
               <div class="field-info">
                 <div class="field-title">Keep Lock Outside Shrunk FOV</div>
-                <div class="field-desc">Keep tracking a locked target that drifts outside the shrunk FOV (no aiming there) instead of dropping it. Needs Sticky Target Lock. Rivals can't take the lock meanwhile.</div>
+                <div class="field-desc">Keep tracking a locked target that drifts outside the shrunk FOV (no aiming there) instead of dropping it. Needs Sticky Target Lock (Aim tab, Target Tracking). Rivals can't take the lock meanwhile.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
-                  <input type="checkbox" id="inf-fov_retention_enabled" data-key="fov_retention_enabled" data-type="bool">
+                  <input type="checkbox" id="inf-fov_retention_enabled" data-key="fov_retention_enabled" data-advanced="1" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -624,66 +659,22 @@
             <div class="field-card" id="inf-fov-retention-pct-card">
               <div class="field-info">
                 <div class="field-title">Retention FOV Size</div>
-                <div class="field-desc">How far outside the shrunk FOV a lock is kept, as % of FOV Size/Height. 100% = the full original FOV.</div>
+                <div class="field-desc">How far outside the shrunk FOV a lock is kept, as % of FOV Width/Height. 100% = the full original FOV.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="inf-fov_retention_pct" data-key="fov_retention_pct" data-type="number" min="100" max="400" step="5">
+                <input type="number" id="inf-fov_retention_pct" data-key="fov_retention_pct" data-advanced="1" data-type="number" min="100" max="400" step="5">
                 <span class="field-slider-value">%</span>
               </div>
             </div>
-            <div class="field-card" id="inf-minlock-card">
+            <div class="field-card" id="inf-sticky-hint-card">
               <div class="field-info">
-                <div class="field-title">Minimum Target Lock Duration</div>
-                <div class="field-desc">A lock can't be swapped for another target sooner than this after it was acquired. Needs Sticky Target Lock. Never delays releasing a target that is really gone.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-min_lock_duration_ms" data-key="min_lock_duration_ms" data-type="number" min="0" max="2000" step="10">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-trackconf-card">
-              <div class="field-info">
-                <div class="field-title">Tracking Confidence</div>
-                <div class="field-desc">Lower bar for KEEPING a lock (0 = same as Min Confidence). Needs Sticky Target Lock.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-tracking_confidence" data-key="tracking_confidence" data-type="number" min="0" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-switch-card">
-              <div class="field-info">
-                <div class="field-title">Target Switch Threshold</div>
-                <div class="field-desc">How much better a rival must score before it replaces the current lock. Needs Sticky Target Lock.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-target_switch_threshold" data-key="target_switch_threshold" data-type="number" min="0" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-radius-card">
-              <div class="field-info">
-                <div class="field-title">Reacquisition Radius</div>
-                <div class="field-desc">A lost target is recognised again within this distance of where it was last seen. Needs Sticky Target Lock.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-reacquire_radius_px" data-key="reacquire_radius_px" data-type="number" min="0" max="1000" step="5">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-losttimeout-card">
-              <div class="field-info">
-                <div class="field-title">Lost Target Timeout</div>
-                <div class="field-desc">How long a lost target is remembered for reacquisition. Needs Sticky Target Lock.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-lost_target_timeout_ms" data-key="lost_target_timeout_ms" data-type="number" min="0" max="10000" step="50">
-                <span class="field-slider-value">ms</span>
+                <div class="field-title">Needs Sticky Target Lock</div>
+                <div class="field-desc">Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Tracking on the Aim tab, where the other lock settings are too.</div>
               </div>
             </div>
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Detect Range Size</div>
+                <div class="field-title">Detection Range</div>
               </div>
               <div class="field-control">
                 <input type="number" id="inf-detect_range_size" data-key="detect_range_size" data-type="number" min="100" max="1080" step="1">
@@ -694,7 +685,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-anchor">
-          <div class="field-group-title">Anchor FOV · Anchor</div>
+          <div class="field-group-title">Anchor FOV: Anchor</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-source-card">
               <div class="field-info">
@@ -712,21 +703,20 @@
             <div class="field-card" id="inf-afov-position-card">
               <div class="field-info">
                 <div class="field-title">Anchor Position</div>
-                <div class="field-desc">Where on the box the anchor sits. Custom = box centre, positioned only by the X/Y offsets.</div>
+                <div class="field-desc">Where on the box the anchor sits; fine-tune it with the offsets below.</div>
               </div>
               <div class="field-control">
                 <select id="inf-afov_position" data-key="afov_position" data-type="choice">
                   <option value="center">Bounding Box Centre</option>
                   <option value="top">Top Centre</option>
                   <option value="bottom">Bottom Centre</option>
-                  <option value="custom">Custom Offset</option>
                 </select>
               </div>
             </div>
             <div class="field-card" id="inf-afov-offx-card">
               <div class="field-info">
                 <div class="field-title">Offset X</div>
-                <div class="field-desc">Horizontal shift of the anchor, in pixels.</div>
+                <div class="field-desc">Horizontal shift of the anchor, in pixels. With the Manual source: the distance from the crosshair.</div>
               </div>
               <div class="field-control">
                 <input type="number" id="inf-afov_offset_x" data-key="afov_offset_x" data-type="number" min="-1000" max="1000" step="1">
@@ -736,30 +726,10 @@
             <div class="field-card" id="inf-afov-offy-card">
               <div class="field-info">
                 <div class="field-title">Offset Y</div>
-                <div class="field-desc">Vertical shift of the anchor, in pixels (positive = down).</div>
+                <div class="field-desc">Vertical shift of the anchor, in pixels (positive = down). With the Manual source: the distance from the crosshair.</div>
               </div>
               <div class="field-control">
                 <input type="number" id="inf-afov_offset_y" data-key="afov_offset_y" data-type="number" min="-1000" max="1000" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-manx-card">
-              <div class="field-info">
-                <div class="field-title">Manual X</div>
-                <div class="field-desc">Manual source: horizontal distance from the crosshair, in pixels.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_manual_x" data-key="afov_manual_x" data-type="number" min="-4096" max="4096" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-many-card">
-              <div class="field-info">
-                <div class="field-title">Manual Y</div>
-                <div class="field-desc">Manual source: vertical distance from the crosshair, in pixels.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_manual_y" data-key="afov_manual_y" data-type="number" min="-4096" max="4096" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -767,7 +737,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-move">
-          <div class="field-group-title">Anchor FOV · Movement</div>
+          <div class="field-group-title">Anchor FOV: Movement</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-follow-card">
               <div class="field-info">
@@ -779,69 +749,11 @@
                 <span class="field-slider-value">/s</span>
               </div>
             </div>
-            <div class="field-card" id="inf-afov-smooth-card">
-              <div class="field-info">
-                <div class="field-title">Smoothing</div>
-                <div class="field-desc">Low-pass on the anchor before the FOV follows it, to remove detection jitter. 0 = off.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_smoothing" data-key="afov_smoothing" data-type="number" min="0" max="100" step="5">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-maxspeed-card">
-              <div class="field-info">
-                <div class="field-title">Maximum Movement Speed</div>
-                <div class="field-desc">Fastest the FOV centre may travel, in pixels per second (0 = unlimited).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_max_speed" data-key="afov_max_speed" data-type="number" min="0" max="50000" step="50">
-                <span class="field-slider-value">px/s</span>
-              </div>
-            </div>
-          </div>
-          </section>
-
-          <section class="module hidden" id="inf-afov-sec-pred">
-          <div class="field-group-title">Anchor FOV · Prediction</div>
-          <div class="field-group">
-            <div class="field-card" id="inf-afov-pred-card">
-              <div class="field-info">
-                <div class="field-title">Enable Prediction</div>
-                <div class="field-desc">Lead the anchor by the tracker's velocity so the FOV arrives where the target is going. Off by default; fades out by itself when confidence drops.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-afov_predict_enabled" data-key="afov_predict_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-predstr-card">
-              <div class="field-info">
-                <div class="field-title">Prediction Strength</div>
-                <div class="field-desc">How much of the estimated velocity is used.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_predict_strength" data-key="afov_predict_strength" data-type="number" min="0" max="200" step="5">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-predtime-card">
-              <div class="field-info">
-                <div class="field-title">Prediction Time</div>
-                <div class="field-desc">How far ahead to look.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_predict_time_ms" data-key="afov_predict_time_ms" data-type="number" min="0" max="500" step="5">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
           </div>
           </section>
 
           <section class="module hidden" id="inf-afov-sec-lost">
-          <div class="field-group-title">Anchor FOV · Lost Anchor</div>
+          <div class="field-group-title">Anchor FOV: Lost Anchor</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-lostmode-card">
               <div class="field-info">
@@ -856,86 +768,17 @@
                 </select>
               </div>
             </div>
-            <div class="field-card" id="inf-afov-lostdelay-card">
-              <div class="field-info">
-                <div class="field-title">Lost Delay</div>
-                <div class="field-desc">The anchor must be gone this long before the behaviour above starts (brief detection gaps are ridden out).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_lost_delay_ms" data-key="afov_lost_delay_ms" data-type="number" min="0" max="5000" step="10">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-reacq-card">
-              <div class="field-info">
-                <div class="field-title">Reacquisition Behaviour</div>
-                <div class="field-desc">Smooth: glide to the new anchor at the normal speed. Fast: catch up quickly (still continuous, never a jump).</div>
-              </div>
-              <div class="field-control">
-                <select id="inf-afov_reacquire" data-key="afov_reacquire" data-type="choice">
-                  <option value="smooth">Smooth</option>
-                  <option value="fast">Fast Catch-up</option>
-                </select>
-              </div>
-            </div>
           </div>
           </section>
 
-          <section class="module hidden" id="inf-afov-sec-radius">
-          <div class="field-group-title">Anchor FOV · FOV</div>
-          <div class="field-group">
-            <div class="field-card" id="inf-afov-radius-card">
-              <div class="field-info">
-                <div class="field-title">Radius</div>
-                <div class="field-desc">Default FOV radius (half the width), in pixels. Independent of the anchor position.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_radius" data-key="afov_radius" data-type="number" min="1" max="2000" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-minr-card">
-              <div class="field-info">
-                <div class="field-title">Minimum Radius</div>
-                <div class="field-desc">The FOV never gets smaller than this.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_min_radius" data-key="afov_min_radius" data-type="number" min="1" max="2000" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-maxr-card">
-              <div class="field-info">
-                <div class="field-title">Maximum Radius</div>
-                <div class="field-desc">The FOV never gets larger than this (also the size reached while searching).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-afov_max_radius" data-key="afov_max_radius" data-type="number" min="1" max="2000" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-afov-dynr-card">
-              <div class="field-info">
-                <div class="field-title">Dynamic Radius</div>
-                <div class="field-desc">Widen the FOV (up to the maximum) for fast or low-confidence targets.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-afov_dynamic_radius" data-key="afov_dynamic_radius" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-          </div>
-          </section>
 
           <section class="module">
-          <div class="field-group-title">Anchor Prediction</div>
+          <div class="field-group-title">Anchor Box Prediction</div>
           <div class="field-group">
             <div class="field-card" id="inf-anchor-enable-card">
               <div class="field-info">
-                <div class="field-title">Enable Anchor Prediction</div>
-                <div class="field-desc">Predict where the locked target's box will be a moment from now, and let that nudge the Adaptive/Dynamic FOV and help re-find the lock. Off = everything behaves exactly as before.</div>
+                <div class="field-title">Enable Box Prediction</div>
+                <div class="field-desc">Predict where the locked target's box will be a moment from now, and let that nudge the Adaptive/Dynamic FOV and help re-find the lock. Off = everything behaves exactly as before. This is separate from the Aim Lead (aim point, Aim page); the estimator is tuned on the Aim page under Anchor Estimator.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
@@ -944,88 +787,20 @@
                 </label>
               </div>
             </div>
-            <div class="field-card" id="inf-anchor-mode-card">
-              <div class="field-info">
-                <div class="field-title">Prediction Mode</div>
-                <div class="field-desc">Linear: current velocity. Velocity + Acceleration: also uses acceleration. Smoothed: smooths velocity/acceleration to cut jitter. Adaptive: smoothed, and the lead follows confidence, stability and direction changes.</div>
-              </div>
-              <div class="field-control">
-                <select id="inf-anchor_mode" data-key="anchor_mode" data-type="choice">
-                  <option value="disabled">Disabled</option>
-                  <option value="linear">Linear</option>
-                  <option value="velocity_accel">Velocity + Acceleration</option>
-                  <option value="smoothed">Smoothed</option>
-                  <option value="adaptive">Adaptive</option>
-                </select>
-              </div>
-            </div>
             <div class="field-card" id="inf-anchor-horizon-card">
               <div class="field-info">
-                <div class="field-title">Prediction Horizon</div>
-                <div class="field-desc">How far ahead to predict the box.</div>
+                <div class="field-title">FOV Prediction Horizon</div>
+                <div class="field-desc">How far ahead the FOV / lock layer predicts the box (~100 ms). The Aim Lead has its own, much shorter horizon on the Aim page.</div>
               </div>
               <div class="field-control">
                 <input type="number" id="inf-anchor_horizon_ms" data-key="anchor_horizon_ms" data-type="number" min="20" max="500" step="5">
                 <span class="field-slider-value">ms</span>
               </div>
             </div>
-            <div class="field-card" id="inf-anchor-strength-card">
+            <div class="field-card" id="inf-anchor-hint-card">
               <div class="field-info">
-                <div class="field-title">Prediction Strength</div>
-                <div class="field-desc">Scales the whole predicted movement (100% = full).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-anchor_strength" data-key="anchor_strength" data-type="number" min="0" max="150" step="5">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-anchor-smoothing-card">
-              <div class="field-info">
-                <div class="field-title">Velocity Smoothing</div>
-                <div class="field-desc">Higher = steadier but slower to react (Smoothed / Adaptive modes).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-anchor_velocity_smoothing" data-key="anchor_velocity_smoothing" data-type="number" min="0" max="100" step="5">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-anchor-accel-card">
-              <div class="field-info">
-                <div class="field-title">Acceleration Compensation</div>
-                <div class="field-desc">How much of the estimated acceleration is applied. 0 = velocity only.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-anchor_accel_comp" data-key="anchor_accel_comp" data-type="number" min="0" max="100" step="5">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-anchor-conf-card">
-              <div class="field-info">
-                <div class="field-title">Confidence Threshold</div>
-                <div class="field-desc">Below this prediction confidence nothing is extrapolated.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-anchor_confidence_threshold" data-key="anchor_confidence_threshold" data-type="number" min="0" max="100" step="5">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-anchor-history-card">
-              <div class="field-info">
-                <div class="field-title">Prediction History Length</div>
-                <div class="field-desc">How many recent detections the motion estimate uses (Velocity + Acceleration needs 4 or more).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-anchor_history_len" data-key="anchor_history_len" data-type="number" min="4" max="12" step="1">
-              </div>
-            </div>
-            <div class="field-card" id="inf-anchor-maxdist-card">
-              <div class="field-info">
-                <div class="field-title">Maximum Prediction Distance</div>
-                <div class="field-desc">Longest predicted movement, as a % of the FOV size. 0 = no limit.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-anchor_max_distance_pct" data-key="anchor_max_distance_pct" data-type="number" min="0" max="100" step="1">
-                <span class="field-slider-value">% of FOV</span>
+                <div class="field-title">Estimator Tuning</div>
+                <div class="field-desc">Mode, strength, smoothing, acceleration, confidence, history and the distance limit are set once, on the Aim tab under Anchor Estimator.</div>
               </div>
             </div>
             <div class="field-card" id="inf-anchor-infl-adaptive-card">
@@ -1034,7 +809,7 @@
                 <div class="field-desc">How strongly the prediction opens the Adaptive FOV early for a target heading for its edge. 0 = ignore the prediction.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="inf-anchor_fov_influence_adaptive" data-key="anchor_fov_influence_adaptive" data-type="number" min="0" max="100" step="5">
+                <input type="number" id="inf-anchor_fov_influence_adaptive" data-key="anchor_fov_influence_adaptive" data-advanced="1" data-type="number" min="0" max="100" step="5">
                 <span class="field-slider-value">%</span>
               </div>
             </div>
@@ -1044,7 +819,7 @@
                 <div class="field-desc">How strongly the predicted speed/direction change feeds the Dynamic FOV. 0 = ignore the prediction.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="inf-anchor_fov_influence_dynamic" data-key="anchor_fov_influence_dynamic" data-type="number" min="0" max="100" step="5">
+                <input type="number" id="inf-anchor_fov_influence_dynamic" data-key="anchor_fov_influence_dynamic" data-advanced="1" data-type="number" min="0" max="100" step="5">
                 <span class="field-slider-value">%</span>
               </div>
             </div>
@@ -1067,23 +842,14 @@
                 </select>
               </div>
             </div>
-            <div class="field-card" id="inf-hud-confidence-card">
-              <div class="field-info">
-                <div class="field-title">HUD Confidence</div>
-                <div class="field-desc">Minimum confidence for V2 ONNX weapon/attachment detections.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-hud_confidence" data-key="hud_confidence" data-type="number" min="0.01" max="1" step="0.01">
-              </div>
-            </div>
           </div>
           </section>
 
           <section class="module">
-          <div class="field-group-title">General Parameters</div>
+          <div class="field-group-title">Detection Settings</div>
           <div class="field-group">
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Detect Interval</div></div>
+              <div class="field-info"><div class="field-title">Inference Interval</div></div>
               <div class="field-control">
                 <input type="number" id="inf-detect_interval" data-key="detect_interval" data-type="number" min="1" max="100" step="1">
                 <span class="field-slider-value">ms</span>
@@ -1094,6 +860,19 @@
               <div class="field-control">
                 <input type="number" id="inf-min_confidence" data-key="min_confidence" data-type="number" min="1" max="100" step="1">
                 <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="inf-detect-mode-card">
+              <div class="field-info">
+                <div class="field-title">When Not Aiming</div>
+                <div class="field-desc">What detection does while the aim key is not held. Full speed: keep detecting. Reduced speed: detect only every 50 ms to save resources. Stop detecting: nothing runs until you aim. <span id="inf-detect-mode-note" class="hidden">(Reduced speed is ignored while Always Aim or Always Auto-Fire is on.)</span></div>
+              </div>
+              <div class="field-control">
+                <select id="inf-detect_mode" data-key="detect_mode" data-type="choice">
+                  <option value="full">Full speed</option>
+                  <option value="reduced">Reduced speed</option>
+                  <option value="stop">Stop detecting</option>
+                </select>
               </div>
             </div>
             <div class="micro-grid" data-cols="2" data-kind="toggles">
@@ -1110,32 +889,6 @@
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Keep Detecting</div></div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-keep_detecting" data-key="keep_detecting" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Idle Detect Enabled</div></div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-idle_detect_enabled" data-key="idle_detect_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Idle Detect Interval</div></div>
-              <div class="field-control">
-                <input type="number" id="inf-idle_detect_interval" data-key="idle_detect_interval" data-type="number" min="5" max="500" step="1">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="field-card">
               <div class="field-info"><div class="field-title">Single Target Mode</div></div>
               <div class="field-control">
                 <label class="switch">
@@ -1147,45 +900,7 @@
           </div>
           </section>
 
-          <section class="module">
-          <div data-default-collapsed="1" class="field-group-title">Inference Performance</div>
-          <div class="field-group">
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">CUDA IO Binding</div>
-                <div class="field-desc">Zero-copy GPU inference. Effective only with CUDA or TensorRT backend.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-cuda_io_binding_enabled" data-key="cuda_io_binding_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Frame Skip Gate</div>
-                <div class="field-desc">Skip inference when the capture region hasn't changed significantly.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-frame_skip_enabled" data-key="frame_skip_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Skip Threshold</div>
-                <div class="field-desc">Avg pixel diff below this value triggers skip (higher = more skipping).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-frame_skip_threshold" data-key="frame_skip_threshold" data-type="number" min="0.5" max="10" step="0.1">
-              </div>
-            </div>
-          </div>
-          </section>
-          </div>
+                    </div>
         </div>
 
         <div class="panel" id="panel-aim">
@@ -1201,7 +916,6 @@
                 <select id="aim-aim_part" data-key="aim_part" data-type="choice">
                   <option value="head">Head</option>
                   <option value="body">Body</option>
-                  <option value="center">Smart (Center-mass)</option>
                   <option value="custom">Custom</option>
                 </select>
               </div>
@@ -1212,7 +926,7 @@
                 <div class="field-desc">Arduino/Xbox setup (COM port, ViGEmBus connect) isn't available remotely — only pick these if already set up on the host.</div>
               </div>
               <div class="field-control">
-                <select id="aim-mouse_move_method" data-key="mouse_move_method" data-type="choice" data-custom="1">
+                <select id="aim-mouse_move_method" data-key="mouse_move_method" data-type="choice">
                   <option value="ddxoft">ddxoft</option>
                   <option value="mouse_event">mouse_event</option>
                   <option value="sendinput">sendinput</option>
@@ -1246,7 +960,7 @@
               </div>
               <div class="field-control">
                 <label class="switch">
-                  <input type="checkbox" id="aim-pid_unsafe_mode" data-key="pid_unsafe_mode" data-type="bool" data-custom="1">
+                  <input type="checkbox" id="aim-pid_unsafe_mode" data-key="pid_unsafe_mode" data-advanced="1" data-type="bool" data-custom="1">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -1258,7 +972,7 @@
               </div>
               <div class="field-control">
                 <label class="switch">
-                  <input type="checkbox" id="aim-pid_time_normalize" data-key="pid_time_normalize" data-type="bool">
+                  <input type="checkbox" id="aim-pid_time_normalize" data-key="pid_time_normalize" data-advanced="1" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -1307,7 +1021,7 @@
                 <div class="field-desc">Hard cap on PID output per frame, both axes (0 = off)</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-max_move_per_frame_px" data-key="max_move_per_frame_px" data-type="number" min="0" max="500" step="1">
+                <input type="number" id="aim-max_move_per_frame_px" data-key="max_move_per_frame_px" data-advanced="1" data-type="number" min="0" max="500" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -1329,7 +1043,7 @@
             <div class="field-card">
               <div class="field-info"><div class="field-title">Y-Axis Reset Delay</div></div>
               <div class="field-control">
-                <input type="number" id="aim-aim_y_reduce_delay" data-key="aim_y_reduce_delay" data-type="number" min="0" max="5" step="0.01">
+                <input type="number" id="aim-aim_y_reduce_delay" data-key="aim_y_reduce_delay" data-advanced="1" data-type="number" min="0" max="5" step="0.01">
                 <span class="field-slider-value">s</span>
               </div>
             </div>
@@ -1339,7 +1053,7 @@
                 <div class="field-desc">Min Y multiplier after ramp — 0.00 = full cut, 1.00 = no suppression</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-aim_y_reduce_floor" data-key="aim_y_reduce_floor" data-type="number" min="0" max="1" step="0.01">
+                <input type="number" id="aim-aim_y_reduce_floor" data-key="aim_y_reduce_floor" data-advanced="1" data-type="number" min="0" max="1" step="0.01">
               </div>
             </div>
             <div class="field-card">
@@ -1348,7 +1062,7 @@
                 <div class="field-desc">Time to fade 1.0 → floor after delay (0 = instant cut)</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-aim_y_reduce_ramp" data-key="aim_y_reduce_ramp" data-type="number" min="0" max="2" step="0.01">
+                <input type="number" id="aim-aim_y_reduce_ramp" data-key="aim_y_reduce_ramp" data-advanced="1" data-type="number" min="0" max="2" step="0.01">
                 <span class="field-slider-value">s</span>
               </div>
             </div>
@@ -1358,7 +1072,7 @@
                 <div class="field-desc">Skip suppression while vertical error &gt; this (0 = off)</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-aim_y_reduce_settle_px" data-key="aim_y_reduce_settle_px" data-type="number" min="0" max="50" step="1">
+                <input type="number" id="aim-aim_y_reduce_settle_px" data-key="aim_y_reduce_settle_px" data-advanced="1" data-type="number" min="0" max="50" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -1368,7 +1082,7 @@
                 <div class="field-desc">Restore full Y tracking if target moves vertically faster than this (0 = off)</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-aim_y_vel_restore_px_s" data-key="aim_y_vel_restore_px_s" data-type="number" min="0" max="500" step="1">
+                <input type="number" id="aim-aim_y_vel_restore_px_s" data-key="aim_y_vel_restore_px_s" data-advanced="1" data-type="number" min="0" max="500" step="1">
                 <span class="field-slider-value">px/s</span>
               </div>
             </div>
@@ -1380,7 +1094,7 @@
           <div class="field-group">
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Humanization</div>
+                <div class="field-title">Enable Humanization</div>
                 <div class="field-desc">Perturb the final mouse output to look less robotic. Operates only on dx/dy — never touches detection or PID state.</div>
               </div>
               <div class="field-control">
@@ -1419,17 +1133,18 @@
                   <div class="field-desc">Minimum jitter amplitude added every frame, in pixels.</div>
                 </div>
                 <div class="field-control">
-                  <input type="number" id="aim-humanization-jitter-base" data-key="humanization.micro_jitter_base" data-type="number" min="0" max="2" step="0.01">
+                  <input type="number" id="aim-humanization-jitter-base" data-key="humanization.micro_jitter_base" data-advanced="1" data-type="number" min="0" max="2" step="0.01">
                   <span class="field-slider-value">px</span>
                 </div>
               </div>
               <div class="field-card">
                 <div class="field-info">
                   <div class="field-title">Jitter Scale</div>
-                  <div class="field-desc">Extra jitter added per pixel of movement, as a fraction of movement size.</div>
+                  <div class="field-desc">Extra jitter added per pixel of movement, as a percentage of the movement size.</div>
                 </div>
                 <div class="field-control">
-                  <input type="number" id="aim-humanization-jitter-scale" data-key="humanization.micro_jitter_scale" data-type="number" min="0" max="0.2" step="0.001">
+                  <input type="number" id="aim-humanization-jitter-scale" data-key="humanization.micro_jitter_scale" data-advanced="1" data-type="number" min="0" max="20" step="0.1">
+                  <span class="field-slider-value">%</span>
                 </div>
               </div>
               <div class="field-card">
@@ -1439,7 +1154,7 @@
                 </div>
                 <div class="field-control">
                   <label class="switch">
-                    <input type="checkbox" id="aim-humanization-micro-jitter-idle-enabled" data-key="humanization.micro_jitter_idle_enabled" data-type="bool">
+                    <input type="checkbox" id="aim-humanization-micro-jitter-idle-enabled" data-key="humanization.micro_jitter_idle_enabled" data-advanced="1" data-type="bool">
                     <span class="slider"></span>
                   </label>
                 </div>
@@ -1464,7 +1179,8 @@
                   <div class="field-desc">Random output-scale range applied each frame (mean-preserving).</div>
                 </div>
                 <div class="field-control">
-                  <input type="number" id="aim-humanization-motion-variation-range" data-key="humanization.motion_variation_range" data-type="number" min="0" max="0.2" step="0.001">
+                  <input type="number" id="aim-humanization-motion-variation-range" data-key="humanization.motion_variation_range" data-advanced="1" data-type="number" min="0" max="20" step="0.1">
+                  <span class="field-slider-value">%</span>
                 </div>
               </div>
             </div>
@@ -1487,7 +1203,7 @@
                   <div class="field-desc">Movements below this size are compressed by the Low-Speed Factor.</div>
                 </div>
                 <div class="field-control">
-                  <input type="number" id="aim-humanization-speed-shaping-low" data-key="humanization.speed_shaping_low" data-type="number" min="0" max="20" step="0.1">
+                  <input type="number" id="aim-humanization-speed-shaping-low" data-key="humanization.speed_shaping_low" data-advanced="1" data-type="number" min="0" max="20" step="0.1">
                   <span class="field-slider-value">px</span>
                 </div>
               </div>
@@ -1497,7 +1213,7 @@
                   <div class="field-desc">Movements above this size pass through unmodified.</div>
                 </div>
                 <div class="field-control">
-                  <input type="number" id="aim-humanization-speed-shaping-high" data-key="humanization.speed_shaping_high" data-type="number" min="0" max="50" step="0.1">
+                  <input type="number" id="aim-humanization-speed-shaping-high" data-key="humanization.speed_shaping_high" data-advanced="1" data-type="number" min="0" max="50" step="0.1">
                   <span class="field-slider-value">px</span>
                 </div>
               </div>
@@ -1507,71 +1223,7 @@
                   <div class="field-desc">Magnitude scale applied to movements below the Fine-Control Threshold.</div>
                 </div>
                 <div class="field-control">
-                  <input type="number" id="aim-humanization-speed-shaping-low-factor" data-key="humanization.speed_shaping_low_factor" data-type="number" min="0" max="1" step="0.01">
-                </div>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Micro-Stutter</div>
-                <div class="field-desc">Occasional brief magnitude reduction, modeling muscle hesitation.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="aim-humanization-micro-stutter-enabled" data-key="humanization.micro_stutter_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-group hidden micro-grid subgroup" data-cols="2" data-kind="sub" id="aim-humanization-stutter-subgroup">
-              <div class="field-card">
-                <div class="field-info">
-                  <div class="field-title">Stutter Chance</div>
-                  <div class="field-desc">Probability per frame of a brief magnitude reduction.</div>
-                </div>
-                <div class="field-control">
-                  <input type="number" id="aim-humanization-stutter-prob" data-key="humanization.micro_stutter_prob" data-type="number" min="0" max="0.2" step="0.001">
-                </div>
-              </div>
-              <div class="field-card">
-                <div class="field-info">
-                  <div class="field-title">Stutter Min</div>
-                  <div class="field-desc">Lower bound of the stutter magnitude factor.</div>
-                </div>
-                <div class="field-control">
-                  <input type="number" id="aim-humanization-stutter-min" data-key="humanization.micro_stutter_min" data-type="number" min="0" max="1" step="0.01">
-                </div>
-              </div>
-              <div class="field-card">
-                <div class="field-info">
-                  <div class="field-title">Stutter Max</div>
-                  <div class="field-desc">Upper bound of the stutter magnitude factor.</div>
-                </div>
-                <div class="field-control">
-                  <input type="number" id="aim-humanization-stutter-max" data-key="humanization.micro_stutter_max" data-type="number" min="0" max="1" step="0.01">
-                </div>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Reaction Variability</div>
-                <div class="field-desc">Occasionally skip a frame's mouse injection to simulate human micro-hesitation. Adds real per-frame latency.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="aim-humanization-reaction-variability-enabled" data-key="humanization.reaction_variability_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-group hidden micro-grid subgroup" data-cols="2" data-kind="sub" id="aim-humanization-reaction-subgroup">
-              <div class="field-card">
-                <div class="field-info">
-                  <div class="field-title">Skip Chance</div>
-                  <div class="field-desc">Probability per frame of skipping the mouse injection entirely.</div>
-                </div>
-                <div class="field-control">
-                  <input type="number" id="aim-humanization-reaction-skip-prob" data-key="humanization.reaction_skip_prob" data-type="number" min="0" max="0.1" step="0.001">
+                  <input type="number" id="aim-humanization-speed-shaping-low-factor" data-key="humanization.speed_shaping_low_factor" data-advanced="1" data-type="number" min="0" max="1" step="0.01">
                 </div>
               </div>
             </div>
@@ -1609,7 +1261,8 @@
                 <div class="field-desc">Used in Composite mode only</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-target_priority_confidence_weight" data-key="target_priority_confidence_weight" data-type="number" min="0" max="1" step="0.01">
+                <input type="number" id="aim-target_priority_confidence_weight" data-key="target_priority_confidence_weight" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
           </div>
@@ -1620,8 +1273,8 @@
           <div class="field-group">
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Velocity Prediction</div>
-                <div class="field-desc">Extrapolate target position forward by the prediction horizon.</div>
+                <div class="field-title">Aim Lead</div>
+                <div class="field-desc">Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
@@ -1631,30 +1284,10 @@
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Prediction Horizon</div></div>
+              <div class="field-info"><div class="field-title">Aim Lead Horizon</div></div>
               <div class="field-control">
                 <input type="number" id="aim-prediction_horizon_ms" data-key="prediction_horizon_ms" data-type="number" min="5" max="50" step="1">
                 <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Prediction Method</div>
-                <div class="field-desc">Velocity, EMA, a rolling average of recent steps, or Anchor (predicts the target's box; tuned under Anchor Prediction on the Inference tab)</div>
-              </div>
-              <div class="field-control">
-                <select id="aim-prediction_method" data-key="prediction_method" data-type="choice">
-                  <option value="velocity">Velocity</option>
-                  <option value="ema">EMA</option>
-                  <option value="rolling">Rolling</option>
-                  <option value="anchor">Anchor</option>
-                </select>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Rolling Lead</div><div class="field-desc">Frames ahead for the rolling predictor</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-prediction_lead_frames" data-key="prediction_lead_frames" data-type="number" min="1" max="10" step="0.5">
               </div>
             </div>
             <div class="micro-grid" data-cols="2" data-kind="toggles">
@@ -1667,69 +1300,48 @@
             <div class="field-card">
               <div class="field-info"><div class="field-title">Capture Timestamps</div><div class="field-desc">Time each sample by when its frame was captured, not when it was processed</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-prediction_capture_timestamps" data-key="prediction_capture_timestamps" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="aim-prediction_capture_timestamps" data-key="prediction_capture_timestamps" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card">
               <div class="field-info"><div class="field-title">Least-Squares Velocity</div><div class="field-desc">Fit the speed through every point in the history, not just the oldest and newest</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-prediction_lsq_fit" data-key="prediction_lsq_fit" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="aim-prediction_lsq_fit" data-key="prediction_lsq_fit" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             </div>
             <div class="field-card">
               <div class="field-info"><div class="field-title">Velocity Deadzone</div><div class="field-desc">Speeds at or below this give no lead; 0 is off</div></div>
               <div class="field-control">
-                <input type="number" id="aim-prediction_velocity_deadzone_px_s" data-key="prediction_velocity_deadzone_px_s" data-type="number" min="0" max="300" step="1">
+                <input type="number" id="aim-prediction_velocity_deadzone_px_s" data-key="prediction_velocity_deadzone_px_s" data-advanced="1" data-type="number" min="0" max="300" step="1">
                 <span class="field-slider-value">px/s</span>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Own-Mouse Compensation</div><div class="field-desc">Don't count the camera turn from our own mouse moves as target motion. Ignored while Camera Motion Compensation is on</div></div>
+              <div class="field-info"><div class="field-title">Aim Step Smoothing</div><div class="field-desc">Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference tab)</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-prediction_ego_motion_comp" data-key="prediction_ego_motion_comp" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="aim-aim_ema_smoothing_enabled" data-key="aim_ema_smoothing_enabled" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Pixels per Mouse Count</div><div class="field-desc">Screen pixels one mouse count turns the camera by</div></div>
+              <div class="field-info"><div class="field-title">Step Smoothing Amount</div><div class="field-desc">100% follows the new step; lower values hold on to the previous step</div></div>
               <div class="field-control">
-                <input type="number" id="aim-prediction_ego_motion_scale" data-key="prediction_ego_motion_scale" data-type="number" min="0.1" max="5" step="0.01">
+                <input type="number" id="aim-aim_ema_smoothing" data-key="aim_ema_smoothing" data-advanced="1" data-type="number" min="1" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Output EMA</div><div class="field-desc">Smooth the move step after PID or the path</div></div>
+              <div class="field-info"><div class="field-title">Aim X Offset</div><div class="field-desc">Percent of the box width. Negative moves the point left</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-aim_ema_smoothing_enabled" data-key="aim_ema_smoothing_enabled" data-type="bool"><span class="slider"></span></label>
+                <input type="number" id="aim-aim_x_offset_frac" data-key="aim_x_offset_frac" data-type="number" min="-100" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">EMA Amount</div><div class="field-desc">1 follows the new step, lower holds the previous step</div></div>
+              <div class="field-info"><div class="field-title">Aim Y Offset</div><div class="field-desc">Percent of the box height. Positive moves the point down</div></div>
               <div class="field-control">
-                <input type="number" id="aim-aim_ema_smoothing" data-key="aim_ema_smoothing" data-type="number" min="0.01" max="1" step="0.01">
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim X Offset</div><div class="field-desc">Fraction of box width. Negative moves the point left</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-aim_x_offset_frac" data-key="aim_x_offset_frac" data-type="number" min="-1" max="1" step="0.01">
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim Y Offset</div><div class="field-desc">Fraction of box height. Positive moves the point down</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-aim_y_offset_frac" data-key="aim_y_offset_frac" data-type="number" min="-1" max="1" step="0.01">
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Gap Extrapolation</div><div class="field-desc">Keep aiming along the last velocity for a few missed frames</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-sticky_gap_extrapolate" data-key="sticky_gap_extrapolate" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Gap Frames</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-sticky_gap_frames" data-key="sticky_gap_frames" data-type="number" min="1" max="8" step="1">
+                <input type="number" id="aim-aim_y_offset_frac" data-key="aim_y_offset_frac" data-type="number" min="-100" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
@@ -1738,14 +1350,14 @@
                 <div class="field-desc">Velocity spikes above this are treated as detection jumps and reset prediction</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-prediction_max_velocity" data-key="prediction_max_velocity" data-type="number" min="300" max="3000" step="10">
+                <input type="number" id="aim-prediction_max_velocity" data-key="prediction_max_velocity" data-advanced="1" data-type="number" min="300" max="3000" step="10">
                 <span class="field-slider-value">px/s</span>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">History Frames</div></div>
+              <div class="field-info"><div class="field-title">Aim Lead History</div><div class="field-desc">How many recent detections the Aim Lead velocity estimate uses.</div></div>
               <div class="field-control">
-                <input type="number" id="aim-prediction_history_len" data-key="prediction_history_len" data-type="number" min="2" max="6" step="1">
+                <input type="number" id="aim-prediction_history_len" data-key="prediction_history_len" data-advanced="1" data-type="number" min="2" max="6" step="1">
               </div>
             </div>
             <div class="field-card">
@@ -1763,7 +1375,7 @@
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Lock Persistence</div>
-                <div class="field-desc">How long aim is held after the target is lost before the lock is released (time-based; replaces Lock Decay Frames)</div>
+                <div class="field-desc">How long aim is held after the target is lost before the lock is released (time-based, so it behaves the same at any inference FPS). Never longer than Lost Target Timeout.</div>
               </div>
               <div class="field-control">
                 <input type="number" id="aim-lock_persistence_ms" data-key="lock_persistence_ms" data-type="number" min="0" max="2000" step="10">
@@ -1772,11 +1384,52 @@
             </div>
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">IoU Match Threshold</div>
-                <div class="field-desc">Minimum overlap required to match the same target across frames</div>
+                <div class="field-title">Lost Target Timeout</div>
+                <div class="field-desc">Longest time without a valid detection before the lock is released and the target forgotten. Aim is held only for Lock Persistence (which is capped by this); the target stays reacquirable until this elapses. Anchor FOV's FOV Lost Delay (Inference tab) is separate and only delays the FOV.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-lock_iou_threshold" data-key="lock_iou_threshold" data-type="number" min="0.10" max="0.70" step="0.01">
+                <input type="number" id="aim-lost_target_timeout_ms" data-key="lost_target_timeout_ms" data-advanced="1" data-type="number" min="0" max="10000" step="50">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Minimum Target Lock Duration</div>
+                <div class="field-desc">A lock can't be swapped for another target sooner than this after it was acquired. Never delays releasing a target that is really gone.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-min_lock_duration_ms" data-key="min_lock_duration_ms" data-advanced="1" data-type="number" min="0" max="2000" step="10">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Target Switch Threshold</div>
+                <div class="field-desc">How much better (as a % of the priority score) another target must be before it replaces the current one. 100% = never switch while the current target is visible.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-target_switch_threshold" data-key="target_switch_threshold" data-advanced="1" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Reacquisition Radius</div>
+                <div class="field-desc">A target reappearing within this distance of where the lost one was last seen (extrapolated by its velocity) is treated as the same target.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-reacquire_radius_px" data-key="reacquire_radius_px" data-advanced="1" data-type="number" min="0" max="1000" step="5">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Tracking Confidence</div>
+                <div class="field-desc">Minimum confidence to KEEP an existing lock. A new target still needs Min Confidence (Inference tab, Detection Settings), so a lock survives brief confidence dips. 0 = same as Min Confidence.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-tracking_confidence" data-key="tracking_confidence" data-advanced="1" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
@@ -1797,7 +1450,7 @@
                 <div class="field-desc">Lower = smoother but slower to react</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-kalman_process_noise" data-key="kalman_process_noise" data-type="number" min="0.01" max="1" step="0.01">
+                <input type="number" id="aim-kalman_process_noise" data-key="kalman_process_noise" data-advanced="1" data-type="number" min="0.01" max="1" step="0.01">
               </div>
             </div>
             <div class="field-card">
@@ -1806,7 +1459,7 @@
                 <div class="field-desc">Lower = reacts faster but noisier</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-kalman_measurement_noise" data-key="kalman_measurement_noise" data-type="number" min="0.01" max="1" step="0.01">
+                <input type="number" id="aim-kalman_measurement_noise" data-key="kalman_measurement_noise" data-advanced="1" data-type="number" min="0.01" max="1" step="0.01">
               </div>
             </div>
             <div class="field-card">
@@ -1821,16 +1474,82 @@
                 </label>
               </div>
             </div>
-            <div class="field-card">
+          </div>
+          </section>
+
+          <section class="module hidden" id="aim-anchor-est-sec">
+          <div class="field-group-title">Anchor Estimator</div>
+          <div class="field-group">
+            <div class="field-card" id="aim-anchor-mode-card">
               <div class="field-info">
-                <div class="field-title">Compensation Resolution</div>
-                <div class="field-desc">128 = ~0.2 ms (recommended), 256 = ~0.5 ms (more precise)</div>
+                <div class="field-title">Estimator Mode</div>
+                <div class="field-desc">Velocity: the current velocity, plus acceleration by the Acceleration setting (0% = velocity only). Smoothed: smooths velocity and acceleration to cut jitter. Adaptive: smoothed, and the lead follows confidence, stability and direction changes.</div>
               </div>
               <div class="field-control">
-                <select id="aim-cam_motion_comp_size" data-key="cam_motion_comp_size" data-type="choice">
-                  <option value="128">128</option>
-                  <option value="256">256</option>
+                <select id="aim-anchor_mode" data-key="anchor_mode" data-type="choice">
+                  <option value="velocity_accel">Velocity</option>
+                  <option value="smoothed">Smoothed</option>
+                  <option value="adaptive">Adaptive</option>
                 </select>
+              </div>
+            </div>
+            <div class="field-card" id="aim-anchor-strength-card">
+              <div class="field-info">
+                <div class="field-title">Estimator Strength</div>
+                <div class="field-desc">Scales the whole predicted movement (100% = full).</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-anchor_strength" data-key="anchor_strength" data-advanced="1" data-type="number" min="0" max="150" step="5">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="aim-anchor-smoothing-card">
+              <div class="field-info">
+                <div class="field-title">Estimator Smoothing</div>
+                <div class="field-desc">Higher = steadier but slower to react (Smoothed / Adaptive modes). Separate from Aim Step Smoothing and the FOV Anchor Smoothing.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-anchor_velocity_smoothing" data-key="anchor_velocity_smoothing" data-advanced="1" data-type="number" min="0" max="100" step="5">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="aim-anchor-accel-card">
+              <div class="field-info">
+                <div class="field-title">Acceleration Compensation</div>
+                <div class="field-desc">How much of the estimated acceleration is applied. 0 = velocity only.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-anchor_accel_comp" data-key="anchor_accel_comp" data-advanced="1" data-type="number" min="0" max="100" step="5">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="aim-anchor-conf-card">
+              <div class="field-info">
+                <div class="field-title">Confidence Threshold</div>
+                <div class="field-desc">Below this prediction confidence nothing is extrapolated.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-anchor_confidence_threshold" data-key="anchor_confidence_threshold" data-advanced="1" data-type="number" min="0" max="100" step="5">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="aim-anchor-history-card">
+              <div class="field-info">
+                <div class="field-title">Estimator History</div>
+                <div class="field-desc">How many recent detections the motion estimate uses (acceleration needs 4 or more). Separate from the Aim Lead History.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-anchor_history_len" data-key="anchor_history_len" data-advanced="1" data-type="number" min="4" max="12" step="1">
+              </div>
+            </div>
+            <div class="field-card" id="aim-anchor-maxdist-card">
+              <div class="field-info">
+                <div class="field-title">Maximum Prediction Distance</div>
+                <div class="field-desc">Longest predicted movement, as a % of the FOV size. 0 = no limit.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-anchor_max_distance_pct" data-key="anchor_max_distance_pct" data-advanced="1" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">% of FOV</span>
               </div>
             </div>
           </div>
@@ -1852,7 +1571,8 @@
             <div class="field-card">
               <div class="field-info"><div class="field-title">Head Width Ratio</div></div>
               <div class="field-control">
-                <input type="number" id="aim-head_width_ratio" data-key="head_width_ratio" data-type="number" min="0.10" max="1" step="0.01">
+                <input type="number" id="aim-head_width_ratio" data-key="head_width_ratio" data-advanced="1" data-type="number" min="10" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
@@ -1861,13 +1581,15 @@
                 <div class="field-desc">Body Height = 100% − Head Height</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-head_height_ratio" data-key="head_height_ratio" data-type="number" min="0.10" max="1" step="0.01">
+                <input type="number" id="aim-head_height_ratio" data-key="head_height_ratio" data-advanced="1" data-type="number" min="10" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
               <div class="field-info"><div class="field-title">Body Width Ratio</div></div>
               <div class="field-control">
-                <input type="number" id="aim-body_width_ratio" data-key="body_width_ratio" data-type="number" min="0.10" max="1" step="0.01">
+                <input type="number" id="aim-body_width_ratio" data-key="body_width_ratio" data-advanced="1" data-type="number" min="10" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
@@ -1888,7 +1610,7 @@
                 <div class="field-desc">Box height (px) where head ratio is nominal.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-aim_adaptive_ratio_ref_h" data-key="aim_adaptive_ratio_ref_h" data-type="number" min="20" max="200" step="1">
+                <input type="number" id="aim-aim_adaptive_ratio_ref_h" data-key="aim_adaptive_ratio_ref_h" data-advanced="1" data-type="number" min="20" max="200" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -1910,7 +1632,7 @@
                 <div class="field-desc">box_w / box_h above which player is treated as crouching. Default 1.2×.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-aim_crouch_aspect_threshold" data-key="aim_crouch_aspect_threshold" data-type="number" min="0.80" max="2.00" step="0.01">
+                <input type="number" id="aim-aim_crouch_aspect_threshold" data-key="aim_crouch_aspect_threshold" data-advanced="1" data-type="number" min="0.80" max="2.00" step="0.01">
               </div>
             </div>
           </div>
@@ -1938,7 +1660,7 @@
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Always Auto-Fire</div>
-                <div class="field-desc">Fire continuously without needing to hold an auto-fire key. Turning this on also disables Keep Detecting While Idle.</div>
+                <div class="field-desc">Fire continuously without needing to hold an auto-fire key. While it is on, detection always runs at full speed.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
@@ -2003,14 +1725,14 @@
           <div class="deck" data-label="Aim &amp; device">
           <div class="row control-row">
             <label class="switch">
-              <input type="checkbox" id="always-aim-toggle">
+              <input type="checkbox" id="always-aim-toggle" aria-label="Always Aim">
               <span class="slider"></span>
             </label>
             <div class="control-label">Always Aim</div>
           </div>
           <div class="row control-row">
             <label class="switch">
-              <input type="checkbox" id="makcu-toggle">
+              <input type="checkbox" id="makcu-toggle" aria-label="MAKCU connected">
               <span class="slider"></span>
             </label>
             <div class="control-label">MAKCU Connect</div>
@@ -2108,7 +1830,7 @@
             <div class="field-card" id="keys-makcu-baud-card">
               <div class="field-info"><div class="field-title">Baud Rate</div></div>
               <div class="field-control">
-                <select id="keys-makcu_baud_rate" data-key="makcu_baud_rate" data-type="choice">
+                <select id="keys-makcu_baud_rate" data-key="makcu_baud_rate" data-advanced="1" data-type="choice">
                   <option value="115200">115200</option>
                   <option value="460800">460800</option>
                   <option value="1000000">1000000</option>
@@ -2210,7 +1932,7 @@
                 <div class="field-desc">Aim, toggle and auto-fire keys also react to the MAKCU's mouse/keyboard (for 2-PC setups; keyboard keys need V4/MAKXD firmware)</div>
               </div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="keys-makcu_device_hotkeys" data-key="makcu_device_hotkeys" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="keys-makcu_device_hotkeys" data-key="makcu_device_hotkeys" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card" id="keys-makcu-move-lock-card">
@@ -2219,7 +1941,7 @@
                 <div class="field-desc">Block your own mouse movement while a target is locked; released automatically if aiming stalls</div>
               </div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="keys-makcu_lock_physical_move" data-key="makcu_lock_physical_move" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="keys-makcu_lock_physical_move" data-key="makcu_lock_physical_move" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card" id="keys-makcu-spread-enable-card">
@@ -2228,7 +1950,7 @@
                 <div class="field-desc">Apply the firmware's own mouse spread live (V4/MAKXD only; not saved to the device)</div>
               </div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="keys-makcu_mouse_spread_enabled" data-key="makcu_mouse_spread_enabled" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="keys-makcu_mouse_spread_enabled" data-key="makcu_mouse_spread_enabled" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             </div>
@@ -2237,7 +1959,7 @@
                 <div class="field-title">Firmware Mouse Spread</div>
               </div>
               <div class="field-control">
-                <input type="number" id="keys-makcu_mouse_spread" data-key="makcu_mouse_spread" data-type="number" min="0" max="100" step="1">
+                <input type="number" id="keys-makcu_mouse_spread" data-key="makcu_mouse_spread" data-advanced="1" data-type="number" min="0" max="100" step="1">
                 <span class="field-slider-value">%</span>
               </div>
             </div>
@@ -2276,7 +1998,7 @@
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Token</div>
-                <div class="field-desc">Authentication token (must match the vigem app's Network API token)</div>
+                <div class="field-desc">Authentication token (must match the vigem app's Network API token). Never shown again once saved — type a new one to replace it.</div>
               </div>
               <div class="field-control">
                 <input type="password" id="keys-vigem_net_token" data-key="vigem_net_token" data-type="str" placeholder="token">
@@ -2390,7 +2112,7 @@
                 <div class="field-desc">Thickness of corner brackets and full boxes. 0 = Auto (1-3 px by confidence)</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-box_line_thickness" data-key="box_line_thickness" data-type="number" min="0" max="10" step="1">
+                <input type="number" id="vis-box_line_thickness" data-key="box_line_thickness" data-advanced="1" data-type="number" min="0" max="10" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -2400,7 +2122,7 @@
                 <div class="field-desc">Bracket arm length as % of the box's shorter side. 0 = Auto (15%, 6-24 px)</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-box_corner_length_pct" data-key="box_corner_length_pct" data-type="number" min="0" max="50" step="1">
+                <input type="number" id="vis-box_corner_length_pct" data-key="box_corner_length_pct" data-advanced="1" data-type="number" min="0" max="50" step="1">
                 <span class="field-slider-value">%</span>
               </div>
             </div>
@@ -2410,7 +2132,7 @@
                 <div class="field-desc">Width of the FOV box or ellipse.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-fov_line_thickness" data-key="fov_line_thickness" data-type="number" min="1" max="10" step="1">
+                <input type="number" id="vis-fov_line_thickness" data-key="fov_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -2420,7 +2142,7 @@
                 <div class="field-desc">Width of the detection range outline.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-detect_range_line_thickness" data-key="detect_range_line_thickness" data-type="number" min="1" max="10" step="1">
+                <input type="number" id="vis-detect_range_line_thickness" data-key="detect_range_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -2430,7 +2152,7 @@
                 <div class="field-desc">Width of the line from screen center to each target.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-tracer_line_thickness" data-key="tracer_line_thickness" data-type="number" min="1" max="10" step="1">
+                <input type="number" id="vis-tracer_line_thickness" data-key="tracer_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -2449,7 +2171,7 @@
                 <div class="field-desc">Width of the predicted aim point circle.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-aim_marker_line_thickness" data-key="aim_marker_line_thickness" data-type="number" min="1" max="10" step="1">
+                <input type="number" id="vis-aim_marker_line_thickness" data-key="aim_marker_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
                 <span class="field-slider-value">px</span>
               </div>
             </div>
@@ -2475,7 +2197,7 @@
                 <label class="switch"><input type="checkbox" id="vis-show_tracer_line" data-key="show_tracer_line" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-aim-marker-card">
               <div class="field-info">
                 <div class="field-title">Predicted Aim Point</div>
                 <div class="field-desc">Draw a second marker at the locked target's post-prediction/Kalman point.</div>
@@ -2484,16 +2206,16 @@
                 <label class="switch"><input type="checkbox" id="vis-show_aim_prediction_marker" data-key="show_aim_prediction_marker" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-anchor-debug-card">
               <div class="field-info">
-                <div class="field-title">Anchor Prediction Debug</div>
-                <div class="field-desc">Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Prediction on the Inference page).</div>
+                <div class="field-title">Anchor Box Debug</div>
+                <div class="field-desc">Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page).</div>
               </div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="vis-show_anchor_debug" data-key="show_anchor_debug" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-stick-gauge-card">
               <div class="field-info">
                 <div class="field-title">Stick Gauge</div>
                 <div class="field-desc">Draw a circle showing the virtual stick position and dead zones (vigem_network mouse method only).</div>
@@ -2525,7 +2247,7 @@
                 <div class="field-desc">Rainbow cycle speed for boxes inside FOV. 0 = off.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-chroma_box_speed" data-key="chroma_box_speed" data-type="number" min="0" max="20" step="1">
+                <input type="number" id="vis-chroma_box_speed" data-key="chroma_box_speed" data-advanced="1" data-type="number" min="0" max="20" step="1">
               </div>
             </div>
           </div>
@@ -2608,62 +2330,50 @@
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Temp</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_temp" data-key="status_panel_gpu_temp" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card gpu-sensor-card">
-              <div class="field-info"><div class="field-title">GPU Hotspot</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_hotspot" data-key="status_panel_gpu_hotspot" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_temp" data-key="status_panel_gpu_temp" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Usage</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_util" data-key="status_panel_gpu_util" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_util" data-key="status_panel_gpu_util" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU VRAM</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_vram" data-key="status_panel_gpu_vram" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_vram" data-key="status_panel_gpu_vram" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Fan</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_fan" data-key="status_panel_gpu_fan" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_fan" data-key="status_panel_gpu_fan" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Core Clock</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_core_clock" data-key="status_panel_gpu_core_clock" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_core_clock" data-key="status_panel_gpu_core_clock" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Mem Clock</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_mem_clock" data-key="status_panel_gpu_mem_clock" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_mem_clock" data-key="status_panel_gpu_mem_clock" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Power</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_power" data-key="status_panel_gpu_power" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card gpu-sensor-card">
-              <div class="field-info"><div class="field-title">GPU Voltage</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_voltage" data-key="status_panel_gpu_voltage" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="vis-status_panel_gpu_power" data-key="status_panel_gpu_power" data-advanced="1" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             </div>
             <div class="field-card gpu-sensor-card">
               <div class="field-info"><div class="field-title">GPU Refresh</div></div>
               <div class="field-control">
-                <input type="number" id="vis-status_panel_gpu_interval_ms" data-key="status_panel_gpu_interval_ms" data-type="number" min="250" max="5000" step="50">
+                <input type="number" id="vis-status_panel_gpu_interval_ms" data-key="status_panel_gpu_interval_ms" data-advanced="1" data-type="number" min="250" max="5000" step="50">
                 <span class="field-slider-value">ms</span>
               </div>
             </div>
@@ -2728,10 +2438,10 @@
                 <label class="switch"><input type="checkbox" id="vis-enable_acrylic" data-key="enable_acrylic" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-acrylic-alpha-card">
               <div class="field-info"><div class="field-title">Acrylic Window Alpha</div></div>
               <div class="field-control">
-                <input type="number" id="vis-acrylic_window_alpha" data-key="acrylic_window_alpha" data-type="number" min="60" max="255" step="1">
+                <input type="number" id="vis-acrylic_window_alpha" data-key="acrylic_window_alpha" data-advanced="1" data-type="number" min="60" max="255" step="1">
               </div>
             </div>
           </div>
@@ -2749,36 +2459,36 @@
                 <label class="switch"><input type="checkbox" id="vis-web_esp_enabled"><span class="slider"></span></label>
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-web-esp-http-card">
               <div class="field-info">
                 <div class="field-title">HTTP Port</div>
                 <div class="field-desc">Port for the overlay web page.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-web_esp_http_port" data-key="web_esp_http_port" data-type="number" min="1024" max="65535" step="1">
+                <input type="number" id="vis-web_esp_http_port" data-key="web_esp_http_port" data-advanced="1" data-type="number" min="1024" max="65535" step="1">
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-web-esp-ws-card">
               <div class="field-info">
                 <div class="field-title">WebSocket Port</div>
                 <div class="field-desc">Port for the live state stream.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-web_esp_ws_port" data-key="web_esp_ws_port" data-type="number" min="1024" max="65535" step="1">
+                <input type="number" id="vis-web_esp_ws_port" data-key="web_esp_ws_port" data-advanced="1" data-type="number" min="1024" max="65535" step="1">
               </div>
             </div>
-            <div class="field-card">
+            <div class="field-card" id="vis-web-esp-fps-card">
               <div class="field-info">
                 <div class="field-title">Web ESP Update Rate</div>
                 <div class="field-desc">Most updates per second sent to the browser overlay. Real data only arrives as fast as detection runs.</div>
               </div>
               <div class="field-control">
-                <input type="number" id="vis-web_esp_fps" data-key="web_esp_fps" data-type="number" min="15" max="240" step="1">
+                <input type="number" id="vis-web_esp_fps" data-key="web_esp_fps" data-advanced="1" data-type="number" min="15" max="240" step="1">
                 <span class="field-slider-value">Hz</span>
               </div>
             </div>
-            <div class="field-card stacked">
-              <div class="row" style="justify-content: space-between;">
+            <div class="field-card stacked" id="vis-web-esp-connect-card">
+              <div class="row row-split">
                 <div class="field-title">Connect</div>
                 <button id="vis-web-esp-open-btn">Open</button>
               </div>
@@ -2797,14 +2507,14 @@
           <section class="module">
           <div class="field-group-title">Config (full settings snapshot)</div>
           <div class="field-card stacked">
-            <div class="row" style="justify-content: space-between;">
+            <div class="row row-split">
               <div class="field-title">Configs</div>
               <button id="full-configs-refresh-btn">Refresh</button>
             </div>
             <select id="full-configs-select" class="config-listbox" size="8"></select>
           </div>
 
-          <div class="row control-row" style="flex-wrap: wrap;">
+          <div class="row control-row row-wrap">
             <button id="full-configs-create-btn">Create</button>
             <button id="full-configs-load-btn">Load</button>
             <button id="full-configs-save-btn">Save</button>
@@ -2822,14 +2532,14 @@
           <section class="module">
           <div class="field-group-title">Preset (aim-only settings)</div>
           <div class="field-card stacked">
-            <div class="row" style="justify-content: space-between;">
+            <div class="row row-split">
               <div class="field-title">Presets</div>
               <button id="configs-refresh-btn">Refresh</button>
             </div>
             <select id="configs-select" class="config-listbox" size="8"></select>
           </div>
 
-          <div class="row control-row" style="flex-wrap: wrap;">
+          <div class="row control-row row-wrap">
             <button id="configs-create-btn">Create</button>
             <button id="configs-load-btn">Load</button>
             <button id="configs-save-btn">Save</button>
@@ -2914,6 +2624,49 @@
           <div class="panel-title">Other</div>
           <div class="modules">
           <section class="module">
+            <div class="field-group-title module-title-only">Appearance</div>
+          <div class="field-group">
+            <div class="field-card" id="other-theme-card">
+              <div class="field-info">
+                <div class="field-title">Theme</div>
+                <div class="field-desc">Dark or light, in this browser only. Also switchable with the moon / sun button at the top.</div>
+              </div>
+              <div class="field-control">
+                <div class="segmented" role="radiogroup" aria-label="Colour theme">
+                  <label><input type="radio" name="ui-theme" value="dark" aria-label="Dark"><span>Dark</span></label>
+                  <label><input type="radio" name="ui-theme" value="light" aria-label="Light"><span>Light</span></label>
+                </div>
+              </div>
+            </div>
+            <div class="field-card" id="other-accent-card">
+              <div class="field-info">
+                <div class="field-title">Accent Colour</div>
+                <div class="field-desc">Colour of sliders, switches and the navigation highlight (this browser only).</div>
+              </div>
+              <div class="field-control">
+                <div class="accent-swatches" id="accent-swatches" role="radiogroup" aria-label="Accent colour"></div>
+                <input type="text" id="accent-hex" class="accent-hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Accent colour as hex, for example #7c6cf0" placeholder="#7c6cf0">
+              </div>
+            </div>
+            <div class="field-card" id="other-motion-card">
+              <div class="field-info">
+                <div class="field-title">UI Animations</div>
+                <div class="field-desc">Smooth tab, switch and theme transitions (off = instant). Follows your system's reduced-motion setting until you change it.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="motion-toggle" aria-label="UI animations"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="other-install-card">
+              <div class="field-info">
+                <div class="field-title">Install as App</div>
+                <div class="field-desc" id="other-install-status">Checking…</div>
+              </div>
+              <div class="field-control"><button id="other-install-btn" type="button" hidden>Install</button></div>
+            </div>
+          </div>
+          </section>
+          <section class="module">
             <div class="field-group-title module-title-only">This Browser</div>
           <div class="field-group">
             <div class="field-card" id="other-ui-style-card">
@@ -2967,10 +2720,11 @@
         </div>
       </div>
     </div>
+    </div><!-- /#scroll-root -->
   </div>
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=19"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>

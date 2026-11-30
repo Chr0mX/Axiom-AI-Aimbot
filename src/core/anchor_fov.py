@@ -13,16 +13,15 @@ Responsibilities are kept in separate, small pieces:
                              :func:`resolve_manual_anchor` (they fill one reused
                              :class:`AnchorSample`; nothing is tracked twice --
                              detections and ``TargetTracker`` are the inputs)
-* anchor position         -- :func:`anchor_point` (box centre / top / bottom /
-                             custom + X/Y offsets)
-* movement prediction     -- :meth:`AnchorFovController._lead` (tracker velocity,
-                             confidence weighted, opt-in)
+* anchor position         -- :func:`anchor_point` (box centre / top / bottom
+                             + X/Y offsets)
 * position smoothing      -- :meth:`AnchorFovController.step` (input low-pass,
                              exponential follow, speed cap -- frame-rate
-                             independent, no jumps)
+                             independent, no jumps; the smoothing and speed cap
+                             are fixed values, only the follow speed is a setting)
 * radius                  -- :meth:`AnchorFovController._radius_target`
-                             (independent of the position; ``radius_scale`` is
-                             the hook for a future Adaptive-FOV radius)
+                             (independent of the position; the FOV Width / 2,
+                             widened to ``SEARCH_RADIUS_PX`` while searching)
 * lost-anchor handling    -- the ``hold`` / ``return`` / ``search`` branch in
                              :meth:`AnchorFovController.step`
 * visualisation           -- :func:`publish_anchor_fov` writes the controller's
@@ -40,9 +39,8 @@ from typing import Optional, Sequence
 from .target_tracking import TrackState, box_iou, clamp
 
 SOURCES = ('detection', 'tracker', 'manual')
-POSITIONS = ('center', 'top', 'bottom', 'custom')
+POSITIONS = ('center', 'top', 'bottom')
 LOST_MODES = ('hold', 'return', 'search')
-REACQUIRE_MODES = ('smooth', 'fast')
 
 # Controller phases (also what the overlays show).
 PH_FOLLOW = 0     # an anchor exists and is being followed
@@ -52,16 +50,15 @@ PH_RETURN = 3     # lost: FOV glides back to the crosshair
 PH_SEARCH = 4     # lost: FOV stays and expands so a new anchor can be found
 PHASE_NAMES = ('follow', 'grace', 'hold', 'return', 'search')
 
+MIN_RADIUS_PX = 25.0         # hard floor of the FOV radius (FOV Width 50 px)
+DEFAULT_RADIUS_PX = 100.0
 _MAX_DT_S = 1.0            # a longer gap between frames is a stall, not motion
 _SMOOTH_MAX_S = 0.25       # input low-pass time constant at smoothing == 1
 _RADIUS_TAU_S = 0.20       # radius approaches its target with this time constant
-_BOOST_S = 0.40            # "fast" reacquisition boost duration
-_BOOST_FACTOR = 3.0        # ... follow rate / speed cap multiplier during it
-_PRED_UP_TAU_S = 0.20      # prediction gain fades in/out, never snaps
-_PRED_DOWN_TAU_S = 0.10
-_PRED_DEADZONE_PX_S = 20.0  # below this speed no lead (detector jitter)
-_PRED_MAX_LEAD_FRAC = 0.9  # lead never exceeds this fraction of the radius
-_DYN_SPEED_RADII_S = 3.0   # dynamic radius is fully wide at this many radii per second
+SMOOTHING = 0.3            # input low-pass strength (0-1); was a slider, the default is what everyone used
+MAX_SPEED_PX_S = 4000.0    # cap on how fast the FOV centre may move (never a jump); was a slider
+LOST_DELAY_S = 0.15        # the anchor must be gone this long before the lost behaviour starts; was a slider
+SEARCH_RADIUS_PX = 300.0   # how far the FOV grows while searching for a lost anchor (never below its own size)
 _MIN_IOU = 0.10            # locked box <-> detection match
 
 
@@ -93,11 +90,8 @@ def _num(config, name: str, default: float) -> float:
 
 class AnchorFovParams:
     """Settings snapshot, refreshed in place each frame (no allocation)."""
-    __slots__ = ('source', 'position', 'off_x', 'off_y', 'manual_x', 'manual_y',
-                 'follow', 'smoothing', 'max_speed',
-                 'predict', 'strength', 'lead_s',
-                 'lost_mode', 'lost_delay_s', 'reacquire',
-                 'radius', 'min_radius', 'max_radius', 'dynamic_radius')
+    __slots__ = ('source', 'position', 'off_x', 'off_y', 'follow',
+                 'lost_mode', 'radius', 'min_radius', 'max_radius', 'aspect')
 
     def __init__(self) -> None:
         for n in self.__slots__:
@@ -105,9 +99,7 @@ class AnchorFovParams:
         self.source = 'detection'
         self.position = 'center'
         self.lost_mode = 'hold'
-        self.reacquire = 'smooth'
-        self.predict = False
-        self.dynamic_radius = False
+        self.aspect = 1.0
 
     def load(self, c) -> None:
         src = str(getattr(c, 'afov_source', 'detection'))
@@ -116,29 +108,23 @@ class AnchorFovParams:
         self.position = pos if pos in POSITIONS else 'center'
         self.off_x = _num(c, 'afov_offset_x', 0.0)
         self.off_y = _num(c, 'afov_offset_y', 0.0)
-        self.manual_x = _num(c, 'afov_manual_x', 0.0)
-        self.manual_y = _num(c, 'afov_manual_y', 0.0)
         self.follow = clamp(_num(c, 'afov_follow_speed', 12.0), 0.5, 100.0)
-        self.smoothing = clamp(_num(c, 'afov_smoothing', 0.3), 0.0, 1.0)
-        self.max_speed = max(0.0, _num(c, 'afov_max_speed', 4000.0))      # px/s, 0 = unlimited
-        self.predict = bool(getattr(c, 'afov_predict_enabled', False))
-        self.strength = clamp(_num(c, 'afov_predict_strength', 1.0), 0.0, 2.0)
-        self.lead_s = clamp(_num(c, 'afov_predict_time_ms', 80.0), 0.0, 500.0) / 1000.0
         lm = str(getattr(c, 'afov_lost_behavior', 'hold'))
         self.lost_mode = lm if lm in LOST_MODES else 'hold'
-        self.lost_delay_s = clamp(_num(c, 'afov_lost_delay_ms', 150.0), 0.0, 5000.0) / 1000.0
-        rq = str(getattr(c, 'afov_reacquire', 'smooth'))
-        self.reacquire = rq if rq in REACQUIRE_MODES else 'smooth'
-        rmin = clamp(_num(c, 'afov_min_radius', 50.0), 1.0, 4096.0)
-        rmax = clamp(_num(c, 'afov_max_radius', 300.0), rmin, 4096.0)
-        self.min_radius, self.max_radius = rmin, rmax
-        self.radius = clamp(_num(c, 'afov_radius', 100.0), rmin, rmax)
-        self.dynamic_radius = bool(getattr(c, 'afov_dynamic_radius', False))
+        # The FOV size is the one FOV Width every mode uses: radius = Width / 2 (the aspect still comes
+        # from FOV Height / Width). The search radius is only headroom to grow into, so it can never
+        # cut the base size.
+        rmin = MIN_RADIUS_PX
+        base = clamp(_num(c, 'fov_size', 2.0 * DEFAULT_RADIUS_PX) * 0.5, rmin, 4096.0)
+        self.min_radius = rmin
+        self.radius = base
+        self.max_radius = clamp(SEARCH_RADIUS_PX, base, 4096.0)
+        self.aspect = _aspect(c)
 
 
 class AnchorSample:
     """What the source resolution found this frame (one reused instance)."""
-    __slots__ = ('valid', 'x', 'y', 'vx', 'vy', 'reliability', 'speed', 'conf')
+    __slots__ = ('valid', 'x', 'y')
 
     def __init__(self) -> None:
         self.clear()
@@ -146,10 +132,6 @@ class AnchorSample:
     def clear(self) -> None:
         self.valid = False
         self.x = self.y = 0.0
-        self.vx = self.vy = 0.0
-        self.reliability = 0.0     # 0..1: how far the velocity can be trusted
-        self.speed = 0.0           # px/s, smoothed, for the dynamic radius
-        self.conf = 1.0            # 0..1 target confidence (dynamic radius)
 
 
 # ── anchor position ──────────────────────────────────────────────────────────
@@ -158,8 +140,7 @@ def anchor_point(box: Sequence[float], position: str, off_x: float, off_y: float
     """Anchor coordinates from a bounding box and the configured offsets.
 
     ``center`` is the box centre, ``top``/``bottom`` the middle of the top /
-    bottom edge, ``custom`` the box centre with only the X/Y offsets deciding
-    where the anchor sits.  The offsets (pixels) are added in every case.
+    bottom edge.  The X/Y offsets (pixels) are added in every case.
     """
     x = (float(box[0]) + float(box[2])) * 0.5
     if position == 'top':
@@ -172,29 +153,6 @@ def anchor_point(box: Sequence[float], position: str, off_x: float, off_y: float
 
 
 # ── anchor source resolution ─────────────────────────────────────────────────
-
-def _tracker_motion(s: AnchorSample, tr, now: float) -> None:
-    """Velocity / reliability from the tracker's own history (never re-derived)."""
-    s.vx = s.vy = 0.0
-    s.reliability = 0.0
-    s.speed = 0.0
-    s.conf = 1.0
-    if tr is None or not tr.locked:
-        return
-    s.speed = float(getattr(tr, 'speed_ema', 0.0) or 0.0)
-    conf = float(getattr(tr, 'conf_ema', 0.0) or 0.0)
-    s.conf = clamp(conf, 0.0, 1.0)
-    if tr.state is TrackState.TEMPORARILY_LOST:
-        return                       # position is already extrapolated; no second lead
-    rel = clamp((conf - 0.25) / 0.5, 0.0, 1.0)
-    age = tr.lock_age(now)
-    if age < 0.25:                   # a brand-new lock has no velocity history yet
-        rel *= age / 0.25
-    vx, vy = float(tr.vx), float(tr.vy)
-    if not (math.isfinite(vx) and math.isfinite(vy)):
-        return
-    s.vx, s.vy, s.reliability = vx, vy, rel
-
 
 def resolve_detection_anchor(s: AnchorSample, p: AnchorFovParams, boxes, locked_box,
                              tracker, now: float, fcx: float, fcy: float,
@@ -232,8 +190,6 @@ def resolve_detection_anchor(s: AnchorSample, p: AnchorFovParams, boxes, locked_
         return
     s.valid = True
     s.x, s.y = x, y
-    if locked_box is not None:
-        _tracker_motion(s, tracker, now)
 
 
 def resolve_tracker_anchor(s: AnchorSample, p: AnchorFovParams, tracker, now: float) -> None:
@@ -257,13 +213,13 @@ def resolve_tracker_anchor(s: AnchorSample, p: AnchorFovParams, tracker, now: fl
         return
     s.valid = True
     s.x, s.y = x, y
-    _tracker_motion(s, tracker, now)
 
 
 def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, cross_y: float) -> None:
-    """Manual source: a fixed point given as an offset from the crosshair."""
+    """Manual source: a fixed point given as the X/Y offset from the crosshair (the same
+    offset pair the other sources add to their anchor point)."""
     s.clear()
-    x, y = cross_x + p.manual_x, cross_y + p.manual_y
+    x, y = cross_x + p.off_x, cross_y + p.off_y
     if math.isfinite(x) and math.isfinite(y):
         s.valid = True
         s.x, s.y = x, y
@@ -274,8 +230,7 @@ def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, c
 class AnchorFovController:
     """Holds the FOV's actual centre/radius and moves them toward the anchor."""
     __slots__ = ('params', 'sample', 'initialised', 'cx', 'cy', 'sx', 'sy', 'radius',
-                 'last_t', 'ax', 'ay', 'px', 'py', 'pred_gain', 'lost_since',
-                 'phase', 'was_valid', 'boost_until', 'lost')
+                 'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost')
 
     def __init__(self) -> None:
         self.params = AnchorFovParams()
@@ -286,68 +241,32 @@ class AnchorFovController:
         self.initialised = False
         self.cx = self.cy = 0.0        # FOV centre actually in effect
         self.sx = self.sy = 0.0        # smoothed target the centre is gliding to
-        self.radius = 0.0
+        self.radius = 0.0              # FOV half width
         self.last_t = 0.0
-        self.ax = self.ay = 0.0        # last resolved anchor point (before prediction)
-        self.px = self.py = 0.0        # ... plus the prediction lead
-        self.pred_gain = 0.0
+        self.ax = self.ay = 0.0        # last resolved anchor point
         self.lost_since = 0.0
         self.phase = PH_FOLLOW
-        self.was_valid = False
-        self.boost_until = 0.0
         self.lost = False
 
     # -- helpers ------------------------------------------------------------
-    def _lead(self, p: AnchorFovParams, s: AnchorSample, dt: float, base_r: float) -> None:
-        """Set (px, py) = anchor + a confidence-weighted velocity lead.
-
-        The gain fades in and out (never snaps), is zero below a small speed
-        (detector jitter), and the lead never exceeds a fraction of the radius.
-        """
-        target_gain = s.reliability if (p.predict and s.valid) else 0.0
-        tau = _PRED_UP_TAU_S if target_gain > self.pred_gain else _PRED_DOWN_TAU_S
-        self.pred_gain += (target_gain - self.pred_gain) * (1.0 - math.exp(-dt / tau)) if dt > 0.0 else 0.0
-        lx = ly = 0.0
-        if self.pred_gain > 1e-3 and s.valid:
-            speed = math.hypot(s.vx, s.vy)
-            if speed > _PRED_DEADZONE_PX_S:
-                eff = (speed - _PRED_DEADZONE_PX_S) / speed
-                k = p.lead_s * p.strength * self.pred_gain * eff
-                lx, ly = s.vx * k, s.vy * k
-                lead = math.hypot(lx, ly)
-                cap = base_r * _PRED_MAX_LEAD_FRAC
-                if lead > cap:
-                    lx, ly = lx * cap / lead, ly * cap / lead
-        self.px, self.py = self.ax + lx, self.ay + ly
-
     @staticmethod
-    def _radius_target(p: AnchorFovParams, s: AnchorSample, base_r: float, valid: bool,
-                       searching: bool) -> float:
-        """Independent of the position: search widens to the maximum; the optional
-        dynamic adjustment widens with the target's speed and low confidence."""
-        if searching:
-            return p.max_radius
-        if p.dynamic_radius and valid:
-            f = clamp(s.speed / (base_r * _DYN_SPEED_RADII_S), 0.0, 1.0)
-            f = min(1.0, f + (1.0 - s.conf) * 0.5)
-            return base_r + (p.max_radius - base_r) * f
-        return base_r
+    def _radius_target(p: AnchorFovParams, base_r: float, searching: bool) -> float:
+        """Independent of the position: the base radius, widened to the search radius while
+        looking for a lost anchor."""
+        return p.max_radius if searching else base_r
 
     # -- main step ----------------------------------------------------------
-    def step(self, now: float, cross_x: float, cross_y: float, bounds,
-             radius_scale: float = 1.0) -> None:
+    def step(self, now: float, cross_x: float, cross_y: float, bounds) -> None:
         """Advance one frame using ``self.sample`` (already resolved).
 
         ``bounds`` = (left, top, right, bottom) the FOV centre is kept inside.
-        ``radius_scale`` multiplies the default radius before the min/max clamp
-        (hook for a future Adaptive-FOV radius; 1.0 today).
         """
         p, s = self.params, self.sample
         if not self.initialised:
             self.cx = self.sx = float(cross_x)
             self.cy = self.sy = float(cross_y)
-            self.radius = clamp(p.radius * radius_scale, p.min_radius, p.max_radius)
-            self.ax, self.ay, self.px, self.py = self.cx, self.cy, self.cx, self.cy
+            self.radius = clamp(p.radius, p.min_radius, p.max_radius)
+            self.ax, self.ay = self.cx, self.cy
             self.initialised = True
             dt = 0.0
         else:
@@ -356,28 +275,22 @@ class AnchorFovController:
                 dt = 0.0
         self.last_t = now
 
-        base_r = clamp(p.radius * radius_scale, p.min_radius, p.max_radius)
+        base_r = clamp(p.radius, p.min_radius, p.max_radius)
         l, t, r, b = bounds
         searching = False
 
         if s.valid:
-            if not self.was_valid and p.reacquire == 'fast':
-                self.boost_until = now + _BOOST_S
-            self.was_valid = True
             self.lost_since = 0.0
             self.lost = False
             self.phase = PH_FOLLOW
             self.ax = clamp(s.x, l, r)
             self.ay = clamp(s.y, t, b)
-            self._lead(p, s, dt, base_r)
-            tx, ty = clamp(self.px, l, r), clamp(self.py, t, b)
+            tx, ty = self.ax, self.ay
         else:
-            self.was_valid = False
             self.lost = True
-            self._lead(p, s, dt, base_r)            # fades the gain out
             if self.lost_since == 0.0:
                 self.lost_since = now
-            if now - self.lost_since < p.lost_delay_s:
+            if now - self.lost_since < LOST_DELAY_S:
                 self.phase = PH_GRACE
                 tx, ty = self.sx, self.sy           # finish gliding to the last anchor
             elif p.lost_mode == 'return':
@@ -393,25 +306,20 @@ class AnchorFovController:
 
         if dt > 0.0:
             # 1) input low-pass: removes detector jitter before it reaches the FOV
-            if p.smoothing > 0.0:
-                a1 = 1.0 - math.exp(-dt / (p.smoothing * _SMOOTH_MAX_S))
-                self.sx += (tx - self.sx) * a1
-                self.sy += (ty - self.sy) * a1
-            else:
-                self.sx, self.sy = tx, ty
-            # 2) exponential follow with an optional speed cap (never a jump)
-            boost = _BOOST_FACTOR if now < self.boost_until else 1.0
-            a2 = 1.0 - math.exp(-dt * p.follow * boost)
+            a1 = 1.0 - math.exp(-dt / (SMOOTHING * _SMOOTH_MAX_S))
+            self.sx += (tx - self.sx) * a1
+            self.sy += (ty - self.sy) * a1
+            # 2) exponential follow with a speed cap (never a jump)
+            a2 = 1.0 - math.exp(-dt * p.follow)
             dx, dy = (self.sx - self.cx) * a2, (self.sy - self.cy) * a2
-            if p.max_speed > 0.0:
-                lim = p.max_speed * boost * dt
-                step = math.hypot(dx, dy)
-                if step > lim:
-                    dx, dy = dx * lim / step, dy * lim / step
+            lim = MAX_SPEED_PX_S * dt
+            step = math.hypot(dx, dy)
+            if step > lim:
+                dx, dy = dx * lim / step, dy * lim / step
             self.cx = clamp(self.cx + dx, l, r)
             self.cy = clamp(self.cy + dy, t, b)
-            # 3) radius
-            rt = self._radius_target(p, s, base_r, s.valid, searching)
+            # 3) size: the base radius (widened while searching)
+            rt = self._radius_target(p, base_r, searching)
             self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
         else:
             # first/stalled frame: keep the target consistent, move nothing
@@ -422,7 +330,7 @@ class AnchorFovController:
 # ── glue used by the inference loop ──────────────────────────────────────────
 
 def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
-                      region: Optional[dict], now: float, radius_scale: float = 1.0):
+                      region: Optional[dict], now: float):
     """Resolve the anchor, advance the controller and publish its state.
 
     Returns ``(centre_x, centre_y, fov_width, fov_height)`` for this frame's FOV
@@ -438,11 +346,11 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
 
     if ctrl.initialised:
         fcx, fcy = ctrl.cx, ctrl.cy
-        hw = hh = ctrl.radius
+        hw = ctrl.radius
+        hh = hw * p.aspect
     else:
-        fcx, fcy, hw, hh = float(cross_x), float(cross_y), p.radius, p.radius
-    aspect = _aspect(config)
-    hh = hw * aspect
+        fcx, fcy, hw = float(cross_x), float(cross_y), p.radius
+        hh = hw * p.aspect
 
     if p.source == 'tracker':
         resolve_tracker_anchor(s, p, getattr(state, 'tracker', None), now)
@@ -461,9 +369,9 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
     else:
         bounds = (cross_x - 4096.0, cross_y - 4096.0, cross_x + 4096.0, cross_y + 4096.0)
 
-    ctrl.step(now, float(cross_x), float(cross_y), bounds, radius_scale)
+    ctrl.step(now, float(cross_x), float(cross_y), bounds)
     w = max(1, int(round(ctrl.radius * 2.0)))
-    h = max(1, int(round(ctrl.radius * 2.0 * aspect)))
+    h = max(1, int(round(ctrl.radius * 2.0 * p.aspect)))
     publish_anchor_fov(config, ctrl, w, h)
     return ctrl.cx, ctrl.cy, w, h
 
@@ -486,8 +394,6 @@ def publish_anchor_fov(config, ctrl: AnchorFovController, w: int, h: int) -> Non
     config.afov_phase = ctrl.phase
     config.afov_anchor_x = ctrl.ax
     config.afov_anchor_y = ctrl.ay
-    config.afov_pred_x = ctrl.px
-    config.afov_pred_y = ctrl.py
 
 
 def clear_anchor_fov(config, state) -> None:

@@ -3,7 +3,6 @@
 import pytest
 
 from core.aim_paths import adaptive_lead_s, ema_step
-from core.target_predictor import EmaPredictor, RollingVelocityPredictor
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -25,38 +24,19 @@ class _Cfg:
 def test_offsets_shift_the_aim_point():
     box = [0.0, 0.0, 100.0, 200.0]
     cfg = _Cfg()
-    x0, y0 = calculate_aim_target(box, "center", 0.26, cfg)
+    x0, y0 = calculate_aim_target(box, "custom", 0.26, cfg)
     cfg.aim_x_offset_frac = 0.10
     cfg.aim_y_offset_frac = 0.05
-    x1, y1 = calculate_aim_target(box, "center", 0.26, cfg)
+    x1, y1 = calculate_aim_target(box, "custom", 0.26, cfg)
     assert abs((x1 - x0) - 10.0) < 1e-6
     assert abs((y1 - y0) - 10.0) < 1e-6
 
 
 def test_zero_offsets_match_the_unshifted_point():
     box = [10.0, 20.0, 50.0, 80.0]
-    bare = calculate_aim_target(box, "center", 0.26, None)
-    same = calculate_aim_target(box, "center", 0.26, _Cfg())
+    bare = calculate_aim_target(box, "custom", 0.26, None)
+    same = calculate_aim_target(box, "custom", 0.26, _Cfg())
     assert bare == same
-
-
-def test_ema_predictor_leads_a_constant_velocity():
-    pred = EmaPredictor(alpha=1.0)
-    pred.update(0, 0, 0.0, 0.1)
-    pred.update(10, 0, 0.1, 0.1)
-    x, y = pred.update(20, 0, 0.2, 0.1)
-    assert x > 20
-    assert y == 0
-
-
-def test_rolling_predictor_uses_frame_lead():
-    pred = RollingVelocityPredictor(history_len=5)
-    pred.update(0, 0, 0.0, 2)
-    x, _y = pred.update(10, 0, 0.1, 2)
-    assert abs(x - 30) < 1e-6
-
-
-
 
 
 def test_makcu_path_steps_accumulate_and_pid_steps_replace():
@@ -123,30 +103,14 @@ def test_velocity_deadzone_zeroes_slow_and_reduces_fast_motion():
     assert abs(x - (20 + 150 * 0.1)) < 1e-6
 
 
-def test_ego_moves_only_count_once_their_frame_shows_them():
-    from core.ai_aiming import settle_ego_moves
-    from core.ai_loop_state import LoopState
-    state = LoopState()
-    state.ego_pending.append((1.0, 5.0, -2.0))
-    state.ego_pending.append((2.0, 3.0, 0.0))
-    settle_ego_moves(state, 1.5)
-    assert (state.ego_drift_x, state.ego_drift_y) == (5.0, -2.0)
-    assert len(state.ego_pending) == 1
-    settle_ego_moves(state, 2.0)
-    assert state.ego_drift_x == 8.0 and not state.ego_pending
-
-
 def test_new_prediction_options_are_persisted_and_clamped():
     from types import SimpleNamespace
     from core.config import _FIELD_MAP, _validate_aim_math
-    for key in ("prediction_capture_timestamps", "prediction_lsq_fit",
-                "prediction_velocity_deadzone_px_s", "prediction_ego_motion_comp",
-                "prediction_ego_motion_scale"):
+    for key in ("prediction_capture_timestamps", "prediction_lsq_fit", "prediction_velocity_deadzone_px_s"):
         assert _FIELD_MAP[key].startswith("tracking.prediction.")
-    cfg = SimpleNamespace(prediction_velocity_deadzone_px_s=9999, prediction_ego_motion_scale=0.01)
+    cfg = SimpleNamespace(prediction_velocity_deadzone_px_s=9999)
     _validate_aim_math(cfg)
     assert cfg.prediction_velocity_deadzone_px_s == 500.0
-    assert cfg.prediction_ego_motion_scale == 0.1
 
 
 def _anchor_config():
@@ -208,5 +172,29 @@ def test_anchor_settings_are_clamped():
         500.0, 0.0, 0.4, 1.0, 0.0, 12, 100.0, 1.0, 0.0)
     low = SimpleNamespace(anchor_horizon_ms=1, anchor_history_len=1, anchor_mode="disabled")
     _validate_anchor(low)
-    assert low.anchor_horizon_ms == 20.0 and low.anchor_history_len == 4 and low.anchor_mode == "disabled"
+    # the retired "disabled" mode is folded into the master switch (config.migrate_anchor_settings)
+    assert low.anchor_horizon_ms == 20.0 and low.anchor_history_len == 4
+    assert low.anchor_mode == "adaptive" and low.anchor_enabled is False
     assert all(math.isfinite(v) for v in vars(cfg).values() if isinstance(v, float))
+
+
+def test_center_is_an_alias_of_custom():
+    """The old "Smart (Center-mass)" part took the same Custom-Y path; stale values still resolve."""
+    box = [0.0, 0.0, 100.0, 200.0]
+
+    class C(_Cfg):
+        aim_custom_y_pct = 40.0
+    assert calculate_aim_target(box, "center", 0.26, C()) == calculate_aim_target(box, "custom", 0.26, C())
+    assert calculate_aim_target(box, "custom", 0.26, C())[1] == 80.0
+
+
+def test_posture_fallback_still_applies_the_offsets():
+    """Crouching targets used to return the bare centre, ignoring the X/Y offsets."""
+    class C(_Cfg):
+        aim_posture_aware_enabled = True
+        aim_crouch_aspect_threshold = 1.2
+        aim_x_offset_frac = 0.1
+        aim_y_offset_frac = 0.05
+    wide = [0.0, 0.0, 200.0, 100.0]                      # aspect 2.0 -> crouch fallback = centre-mass
+    x, y = calculate_aim_target(wide, "head", 0.26, C())
+    assert (x, y) == (100.0 + 20.0, 50.0 + 5.0)

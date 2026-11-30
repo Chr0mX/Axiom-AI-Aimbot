@@ -157,6 +157,24 @@
     });
   }
 
+  // One call for an action route: toasts the reason when the request fails or is refused (no more silent
+  // failures) and resolves to the response body, or null on failure.
+  function actionCall(label, method, path, body, okMessage) {
+    return api(method, path, body)
+      .then(function (data) {
+        if (data && data.ok === false) {
+          notify(label + ": " + String(data.reason || "refused").replace(/_/g, " "), true);
+          return null;
+        }
+        if (okMessage) notify(okMessage);
+        return data || {};
+      })
+      .catch(function (err) {
+        notify(label + ": " + (err && err.message ? err.message : "request failed"), true);
+        return null;
+      });
+  }
+
   function authHeaders() {
     return {
       "X-Axiom-Token": getToken(),
@@ -187,6 +205,8 @@
 
   function activateTab(name) {
     currentTab = name;
+    var scroller = document.getElementById("scroll-root");     // the document itself never scrolls (app shell)
+    if (scroller) scroller.scrollTop = 0;
     // Remembered client-side so the next page load (a plain refresh, or a
     // full browser reset that clears nothing but this origin's storage
     // state) reopens on the same tab instead of always starting back on
@@ -202,6 +222,7 @@
         try { btn.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) { btn.scrollIntoView(); }
       }
     });
+    layoutTabs();
     panels.forEach(function (panel) {
       panel.classList.toggle("active", panel.id === "panel-" + name);
     });
@@ -255,6 +276,23 @@
   var modelFormPrefilled = false;
   var modelListLoaded = false;
   var pendingModelSelection = null;
+  // Picks the operator has made in the Model/Precision/Backend selects but not applied yet. The poll
+  // must never overwrite them (they are applied together by Switch); once they equal the server's value,
+  // or Switch resolves one way or another, they sync from the host again — so a change made in the Qt app
+  // shows up here too.
+  var modelStaged = { model: false, precision: false, backend: false };
+  function clearModelStaged() {
+    modelStaged.model = modelStaged.precision = modelStaged.backend = false;
+    updateModelPendingHint();
+  }
+  function updateModelPendingHint() {
+    var el = document.getElementById("model-pending-hint");
+    if (el) el.hidden = !(modelStaged.model || modelStaged.precision || modelStaged.backend);
+  }
+  function stageModelPick(kind) {
+    modelStaged[kind] = true;
+    updateModelPendingHint();
+  }
   var allModelNames = []; // master list — modelSearchInput filters a view of this
   // {basename: already_has_a_cached_.engine} and "is TensorRT the active
   // backend right now" — both come from GET /api/models alongside `models`
@@ -310,8 +348,10 @@
       return opt.value === name;
     });
     if (hasOption) {
-      modelSelect.value = name;
-      refreshModelInfoAndNotes();
+      if (modelSelect.value !== name) {
+        modelSelect.value = name;
+        refreshModelInfoAndNotes();
+      }
     }
     // else: the active model isn't in Model/ anymore (renamed/deleted since
     // it was loaded) — leave the select on its default rather than adding
@@ -355,7 +395,7 @@
         // refresh the ✓/⬇ badges for the newly-active backend), where
         // silently resetting the visible selection back to the first
         // option would look like the switch didn't actually take.
-        var currentSelection = modelListLoaded ? modelSelect.value : "";
+        var currentSelection = modelSelect.options.length ? modelSelect.value : "";
         allModelNames = data.models;
         modelCacheStatus = data.cached || {};
         modelCacheFp16 = data.cached_fp16 || {};
@@ -393,8 +433,7 @@
   var modelRefreshBtn = document.getElementById("model-refresh-btn");
   if (modelRefreshBtn) {
     modelRefreshBtn.addEventListener("click", function () {
-      modelListLoaded = false;
-      loadModelList();
+      loadModelList();          // keeps the current (possibly staged) selection; only the list is reloaded
     });
   }
 
@@ -404,6 +443,8 @@
   function updateModelCacheLegend() {
     var el = document.getElementById("model-cache-legend");
     if (!el) return;
+    var precSel = document.getElementById("model-precision-select");
+    if (precSel) (precSel.closest(".dd") || precSel).classList.toggle("hidden", !modelTrtActive);
     if (modelTrtActive) {
       var precision = selectedModelFp16() ? "FP16" : "FP32";
       el.textContent = "✓ = TensorRT engine already cached  ·  ⬇ = needs a one-time build (1-5 min)  (" + precision + ")";
@@ -496,7 +537,11 @@
       .catch(function () {});
   }
 
-  modelSelect.addEventListener("change", refreshModelInfoAndNotes);
+  modelSelect.addEventListener("change", function () {
+    stageModelPick("model");
+    refreshModelInfoAndNotes();
+  });
+  backendSelect.addEventListener("change", function () { stageModelPick("backend"); });
 
   var modelNotesEditBtn = document.getElementById("model-notes-edit-btn");
   var modelNotesTextarea = document.getElementById("model-notes-text");
@@ -510,19 +555,14 @@
       modelNotesEditBtn.textContent = "Edit";
       var name = modelSelect.value;
       if (!name) return;
-      fetch("/api/model_notes", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ model: name, text: modelNotesTextarea.value }),
-      }).catch(function () {});
+      actionCall("Could not save notes", "POST", "/api/model_notes", { model: name, text: modelNotesTextarea.value }, "Notes saved");
     }
   });
 
   var openModelFolderBtn = document.getElementById("open-model-folder-btn");
   openModelFolderBtn.addEventListener("click", function () {
     openModelFolderBtn.disabled = true;
-    fetch("/api/control/open_model_folder", { method: "POST", headers: authHeaders() })
-      .catch(function () {})
+    actionCall("Could not open the folder", "POST", "/api/control/open_model_folder", {}, "Opened on the Axiom PC")
       .then(function () { openModelFolderBtn.disabled = false; });
   });
 
@@ -609,7 +649,6 @@
       range.max = max;
       range.step = numberInput.getAttribute("step") || "1";
       range.value = numberInput.value || min;
-      range.className = "field-slider";
       updateRangeFill(range);
 
       // Inserted as a plain sibling inside the number input's own
@@ -646,8 +685,6 @@
     if (value === null || value === undefined) return;
     if (type === "bool") {
       el.checked = !!value;
-    } else if (type === "dshow-toggle") {
-      el.checked = value === "v2";
     } else {
       el.value = value;
       // Keep a paired range slider (see enhanceNumberInputsWithSliders())
@@ -663,7 +700,6 @@
 
   function readGenericValue(el, type) {
     if (type === "bool") return el.checked;
-    if (type === "dshow-toggle") return el.checked ? "v2" : "v1";
     if (type === "number") return parseFloat(el.value);
     return el.value;
   }
@@ -686,18 +722,30 @@
           applyGenericValue(el, type, data[key]);
         });
         if (tab === "capture") updateCaptureVisibility(data.screenshot_method);
+        if (tab === "capture" || tab === "model") noteWeaponMode(data.second_inference_mode);
         if (tab === "inference") {
-          updateFovReduceVisibility(!!data.fov_reduce_on_target_enabled);
+          updateFovReduceVisibility();
           updateAnchorVisibility();
+          updateDetectModeVisibility();
           updateWeaponDetectVisibility(data.second_inference_mode);
+          updateInferenceProviderVisibility(data);
         }
         if (tab === "aim") {
           updateHumanizationVisibility();
           updateAimTuningVisibility();
           if (typeof data.pid_unsafe_mode === "boolean") applyPidUnsafeSliderLimits(!!data.pid_unsafe_mode);
         }
-        if (tab === "keys") updateKeysVisibility(data);
-        if (tab === "visuals") { applyVisualsExtras(data); updateBoxStyleVisibility(); updateLineThicknessVisibility(); updateGpuMonitorVisibility(); }
+        if (tab === "keys") {
+          ensureOption(document.getElementById("keys-makcu_com_port"), data.makcu_com_port);
+          if (data.makcu_com_port && document.activeElement !== document.getElementById("keys-makcu_com_port")) {
+            document.getElementById("keys-makcu_com_port").value = data.makcu_com_port;
+          }
+          var vigemTok = document.getElementById("keys-vigem_net_token");
+          if (vigemTok) vigemTok.placeholder = data.vigem_net_token_set ? "saved — type to replace" : "token";
+          if (!serialPortsLoaded) refreshSerialPorts(false);
+          updateKeysVisibility(data);
+        }
+        if (tab === "visuals") { applyVisualsExtras(data); updateBoxStyleVisibility(); updateVisualsContextVisibility(data); updateGpuMonitorVisibility(); }
         if (tab === "convert" && typeof convertPrecisionSelect !== "undefined" && convertPrecisionSelect
             && document.activeElement !== convertPrecisionSelect && typeof data.trt_fp16_enabled === "boolean") {
           convertPrecisionSelect.value = data.trt_fp16_enabled ? "fp16" : "fp32";
@@ -709,6 +757,14 @@
         // preset load) says why it failed.
         if (!silent && err && err.status !== 401) notify("Could not load " + tab + " settings: " + err.message, true);
       });
+  }
+
+  // A loaded preset/config can touch fields on any tab (and a model/precision change): re-read every
+  // generic-schema tab plus the model list, so the whole client shows the new live config.
+  function resyncAllTabs() {
+    clearModelStaged();
+    GENERIC_SCHEMA_TABS.forEach(function (t) { loadTabSettings(t, true); });
+    loadModelList();
   }
 
   function pushTabSetting(tab, key, value) {
@@ -741,120 +797,127 @@
         var value = readGenericValue(el, type);
         pushTabSetting(tab, key, value);
         if (tab === "capture" && key === "screenshot_method") updateCaptureVisibility(value);
-        if (tab === "capture" && (key === "uvc_capture_method" || key === "uvc_dshow_backend" || key === "uvc_ffmpeg_enabled")) {
+        if (tab === "capture" && (key === "uvc_capture_method" || key === "uvc_engine")) {
           updateUvcSubVisibility();
         }
-        if (tab === "inference" && (key === "fov_reduce_on_target_enabled" || key === "fov_shrink_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
-        if (tab === "inference" && (key === "afov_source" || key === "afov_predict_enabled")) updateAnchorFovVisibility();
-        if (tab === "inference" && (key === "anchor_enabled" || key === "anchor_mode" || key === "fov_reduce_on_target_enabled" || key === "fov_shrink_mode")) updateAnchorVisibility();
+        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
+        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior")) updateAnchorFovVisibility();
+        if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
+        if (tab === "capture" && key === "hud_udp_enabled") updateWeaponDetectVisibility();
+        if (tab === "inference" && key === "detect_mode") updateDetectModeVisibility();
         if (tab === "aim" && HUMANIZATION_TOGGLE_KEYS.indexOf(key) !== -1) updateHumanizationVisibility();
         if (tab === "aim" && AIM_TUNING_TOGGLE_KEYS.indexOf(key) !== -1) updateAimTuningVisibility();
         if (tab === "visuals" && key === "box_full_rect") updateBoxStyleVisibility();
         if (tab === "visuals" && LINE_THICKNESS_TOGGLE_KEYS.indexOf(key) !== -1) updateLineThicknessVisibility();
         if (tab === "visuals" && key === "status_panel_show_gpu") updateGpuMonitorVisibility();
+        if (tab === "visuals" && key === "enable_acrylic") updateVisualsContextVisibility();
         if (tab === "visuals" && (key === "web_esp_http_port" || key === "web_esp_ws_port")) {
           scheduleWebEspRestart();
         }
-        if (tab === "keys" && (key === "makcu_connection" || key === "makcu_device_hotkeys" || key === "makcu_mouse_spread_enabled")) {
+        if (tab === "keys" && (key === "makcu_connection" || key === "makcu_device_hotkeys" || key === "makcu_mouse_spread_enabled" || key === "remote_btn_enabled")) {
           updateKeysVisibility(lastSettings.keys || {});
         }
-        // One-directional coupling, mirroring trigger_page.py's
-        // _onAlwaysAutoFireChanged(): turning Always Auto-Fire ON also
-        // disables Keep Detecting While Idle — turning it back off does
-        // NOT re-enable idle detect (Qt doesn't either). idle_detect_enabled
-        // lives on the "inference" tab's own schema, so this is a second,
-        // independent POST to a different tab's route, not a same-tab
-        // coupled body — same "client already has both values in hand"
-        // precedent as every other coupled write in this file.
-        if (tab === "trigger" && key === "always_auto_fire" && value === true) {
-          pushTabSetting("inference", "idle_detect_enabled", false);
-        }
+        // Always Auto-Fire no longer rewrites the saved "When Not Aiming" choice: the loop already
+        // ignores the reduced rate while it is on (core/detect_mode.py), and the Inference tab shows a note.
       });
     });
   }
 
   // Mirrors inference_page.py's _updateFovReduceVisibility()/_updateTrackingVisibility():
-  // shrink settings need "Reduce FOV"; Dynamic Safeguards only in Dynamic mode; the
-  // retention cards need Sticky Target Lock too; the tracking cards need Sticky Lock.
-  function updateFovReduceVisibility(enabled) {
+  // the shrink settings need a shrinking FOV mode (Fixed/Adaptive/Dynamic); Dynamic Safeguards only in
+  // Dynamic; the retention cards need Sticky Target Lock too (the lock settings are on the Aim tab).
+  function updateFovReduceVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
-    var reduceEl = el("inf-fov_reduce_on_target_enabled");
-    var on = (enabled !== undefined) ? !!enabled : (reduceEl ? reduceEl.checked : !!d.fov_reduce_on_target_enabled);
+    var mode = (el("inf-fov_mode") || {}).value || d.fov_mode || "off";
+    var on = mode === "fixed" || mode === "adaptive" || mode === "dynamic";
     var sticky = !!d.sticky_lock_enabled;
-    var mode = (el("inf-fov_shrink_mode") || {}).value || d.fov_shrink_mode;
     var ret = el("inf-fov_retention_enabled") ? el("inf-fov_retention_enabled").checked : !!d.fov_retention_enabled;
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    // Anchor FOV owns the centre and radius: the shrink cards (and their master switch)
-    // only apply to Fixed/Adaptive/Dynamic. The mode picker itself is always available.
-    var shrink = on && mode !== "anchor";
-    show("inf-fov-reduce-card", mode !== "anchor");
+    // Anchor FOV owns the centre and radius: the shrink cards only apply to Fixed/Adaptive/Dynamic.
+    var shrink = on;
     show("inf-fov-min-size-card", shrink);
     show("inf-fov-min-duration-card", shrink);
     show("inf-fov-mode-card", true);
     show("inf-fov-dynsafe-card", shrink && mode === "dynamic");
-    show("inf-fov-delay-card", shrink);
     show("inf-fov-recovery-card", shrink);
     show("inf-fov-retention-card", shrink && sticky);
     show("inf-fov-retention-pct-card", shrink && sticky && ret);
     updateAnchorFovVisibility();
-    ["inf-minlock-card", "inf-trackconf-card", "inf-switch-card", "inf-radius-card", "inf-losttimeout-card"]
-      .forEach(function (id) { show(id, sticky); });
+    show("inf-sticky-hint-card", shrink && !sticky);
   }
 
   // Mirrors inference_page.py's _updateAnchorFovVisibility(): the Anchor FOV groups appear only
-  // in Anchor mode; Position/Offsets need a box source, Manual X/Y the manual one, the
-  // prediction sliders need prediction on, the Lost Delay needs a lost behaviour.
+  // in Anchor mode; Position needs a box source (Manual is a point from the crosshair; the
+  // offsets apply to every source).
   function updateAnchorFovVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
     var val = function (key, fallback) { var e = el("inf-" + key); return e ? (e.type === "checkbox" ? e.checked : e.value) : (d[key] !== undefined ? d[key] : fallback); };
-    var mode = val("fov_shrink_mode", "adaptive");
+    var mode = val("fov_mode", "off");
     var anchor = mode === "anchor";
     var src = val("afov_source", "detection");
-    var pred = !!val("afov_predict_enabled", false);
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    ["anchor", "move", "pred", "lost", "radius"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
+    ["anchor", "move", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
     show("inf-afov-position-card", anchor && src !== "manual");
-    show("inf-afov-offx-card", anchor && src !== "manual");
-    show("inf-afov-offy-card", anchor && src !== "manual");
-    show("inf-afov-manx-card", anchor && src === "manual");
-    show("inf-afov-many-card", anchor && src === "manual");
-    show("inf-afov-predstr-card", anchor && pred);
-    show("inf-afov-predtime-card", anchor && pred);
   }
 
-  // Mirrors inference_page.py's _updateAnchorVisibility(): settings appear only while Anchor
-  // Prediction is on; smoothing/acceleration only where the mode uses them; the FOV-influence
-  // cards only while FOV shrinking is on.
+  // Mirrors inference_page.py's _updateAnchorVisibility(): Anchor Box Prediction shows only what is
+  // FOV-specific, and only while it acts -- the horizon and the estimator hint with the switch, the
+  // influence of the current shrink mode only (Fixed and Anchor FOV have none). The estimator tuning
+  // is on the Aim tab (updateAimTuningVisibility()).
   function updateAnchorVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
     var on = el("inf-anchor_enabled") ? el("inf-anchor_enabled").checked : !!d.anchor_enabled;
-    var mode = (el("inf-anchor_mode") || {}).value || d.anchor_mode || "adaptive";
-    var fov = el("inf-fov_reduce_on_target_enabled") ? el("inf-fov_reduce_on_target_enabled").checked : !!d.fov_reduce_on_target_enabled;
+    var fovMode = (el("inf-fov_mode") || {}).value || d.fov_mode || "off";
+    var fov = fovMode === "fixed" || fovMode === "adaptive" || fovMode === "dynamic";
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    // The estimator tuning is shared with the Aim tab's "Anchor" Prediction Method, which works
-    // without the master switch (server extra aim_uses_anchor = prediction on + method anchor);
-    // the horizon and the FOV influences are FOV-only and still need Enable Anchor Prediction.
-    var aimAnchor = !!d.aim_uses_anchor;
-    var shared = on || aimAnchor;
-    var active = on && mode !== "disabled";
-    var sharedActive = shared && mode !== "disabled";
-    show("inf-anchor-mode-card", shared);
-    show("inf-anchor-horizon-card", active);
-    ["strength", "conf", "history", "maxdist"].forEach(function (k) { show("inf-anchor-" + k + "-card", sharedActive); });
-    show("inf-anchor-smoothing-card", shared && (mode === "smoothed" || mode === "adaptive"));
-    show("inf-anchor-accel-card", sharedActive && mode !== "linear");
-    var fovMode = (el("inf-fov_shrink_mode") || {}).value || d.fov_shrink_mode || "adaptive";
-    show("inf-anchor-infl-adaptive-card", active && fov && fovMode !== "anchor");
-    show("inf-anchor-infl-dynamic-card", active && fov && fovMode !== "anchor");
+    show("inf-anchor-horizon-card", on);
+    show("inf-anchor-hint-card", on);
+    show("inf-anchor-infl-adaptive-card", on && fov && fovMode === "adaptive");
+    show("inf-anchor-infl-dynamic-card", on && fov && fovMode === "dynamic");
   }
 
+  // The note says when "Reduced speed" cannot apply (server extra reduced_rate_ignored = Always Aim /
+  // Always Auto-Fire on), mirroring inference_page.py.
+  function updateDetectModeVisibility() {
+    var d = lastSettings.inference || {};
+    var sel = document.getElementById("inf-detect_mode");
+    var mode = sel ? sel.value : d.detect_mode;
+    var note = document.getElementById("inf-detect-mode-note");
+    if (note) note.classList.toggle("hidden", !(mode === "reduced" && d.reduced_rate_ignored));
+  }
+
+  // Same display rules as inference_page.py: the cursor-follow FOV is meaningless for the external feeds
+  // (uvc/ndi/udp). Display only — the
+  // saved values are untouched (the loop derives the effective ones).
+  function updateInferenceProviderVisibility(data) {
+    var follow = document.getElementById("inf-follow-mouse-card");
+    var external = ["uvc", "ndi", "udp"].indexOf(String(data.screenshot_method || "").toLowerCase()) !== -1;
+    if (follow) follow.classList.toggle("hidden", external);
+  }
+
+  // Weapon Detection method (Inference tab) -> what the other tabs show. Mirrors the Qt pages:
+  // off = nothing weapon-related; OCR = scan rate + ROI; ONNX = + threshold, HUD model, HUD UDP stream.
+  var weaponMode = "off";
+  function noteWeaponMode(mode) {
+    if (typeof mode === "string") weaponMode = mode;
+    updateWeaponDetectVisibility();
+  }
   function updateWeaponDetectVisibility(mode) {
-    var card = document.getElementById("inf-hud-confidence-card");
-    if (card) card.classList.toggle("hidden", mode !== "v2_onnx");
+    if (typeof mode === "string") weaponMode = mode;
+    var onnx = weaponMode === "v2_onnx", active = onnx || weaponMode === "v1_ocr";
+    function toggle(id, show) {
+      var el = document.getElementById(id);
+      if (el) el.classList.toggle("hidden", !show);
+    }
+    var hudUdp = document.getElementById("cap-hud_udp_enabled");
+    toggle("cap-weapon-module", active);
+    toggle("cap-hud-udp-enable-card", onnx);
+    toggle("cap-hud-udp-port-card", onnx && !!(hudUdp && hudUdp.checked));
+    toggle("model-hud-module", onnx);
   }
 
   // ---------------------------------------------------------------------
@@ -867,13 +930,13 @@
     "humanization.micro_jitter_enabled",
     "humanization.motion_variation_enabled",
     "humanization.speed_shaping_enabled",
-    "humanization.micro_stutter_enabled",
-    "humanization.reaction_variability_enabled",
   ];
 
   // Advanced Aim Tuning: each sub-setting is shown only while the option it
   // tunes is active, mirroring aim_page.py's _updateAimTuningVisibility().
-  var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "prediction_method", "prediction_ego_motion_comp", "aim_ema_smoothing_enabled", "sticky_gap_extrapolate"];
+  var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
+    "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
+    "target_priority_mode", "anchor_mode"];
 
   function updateAimTuningVisibility() {
     function el(id) { return document.getElementById(id); }
@@ -883,17 +946,39 @@
       if (card) card.classList.toggle("hidden", !show);
     }
     var predOn = !!(el("aim-prediction_enabled") && el("aim-prediction_enabled").checked);
-    var method = el("aim-prediction_method") ? el("aim-prediction_method").value : "velocity";
-    setCard("aim-prediction_method", predOn);
-    setCard("aim-prediction_lead_frames", predOn && method === "rolling");
-    setCard("aim-prediction_adaptive_lead", predOn && method !== "rolling");
-    setCard("aim-prediction_capture_timestamps", predOn && method !== "rolling");
-    setCard("aim-prediction_lsq_fit", predOn && method === "velocity");
-    setCard("aim-prediction_velocity_deadzone_px_s", predOn && method === "velocity");
-    setCard("aim-prediction_ego_motion_comp", predOn);
-    setCard("aim-prediction_ego_motion_scale", predOn && !!(el("aim-prediction_ego_motion_comp") && el("aim-prediction_ego_motion_comp").checked));
+    setCard("aim-prediction_adaptive_lead", predOn);
+    setCard("aim-prediction_capture_timestamps", predOn);
+    setCard("aim-prediction_lsq_fit", predOn);
+    setCard("aim-prediction_velocity_deadzone_px_s", predOn);
     setCard("aim-aim_ema_smoothing", !!(el("aim-aim_ema_smoothing_enabled") && el("aim-aim_ema_smoothing_enabled").checked));
-    setCard("aim-sticky_gap_frames", !!(el("aim-sticky_gap_extrapolate") && el("aim-sticky_gap_extrapolate").checked));
+    // Same parent -> child rules as aim_page.py (display only; hidden options keep their values).
+    function on(id) { return !!(el(id) && el(id).checked); }
+    var stickyOn = on("aim-sticky_lock_enabled");
+    setCard("aim-prediction_horizon_ms", predOn);
+    setCard("aim-prediction_max_velocity", predOn);
+    setCard("aim-prediction_history_len", predOn);
+    setCard("aim-lock_persistence_ms", stickyOn);
+    ["lost_target_timeout_ms", "min_lock_duration_ms", "target_switch_threshold", "reacquire_radius_px", "tracking_confidence"]
+      .forEach(function (k) { setCard("aim-" + k, stickyOn); });
+    setCard("aim-kalman_process_noise", on("aim-kalman_enabled"));
+    setCard("aim-kalman_measurement_noise", on("aim-kalman_enabled"));
+    ["aim_y_reduce_delay", "aim_y_reduce_floor", "aim_y_reduce_ramp", "aim_y_reduce_settle_px", "aim_y_vel_restore_px_s"].forEach(function (k) {
+      setCard("aim-" + k, on("aim-aim_y_reduce_enabled"));
+    });
+    setCard("aim-target_priority_confidence_weight", !!(el("aim-target_priority_mode") && el("aim-target_priority_mode").value === "composite"));
+
+    // Anchor Estimator: shown while Box Prediction (Inference tab, server extra anchor_enabled) uses it
+    // (same rule as aim_page._updateAnchorEstimatorVisibility()).
+    var d = lastSettings.aim || {};
+    var shared = !!d.anchor_enabled;
+    var sec = el("aim-anchor-est-sec");
+    if (sec) sec.classList.toggle("hidden", !shared);
+    var amode = (el("aim-anchor_mode") || {}).value || d.anchor_mode || "adaptive";
+    ["mode", "strength", "accel", "conf", "history", "maxdist"].forEach(function (k) {
+      var c = el("aim-anchor-" + k + "-card"); if (c) c.classList.toggle("hidden", !shared);
+    });
+    var sm = el("aim-anchor-smoothing-card");
+    if (sm) sm.classList.toggle("hidden", !(shared && (amode === "smoothed" || amode === "adaptive")));
   }
 
   function updateHumanizationVisibility() {
@@ -906,15 +991,12 @@
     gate("aim-humanization-micro-jitter-enabled", "aim-humanization-jitter-subgroup");
     gate("aim-humanization-motion-variation-enabled", "aim-humanization-motion-variation-subgroup");
     gate("aim-humanization-speed-shaping-enabled", "aim-humanization-speed-shaping-subgroup");
-    gate("aim-humanization-micro-stutter-enabled", "aim-humanization-stutter-subgroup");
-    gate("aim-humanization-reaction-variability-enabled", "aim-humanization-reaction-subgroup");
   }
 
   document.getElementById("aim-humanization-reset-btn").addEventListener("click", function () {
     var btn = document.getElementById("aim-humanization-reset-btn");
     btn.disabled = true;
-    fetch("/api/control/humanization_reset", { method: "POST", headers: authHeaders() })
-      .catch(function () {})
+    actionCall("Could not reset humanization", "POST", "/api/control/humanization_reset", {}, "Humanization reset to defaults")
       .then(function () {
         loadTabSettings("aim"); // re-pull the fresh HumanizationConfig() defaults
         btn.disabled = false;
@@ -966,28 +1048,10 @@
       .catch(function () { loadTabSettings("aim"); });
   });
 
-  // mouse_move_method is data-custom — switching to "makcu" must also set
-  // mouse_click_method="makcu", mirroring aim_page.py's
-  // _onMouseMoveChanged(). ensure_ddxoft_ready() and the cross-page
-  // keysInterface visibility refresh the GUI does on this same change have
-  // no remote equivalent — the Keys & HW panel already re-fetches its own
-  // visibility state every time it's activated, so it self-heals without
-  // needing a push from here.
-  document.getElementById("aim-mouse_move_method").addEventListener("change", function (e) {
-    var method = e.target.value;
-    var body = { mouse_move_method: method };
-    if (method === "makcu") body.mouse_click_method = "makcu";
-    fetch("/api/settings/aim", {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify(body),
-    })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (data) {
-        if (!data || data.ok === false) loadTabSettings("aim");
-      })
-      .catch(function () { loadTabSettings("aim"); });
-  });
+  // mouse_move_method is a plain generic field now: makcu / vigem_network also set the matching
+  // click method server-side (core/aim_coupling.py via web_control_settings._post_apply), the same
+  // rule the Qt Aim page uses, so there is no second POST here to keep in step. The Keys & HW and
+  // Trigger panels re-fetch their own state whenever they are activated.
 
   // ---------------------------------------------------------------------
   // Keys & HW panel — MAKCU-mode visibility, hotkey VK-select population,
@@ -1032,10 +1096,15 @@
     document.getElementById("keys-makcu-always-aim-button-card").classList.toggle("hidden", hideForAlwaysAim);
     document.getElementById("keys-makcu-always-aim-mode-card").classList.toggle("hidden", hideForAlwaysAim);
     var isVigemNet = data.mouse_move_method === "vigem_network";
-    ["keys-vigem-net-group", "keys-vigem-net-group-title"].forEach(function (id) {
+    ["keys-vigem-net-group", "keys-vigem-net-group-title", "keys-remote-btn-group", "keys-remote-btn-group-title"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.classList.toggle("hidden", !isVigemNet);
     });
+    // The remote aim button only matters once receiving is switched on (live DOM wins over the last fetch).
+    var remoteEl = document.getElementById("keys-remote_btn_enabled");
+    var remoteOn = remoteEl ? remoteEl.checked : !!data.remote_btn_enabled;
+    var remoteCard = document.getElementById("keys-remote_aim_button");
+    if (remoteCard && remoteCard.closest(".field-card")) remoteCard.closest(".field-card").classList.toggle("hidden", !remoteOn);
   }
 
   var vkOptionsLoaded = false;
@@ -1064,35 +1133,31 @@
       .catch(function () {});
   }
 
-  document.getElementById("keys-makcu-port-refresh-btn").addEventListener("click", function () {
+  // COM ports: the saved port is always an option (even before the list is read or if the device is
+  // unplugged), then the live list is merged in. Read once when the Keys tab first loads, and by Refresh.
+  var serialPortsLoaded = false;
+  function refreshSerialPorts(userInitiated) {
     var btn = document.getElementById("keys-makcu-port-refresh-btn");
-    btn.disabled = true;
-    fetch("/api/serial_ports", { headers: authHeaders() })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    if (btn) btn.disabled = true;
+    return api("GET", "/api/serial_ports")
       .then(function (data) {
-        if (!data || data.ok === false) return;
+        if (!data || data.ok === false) throw new Error("no port list");
+        serialPortsLoaded = true;
         var select = document.getElementById("keys-makcu_com_port");
-        var current = select.value;
+        var current = select.value || ((lastSettings.keys || {}).makcu_com_port || "");
         select.innerHTML = "";
-        (data.ports || []).forEach(function (port) {
-          var opt = document.createElement("option");
-          opt.value = port;
-          opt.textContent = port;
-          select.appendChild(opt);
-        });
-        if (current) {
-          var has = Array.prototype.some.call(select.options, function (o) { return o.value === current; });
-          if (!has) {
-            var opt2 = document.createElement("option");
-            opt2.value = current;
-            opt2.textContent = current;
-            select.appendChild(opt2);
-          }
-          select.value = current;
-        }
+        (data.ports || []).forEach(function (port) { ensureOption(select, port); });
+        ensureOption(select, current);
+        if (current) select.value = current;
+        if (userInitiated) notify((data.ports || []).length ? "Ports refreshed" : "No serial ports found");
       })
-      .catch(function () {})
-      .then(function () { btn.disabled = false; });
+      .catch(function (err) {
+        if (userInitiated) notify("Could not list serial ports: " + (err && err.message ? err.message : "request failed"), true);
+      })
+      .then(function () { if (btn) btn.disabled = false; });
+  }
+  document.getElementById("keys-makcu-port-refresh-btn").addEventListener("click", function () {
+    refreshSerialPorts(true);
   });
 
   // ---------------------------------------------------------------------
@@ -1110,43 +1175,35 @@
     }
   }
 
+  // Sets a select from the host's value without fighting the operator: a focused (open) select is left
+  // alone, and the option list is only rebuilt when it actually changed.
+  function syncSelect(select, value, label) {
+    if (!select || value === undefined || value === null || value === "") return;
+    if (document.activeElement === select) return;
+    ensureOption(select, value, label);
+    if (select.value !== String(value)) select.value = String(value);
+  }
+
   function applyCaptureExtras(data) {
     document.getElementById("cap-udp-system-ip").textContent = "Stream to: " + (data.system_ip || "—");
 
     var bindSelect = document.getElementById("cap-udp-bind-ip-select");
     var bindOptions = data.bind_ip_options || ["0.0.0.0"];
-    bindSelect.innerHTML = "";
-    bindOptions.forEach(function (ip) {
-      var opt = document.createElement("option");
-      opt.value = ip;
-      opt.textContent = ip;
-      bindSelect.appendChild(opt);
-    });
-    if (data.udp_bind_ip) {
-      ensureOption(bindSelect, data.udp_bind_ip);
-      bindSelect.value = data.udp_bind_ip;
+    var haveOptions = Array.prototype.map.call(bindSelect.options, function (o) { return o.value; });
+    if (document.activeElement !== bindSelect && haveOptions.join("|") !== bindOptions.join("|")) {
+      bindSelect.innerHTML = "";
+      bindOptions.forEach(function (ip) { ensureOption(bindSelect, ip); });
     }
+    syncSelect(bindSelect, data.udp_bind_ip);
 
-    var deviceSelect = document.getElementById("cap-uvc-device-select");
-    ensureOption(deviceSelect, data.uvc_device_index, "Device " + data.uvc_device_index);
-    deviceSelect.value = String(data.uvc_device_index);
+    syncSelect(document.getElementById("cap-uvc-device-select"), data.uvc_device_index, "Device " + data.uvc_device_index);
 
-    var resSelect = document.getElementById("cap-uvc-resolution-select");
     if (data.uvc_width && data.uvc_height) {
-      var resText = data.uvc_width + "x" + data.uvc_height;
-      ensureOption(resSelect, resText);
-      resSelect.value = resText;
+      syncSelect(document.getElementById("cap-uvc-resolution-select"), data.uvc_width + "x" + data.uvc_height);
     }
 
-    var fpsSelect = document.getElementById("cap-uvc-fps-select");
-    ensureOption(fpsSelect, data.uvc_fps);
-    fpsSelect.value = String(data.uvc_fps);
-
-    var ndiSelect = document.getElementById("cap-ndi-source-select");
-    if (data.ndi_source_name) {
-      ensureOption(ndiSelect, data.ndi_source_name);
-      ndiSelect.value = data.ndi_source_name;
-    }
+    syncSelect(document.getElementById("cap-uvc-fps-select"), data.uvc_fps);
+    syncSelect(document.getElementById("cap-ndi-source-select"), data.ndi_source_name);
 
     var hwInfo = document.getElementById("cap-uvc-hw-info");
     if (data.uvc_actual_width && data.uvc_actual_height) {
@@ -1251,13 +1308,18 @@
   function updateUvcSubVisibility() {
     var methodEl = document.getElementById("cap-uvc_capture_method");
     var isDshow = !!(methodEl && methodEl.value === "dshow");
-    var v2El = document.getElementById("cap-uvc_dshow_backend");
-    var isV1 = !(v2El && v2El.checked);
-    var ffEl = document.getElementById("cap-uvc_ffmpeg_enabled");
-    var ffOn = !!(ffEl && ffEl.checked);
-    document.getElementById("cap-uvc-dshow-v2-card").classList.toggle("hidden", !isDshow);
-    document.getElementById("cap-uvc-ffmpeg-enabled-card").classList.toggle("hidden", !(isDshow && isV1));
-    document.getElementById("cap-uvc-ffmpeg-path-card").classList.toggle("hidden", !(isDshow && isV1 && ffOn));
+    var engEl = document.getElementById("cap-uvc_engine");
+    var engine = engEl ? engEl.value : "opencv";
+    document.getElementById("cap-uvc-engine-card").classList.toggle("hidden", !isDshow);
+    document.getElementById("cap-uvc-ffmpeg-path-card").classList.toggle("hidden", !(isDshow && engine === "ffmpeg"));
+    // The native DLL only implements MJPEG and NV12 (as in the Qt page): grey the other formats
+    // out instead of rewriting the saved choice, so leaving the native engine restores it.
+    var fmtEl = document.getElementById("cap-uvc_video_format");
+    if (fmtEl) {
+      Array.prototype.forEach.call(fmtEl.options, function (o) {
+        o.disabled = isDshow && engine === "native" && o.value !== "mjpeg" && o.value !== "nv12";
+      });
+    }
   }
 
   document.getElementById("cap-uvc-resolution-select").addEventListener("change", function (e) {
@@ -1464,11 +1526,34 @@
   ];
   var LINE_THICKNESS_TOGGLE_KEYS = ["show_fov", "show_detect_range", "show_tracer_line", "show_aim_prediction_marker"];
   function updateLineThicknessVisibility() {
+    var predOn = !!((lastSettings.visuals || {}).prediction_or_kalman);
     LINE_THICKNESS_CARDS.forEach(function (pair) {
       var toggle = document.getElementById(pair[0]);
       var card = document.getElementById(pair[1]);
-      if (card) card.classList.toggle("hidden", !(toggle && toggle.checked));
+      var show = !!(toggle && toggle.checked);
+      if (pair[1] === "vis-marker-thickness-card") show = show && predOn;
+      if (card) card.classList.toggle("hidden", !show);
     });
+  }
+
+  // Show an option only while what it draws / configures can exist (same rules as visuals_page.py). Display
+  // only: hidden options keep their values.
+  function updateVisualsContextVisibility(data) {
+    data = data || lastSettings.visuals || {};
+    function setHidden(id, hide) {
+      var el = document.getElementById(id);
+      if (el) el.classList.toggle("hidden", !!hide);
+    }
+    setHidden("vis-stick-gauge-card", data.mouse_move_method !== "vigem_network");
+    setHidden("vis-anchor-debug-card", !data.anchor_enabled);
+    setHidden("vis-aim-marker-card", !data.prediction_or_kalman);
+    var acrylic = document.getElementById("vis-enable_acrylic");
+    setHidden("vis-acrylic-alpha-card", !(acrylic && acrylic.checked));
+    var webOn = !!(document.getElementById("vis-web_esp_enabled") || {}).checked;
+    ["vis-web-esp-http-card", "vis-web-esp-ws-card", "vis-web-esp-fps-card", "vis-web-esp-connect-card"].forEach(function (id) {
+      setHidden(id, !webOn);
+    });
+    updateLineThicknessVisibility();
   }
 
   function updateBoxStyleVisibility() {
@@ -1503,9 +1588,8 @@
     if (webEspRestartTimer) clearTimeout(webEspRestartTimer);
     webEspRestartTimer = setTimeout(function () {
       webEspRestartTimer = null;
-      fetch("/api/control/web_esp_restart", { method: "POST", headers: authHeaders() })
-        .catch(function () {})
-        .then(function () { loadTabSettings("visuals"); });
+      actionCall("Could not restart Web ESP", "POST", "/api/control/web_esp_restart", {})
+        .then(function () { loadTabSettings("visuals", true); });
     }, 600);
   }
 
@@ -1513,20 +1597,12 @@
     if (suppressWebEspToggleEcho) return;
     var enabled = e.target.checked;
     e.target.disabled = true;
-    fetch("/api/control/web_esp_enabled", {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ enabled: enabled }),
-    })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    actionCall("Could not " + (enabled ? "start" : "stop") + " Web ESP", "POST", "/api/control/web_esp_enabled", { enabled: enabled })
       .then(function (data) {
-        if (!data || data.ok === false) {
-          e.target.checked = !enabled;
-        } else {
-          loadTabSettings("visuals");
-        }
+        if (!data) e.target.checked = !enabled;
+        else loadTabSettings("visuals", true);
+        updateVisualsContextVisibility();
       })
-      .catch(function () { e.target.checked = !enabled; })
       .then(function () { e.target.disabled = false; });
   });
 
@@ -1535,8 +1611,7 @@
   document.getElementById("vis-web-esp-open-btn").addEventListener("click", function () {
     var btn = document.getElementById("vis-web-esp-open-btn");
     btn.disabled = true;
-    fetch("/api/control/web_esp_open", { method: "POST", headers: authHeaders() })
-      .catch(function () {})
+    actionCall("Could not open Web ESP", "POST", "/api/control/web_esp_open", {}, "Opened on the Axiom PC")
       .then(function () { btn.disabled = false; });
   });
 
@@ -1732,7 +1807,7 @@
                 // The just-loaded preset/config can touch fields on any
                 // tab — resync every generic-schema tab so the whole
                 // client reflects the new live config, not just Configs.
-                ["model", "capture", "inference", "aim", "keys", "visuals"].forEach(function (t) { loadTabSettings(t); });
+                resyncAllTabs();
               } else {
                 reasonEl.textContent = (loadData && loadData.reason) || "failed to load";
               }
@@ -1851,8 +1926,7 @@
     document.getElementById(cfg.openFolderBtnId).addEventListener("click", function () {
       var btn = document.getElementById(cfg.openFolderBtnId);
       btn.disabled = true;
-      fetch(cfg.openFolderRoute, { method: "POST", headers: authHeaders() })
-        .catch(function () {})
+      actionCall("Could not open the folder", "POST", cfg.openFolderRoute, {}, "Opened on the Axiom PC")
         .then(function () { btn.disabled = false; });
     });
 
@@ -2018,7 +2092,7 @@
           if (data && data.ok) {
             // Same resync every other successful preset load already does
             // — a preset can touch fields on any generic-schema tab.
-            ["model", "capture", "inference", "aim", "keys", "visuals"].forEach(function (t) { loadTabSettings(t); });
+            resyncAllTabs();
             notify("Loaded preset: " + name);
           } else {
             notify("Could not load preset " + name + (data && data.reason ? " (" + String(data.reason).replace(/_/g, " ") + ")" : ""), true);
@@ -2254,7 +2328,16 @@
     });
   }
 
+  // "Show advanced settings" (sidebar switch, same persisted flag as the Qt app). initAdvancedSettings()
+  // installs the setter; applyStatus() feeds it the server's value on every poll.
+  var advancedOn = true;
+  var advancedPending = false;
+  var setAdvancedFromServer = null;
+
   function applyStatus(s) {
+    if (setAdvancedFromServer && typeof s.show_advanced_settings === "boolean" && !advancedPending) {
+      setAdvancedFromServer(s.show_advanced_settings);
+    }
     applyModelLoadError(s.model_load_error);
     noteModelRuntime(s);
     applyGpu(s.gpu);
@@ -2318,8 +2401,16 @@
       suppressVigemNetToggleEcho = false;
     }
 
-    if (!modelFormPrefilled && s.model) {
-      applyModelSelection(s.model);
+    // A staged pick that now equals the host's value is simply applied; otherwise it is left alone.
+    if (modelStaged.model && s.model && modelSelect.value === s.model) modelStaged.model = false;
+    if (modelStaged.backend && s.selected_backend && backendSelect.value === displayBackend(s.selected_backend)) modelStaged.backend = false;
+    if (modelStaged.precision && typeof s.trt_fp16_enabled === "boolean") {
+      var pSel = document.getElementById("model-precision-select");
+      if (pSel && pSel.value === (s.trt_fp16_enabled ? "fp16" : "fp32")) modelStaged.precision = false;
+    }
+    updateModelPendingHint();
+    if (s.model && !modelStaged.model && !modelSwitchPending && document.activeElement !== modelSelect) {
+      applyModelSelection(s.model);                 // also follows a model change made in the Qt app
       modelFormPrefilled = true;
     }
     // Two guards, both required — without either, the operator picking
@@ -2340,14 +2431,14 @@
     // set/cleared.
     var modelPrecisionSelect = document.getElementById("model-precision-select");
     if (modelPrecisionSelect && typeof s.trt_fp16_enabled === "boolean"
-        && document.activeElement !== modelPrecisionSelect && !modelSwitchPending) {
+        && document.activeElement !== modelPrecisionSelect && !modelStaged.precision && !modelSwitchPending) {
       var precisionValue = s.trt_fp16_enabled ? "fp16" : "fp32";
       if (modelPrecisionSelect.value !== precisionValue) {
         modelPrecisionSelect.value = precisionValue;
         refreshModelOptionLabels();
       }
     }
-    if (s.selected_backend && document.activeElement !== backendSelect && !modelSwitchPending) {
+    if (s.selected_backend && document.activeElement !== backendSelect && !modelStaged.backend && !modelSwitchPending) {
       var backendDisplay = displayBackend(s.selected_backend);
       var hasOption = Array.prototype.some.call(backendSelect.options, function (opt) {
         return opt.value === backendDisplay;
@@ -2594,6 +2685,12 @@
   // resolves one way or another (applied, refused-and-shown, declined, or
   // the restart request itself failed).
   var modelSwitchPending = false;
+  // The switch flow resolved (applied, refused, declined or failed): release the in-flight guard and let
+  // every select resync from the host.
+  function endModelSwitch() {
+    modelSwitchPending = false;
+    clearModelStaged();
+  }
 
   // Confirmed-restart flow for the one reason above that a plain retry
   // can never fix: crossing to/from DirectML needs a real app restart
@@ -2611,7 +2708,7 @@
     );
     if (!confirmed) {
       modelSwitchReason.textContent = "restart declined — model/backend left unchanged";
-      modelSwitchPending = false;
+      endModelSwitch();
       return;
     }
     modelSwitchReason.textContent = "restarting Axiom…";
@@ -2630,7 +2727,7 @@
           modelSwitchReason.textContent = describeModelSwitchReason(data && data.reason);
           // Nothing was actually applied — safe (and correct) to let the
           // next poll resync backendSelect from the still-unchanged config.
-          modelSwitchPending = false;
+          endModelSwitch();
           return;
         }
         modelSwitchReason.textContent = "restarting Axiom — this page reconnects automatically once it's back up";
@@ -2640,7 +2737,7 @@
         // guard now is what lets applyStatus() start reflecting the real,
         // just-confirmed backend instead of fighting it for the remaining
         // few seconds until the process actually restarts.
-        modelSwitchPending = false;
+        endModelSwitch();
       })
       .catch(function () {
         // The process may already be mid-restart by the time this settles
@@ -2648,13 +2745,14 @@
         // loop silently recovers once the new process's server responds
         // again, so there's nothing more to surface here than what's
         // already showing.
-        modelSwitchPending = false;
+        endModelSwitch();
       });
   }
 
   var modelPrecisionSelect = document.getElementById("model-precision-select");
   if (modelPrecisionSelect) {
     modelPrecisionSelect.addEventListener("change", function () {
+      stageModelPick("precision");
       if (convertPrecisionSelect) convertPrecisionSelect.value = modelPrecisionSelect.value;
       refreshModelOptionLabels();
     });
@@ -2701,7 +2799,7 @@
           // and resolved with null — nothing was applied, so it's safe
           // (and necessary — otherwise this would wedge backendSelect's
           // poll-guard permanently true) to release the guard here too.
-          modelSwitchPending = false;
+          endModelSwitch();
           return;
         }
         if (data.ok === false) {
@@ -2745,14 +2843,14 @@
           // pre-switch backend's cache status (or lack of badges at all).
           loadModelList();
         }
-        modelSwitchPending = false;
+        endModelSwitch();
       })
       .catch(function (err) {
         // A thrown exception here means the request never got a response
         // at all (network error, CORS, server unreachable) — distinct
         // from the !res.ok branch above, which did get a response.
         modelSwitchReason.textContent = "request failed (" + (err && err.message ? err.message : "network error") + ")";
-        modelSwitchPending = false;
+        endModelSwitch();
       })
       .then(function () {
         modelSwitchBtn.disabled = false;
@@ -2843,7 +2941,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "19") return;
+    if (cssVer !== "27") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
@@ -3261,6 +3359,68 @@
     stageEl.setAttribute("data-idle", idle);
   }
 
+  // Set once the search box exists; lets the advanced switch re-run the filter.
+  var searchRefresh = null;
+  var ADVANCED_CACHE_KEY = "axiom_show_advanced";
+
+  // "Show advanced settings": cards carrying data-advanced are hidden by CSS (body:not(.show-advanced))
+  // while it is off. Display only — hidden fields keep their values and are still read/synced, exactly
+  // like conditionally hidden ones. The flag itself lives on the host (config show_advanced_settings),
+  // so the Qt app and this page always agree.
+  function initAdvancedSettings() {
+    var toggle = document.getElementById("adv-toggle");
+    // The attribute is written on the control; the card is what hides.
+    Array.prototype.forEach.call(document.querySelectorAll(".main [data-advanced]"), function (el) {
+      if (el.classList.contains("field-card")) return;
+      var card = el.closest(".field-card");
+      if (card) card.setAttribute("data-advanced", "1");
+    });
+    var modules = Array.prototype.slice.call(document.querySelectorAll(".main .module"));
+    var gated = modules.filter(function (m) { return m.querySelector(".field-card[data-advanced]"); });
+
+    function refreshEmptyModules() {
+      gated.forEach(function (m) {
+        // A section whose cards are all advanced would show only its title.
+        var basic = m.querySelector(".field-card:not([data-advanced])");
+        m.classList.toggle("adv-empty", !advancedOn && !basic);
+      });
+    }
+    function setAdvanced(on) {
+      advancedOn = !!on;
+      document.body.classList.toggle("show-advanced", advancedOn);
+      if (toggle) toggle.checked = advancedOn;
+      refreshEmptyModules();
+      if (searchRefresh) searchRefresh();
+      var cached = null;
+      try { cached = window.localStorage; } catch (e) { cached = null; }
+      if (cached) { try { cached.setItem(ADVANCED_CACHE_KEY, advancedOn ? "1" : "0"); } catch (e2) { /* private mode */ } }
+    }
+    // Last known value first (no flash on reload); the first status poll reconfirms it.
+    var last = null;
+    try { last = window.localStorage.getItem(ADVANCED_CACHE_KEY); } catch (e) { last = null; }
+    setAdvanced(last === null ? true : last === "1");
+    setAdvancedFromServer = function (on) {
+      if (document.activeElement === toggle) return;       // never fight the user's own click
+      if (on !== advancedOn) setAdvanced(on);
+    };
+    if (toggle) {
+      toggle.addEventListener("change", function () {
+        var want = toggle.checked;
+        setAdvanced(want);
+        advancedPending = true;
+        api("POST", "/api/settings/visuals", { show_advanced_settings: want })
+          .then(function (data) {
+            if (!data || data.ok === false) throw new Error(data && data.reason ? String(data.reason).replace(/_/g, " ") : "rejected");
+          })
+          .catch(function (err) {
+            setAdvanced(!want);
+            notify("Could not save the advanced settings switch: " + (err && err.message ? err.message : "request failed"), true);
+          })
+          .then(function () { advancedPending = false; });
+      });
+    }
+  }
+
   function initUiEnhancements() {
     var i;
 
@@ -3346,21 +3506,32 @@
       if (!t && !d) return card.textContent.toLowerCase();
       return ((t ? t.textContent : "") + " " + (d ? d.textContent : "")).toLowerCase();
     }
-    function cardVisible(card) {
-      return !card.classList.contains("hidden") && !card.classList.contains("search-hidden")
-        && !(card.closest(".hidden"));
+    function deckText(deck) {
+      var parts = [deck.getAttribute("data-label") || ""];
+      Array.prototype.forEach.call(deck.querySelectorAll("button, [title], input[placeholder], .field-title"), function (el) {
+        parts.push(el.textContent || "", el.getAttribute("title") || "", el.getAttribute("placeholder") || "");
+      });
+      return parts.join(" ").toLowerCase();
     }
     function applySearch() {
       var q = searchInput.value.trim().toLowerCase();
       document.body.classList.toggle("searching", !!q);
       var matches = 0;
+      var advancedMatches = 0;     // hits that are only hidden by the Show advanced settings switch
       Array.prototype.forEach.call(document.querySelectorAll(".main .field-card"), function (card) {
         var hit = !q || cardText(card).indexOf(q) !== -1;
         card.classList.toggle("search-hidden", !hit);
-        if (q && hit && !card.classList.contains("hidden") && !card.closest(".hidden")) matches++;
+        if (q && hit && !card.classList.contains("hidden") && !card.closest(".hidden")) {
+          if (advancedOn || !card.hasAttribute("data-advanced")) matches++;
+          else advancedMatches++;
+        }
       });
       function hasVisibleCard(el) {
-        return el.querySelector(".field-card:not(.search-hidden):not(.hidden)") !== null;
+        var list = el.querySelectorAll(".field-card:not(.search-hidden):not(.hidden)");
+        for (var k = 0; k < list.length; k++) {
+          if (advancedOn || !list[k].hasAttribute("data-advanced")) return true;
+        }
+        return false;
       }
       // Panels are: title, an optional .deck (primary controls) and a
       // .modules wrapper of <section class="module"> blocks, each a group
@@ -3370,6 +3541,9 @@
         var anyInPanel = false;
         Array.prototype.forEach.call(panel.querySelectorAll(".deck, .module"), function (box) {
           var vis = hasVisibleCard(box);
+          // A deck holds the tab's primary controls (model picker, Start/Stop AI, capture method), which are
+          // not field cards: match them by their label, button captions and tooltips instead of hiding them.
+          if (!vis && q && box.classList.contains("deck") && deckText(box).indexOf(q) !== -1) vis = true;
           box.classList.toggle("search-hidden", !!q && !vis);
           if (vis && !box.closest(".hidden")) anyInPanel = true;
         });
@@ -3382,14 +3556,21 @@
         });
         panel.classList.toggle("search-hidden", !!q && !anyInPanel);
       });
-      searchCount.textContent = q ? (matches + (matches === 1 ? " setting" : " settings") + " match") : "";
+      var countText = q ? (matches + (matches === 1 ? " setting" : " settings") + " match") : "";
+      if (q && advancedMatches) {
+        countText += " · " + advancedMatches + " more in advanced settings (turn on Show advanced settings)";
+      }
+      searchCount.textContent = countText;
     }
+    searchRefresh = applySearch;
     if (searchInput) {
       searchInput.addEventListener("input", applySearch);
       searchInput.addEventListener("keydown", function (e) {
         if (e.key === "Escape") { searchInput.value = ""; applySearch(); }
       });
     }
+
+    initAdvancedSettings();
 
     // Phones: the sidebar (token/status/presets) is collapsible so settings
     // aren't buried underneath it. Starts collapsed once a token exists.
@@ -3419,6 +3600,7 @@
       Array.prototype.forEach.call(document.querySelectorAll('input[name="ui-style"]'), function (r) {
         r.checked = r.value === style;
       });
+      layoutTabs();
       if (announce) notify("Interface style: " + (style === "studio" ? "Studio" : "Instrument"));
     }
     applyUiStyle(document.documentElement.getAttribute("data-ui"), false);
@@ -3471,10 +3653,269 @@
           titleEl.setAttribute("aria-expanded", on ? "false" : "true");
         });
         applyUiStyle("studio", false);
+        resetAccent();
+        applyTheme("dark", false);
+        lsRemove(MOTION_KEY);
+        applyMotion(!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches), false);
+        lsRemove(MOTION_KEY);
         notify("Page layout reset");
       });
     }
   }
+
+
+  // ------------------------------------------------------------------
+  // Appearance (this browser only): colour theme, accent, motion; the
+  // floating tab pill's sliding capsule; install + service worker.
+  // ------------------------------------------------------------------
+  var THEME_KEY = "axiom_theme", ACCENT_KEY = "axiom_accent", MOTION_KEY = "axiom_motion";
+  var ACCENT_PRESETS = [["Violet", "#7c6cf0"], ["Purple", "#a662aa"], ["Pink", "#e05fb0"], ["Blue", "#4f8cff"], ["Teal", "#2fb8a6"]];
+  var DEFAULT_ACCENT = "#7c6cf0";
+  var rootEl = document.documentElement;
+
+  function lsSet(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* storage unavailable */ } }
+  function lsRemove(key) { try { localStorage.removeItem(key); } catch (e) { /* storage unavailable */ } }
+  function motionOn() { return rootEl.getAttribute("data-motion") !== "off"; }
+  function isHexColour(v) { return /^#[0-9a-fA-F]{6}$/.test(v || ""); }
+
+  // Everything cross-fades for a moment when theme or accent change (skipped when motion is off).
+  var themeAnimTimer = null;
+  function pulseThemeAnim() {
+    if (!motionOn()) return;
+    rootEl.classList.add("theme-anim");
+    clearTimeout(themeAnimTimer);
+    themeAnimTimer = setTimeout(function () { rootEl.classList.remove("theme-anim"); }, 360);
+  }
+
+  function updateThemeMeta() {
+    var meta = document.querySelector('meta[name="theme-color"]');
+    var bg = getComputedStyle(rootEl).getPropertyValue("--bg").trim();     // follows Studio / Instrument and the theme
+    if (meta) meta.setAttribute("content", bg || (rootEl.getAttribute("data-theme") === "light" ? "#eef0fb" : "#0e1022"));
+    var btn = document.getElementById("theme-toggle");
+    if (btn) {
+      var use = btn.querySelector("use");
+      // like the desktop app: the icon shows the current theme
+      if (use) use.setAttribute("href", rootEl.getAttribute("data-theme") === "light" ? "#i-sun" : "#i-moon");
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="ui-theme"]'), function (r) {
+      r.checked = r.value === rootEl.getAttribute("data-theme");
+    });
+  }
+  function applyTheme(theme, announce) {
+    if (theme !== "light") theme = "dark";
+    pulseThemeAnim();
+    rootEl.setAttribute("data-theme", theme);
+    lsSet(THEME_KEY, theme);
+    updateThemeMeta();
+    layoutTabs();
+    if (announce) notify("Theme: " + (theme === "light" ? "Light" : "Dark"));
+  }
+
+  function currentAccent() {
+    var inline = rootEl.style.getPropertyValue("--accent").trim();
+    return isHexColour(inline) ? inline.toLowerCase() : "";
+  }
+  function applyAccent(hex, announce) {
+    if (!isHexColour(hex)) return false;
+    hex = hex.toLowerCase();
+    var r = parseInt(hex.substr(1, 2), 16), g = parseInt(hex.substr(3, 2), 16), b = parseInt(hex.substr(5, 2), 16);
+    pulseThemeAnim();
+    rootEl.style.setProperty("--accent", hex);
+    rootEl.style.setProperty("--accent-rgb", r + ", " + g + ", " + b);
+    rootEl.style.setProperty("--on-accent", (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.62 ? "#14141c" : "#ffffff");
+    rootEl.setAttribute("data-accent", "custom");
+    lsSet(ACCENT_KEY, hex);
+    syncAccentControls();
+    if (announce) notify("Accent colour: " + hex);
+    return true;
+  }
+  function resetAccent() {
+    ["--accent", "--accent-rgb", "--on-accent"].forEach(function (k) { rootEl.style.removeProperty(k); });
+    rootEl.removeAttribute("data-accent");
+    lsRemove(ACCENT_KEY);
+    syncAccentControls();
+  }
+  function syncAccentControls() {
+    var now = currentAccent() || DEFAULT_ACCENT;
+    var hexInput = document.getElementById("accent-hex");
+    if (hexInput && document.activeElement !== hexInput) hexInput.value = now;
+    Array.prototype.forEach.call(document.querySelectorAll(".accent-swatch"), function (sw) {
+      sw.setAttribute("aria-checked", sw.getAttribute("data-hex") === now ? "true" : "false");
+    });
+  }
+  function applyMotion(on, announce) {
+    rootEl.setAttribute("data-motion", on ? "on" : "off");
+    lsSet(MOTION_KEY, on ? "on" : "off");
+    var t = document.getElementById("motion-toggle");
+    if (t) t.checked = on;
+    layoutTabs();
+    if (announce) notify("UI animations " + (on ? "on" : "off"));
+  }
+
+  // Sliding capsule behind the active tab (Studio look). Collapsed tabs are icon-only; the active one
+  // (or all of them when the bar has room) shows its label. Positions come from measured label widths.
+  var TAB_ICON_W = 38, TAB_GAP = 2, TAB_PAD = 4;
+  var layoutQueued = false;
+  var appearanceReady = false;   // activateTab() runs once at startup, before this block's variables exist
+  function layoutTabs() {
+    if (!appearanceReady) return;
+    var tabs = document.querySelector(".tabs");
+    var cap = tabs && tabs.querySelector(".tab-capsule");
+    if (!tabs || !cap) return;
+    if (rootEl.getAttribute("data-ui") !== "studio") { tabs.classList.remove("capsule-ready"); tabs.removeAttribute("data-labels"); return; }
+    var list = Array.prototype.slice.call(tabs.querySelectorAll(".tab"));
+    var active = tabs.querySelector(".tab.active");
+    if (!active) return;
+    function expandedW(tab) {
+      var lbl = tab.querySelector(".tab-label");
+      return 18 + 24 + 7 + (lbl ? lbl.scrollWidth : 0);
+    }
+    var bar = tabs.parentElement;
+    var used = 0;
+    Array.prototype.forEach.call(bar.children, function (el) { if (el !== tabs && el.offsetParent !== null) used += el.offsetWidth + 14; });
+    var avail = bar.clientWidth - 48 - used;
+    var allW = list.reduce(function (n, t) { return n + expandedW(t); }, 0) + TAB_GAP * (list.length - 1) + 2 * TAB_PAD;
+    var mode = (window.innerWidth > 900 && allW <= avail) ? "all" : "active";
+    tabs.setAttribute("data-labels", mode);
+    var x = TAB_PAD, tx = TAB_PAD, tw = TAB_ICON_W;
+    list.forEach(function (t) {
+      var w = (mode === "all" || t === active) ? expandedW(t) : TAB_ICON_W;
+      if (t === active) { tx = x; tw = w; }
+      x += w + TAB_GAP;
+    });
+    cap.style.width = tw + "px";
+    cap.style.transform = "translateX(" + tx + "px)";
+    tabs.classList.add("capsule-ready");
+  }
+  function queueLayoutTabs() {
+    if (layoutQueued) return;
+    layoutQueued = true;
+    requestAnimationFrame(function () { layoutQueued = false; layoutTabs(); });
+  }
+  window.addEventListener("resize", queueLayoutTabs);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(queueLayoutTabs);
+
+  // Install as an app + service worker (secure contexts only: https:// or http://localhost).
+  var deferredInstall = null;
+  function isStandalone() {
+    return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  }
+  function updateInstallUi() {
+    var status = document.getElementById("other-install-status");
+    var btn = document.getElementById("other-install-btn");
+    if (!status || !btn) return;
+    btn.hidden = true;
+    if (isStandalone()) {
+      status.textContent = "Running as an installed app.";
+    } else if (deferredInstall) {
+      status.textContent = "Install this page as an app on this device (own window, home-screen icon).";
+      btn.hidden = false;
+    } else if (!window.isSecureContext) {
+      status.textContent = "Not available over plain http://" + location.host + ". Browsers only install apps from https:// or http://localhost — " +
+        "open this page through an https address (reverse proxy or tunnel) to install it and use it offline.";
+    } else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+      status.textContent = "On iPhone / iPad: Share → Add to Home Screen.";
+    } else {
+      status.textContent = "Use your browser's menu (Install app / Add to Home screen). It may already be installed.";
+    }
+  }
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferredInstall = e; updateInstallUi(); });
+  window.addEventListener("appinstalled", function () { deferredInstall = null; updateInstallUi(); notify("Axiom installed"); });
+
+  function showUpdateBanner(worker) {
+    if (document.getElementById("update-banner")) return;
+    var bar = document.createElement("div");
+    bar.id = "update-banner";
+    bar.className = "update-banner";
+    bar.setAttribute("role", "status");
+    var span = document.createElement("span");
+    span.textContent = "Update available";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Reload";
+    btn.addEventListener("click", function () { worker.postMessage({ type: "SKIP_WAITING" }); });
+    bar.appendChild(span);
+    bar.appendChild(btn);
+    document.body.appendChild(bar);
+  }
+  function registerServiceWorker() {
+    if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+    navigator.serviceWorker.register("sw.js", { scope: "./" }).then(function (reg) {
+      if (reg.waiting && navigator.serviceWorker.controller) showUpdateBanner(reg.waiting);
+      reg.addEventListener("updatefound", function () {
+        var nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener("statechange", function () {
+          if (nw.state === "installed" && navigator.serviceWorker.controller) showUpdateBanner(nw);
+        });
+      });
+    }).catch(function () { /* the page works without it */ });
+    var reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (reloading) return;
+      reloading = true;
+      location.reload();
+    });
+  }
+
+  function initAppearance() {
+    // Theme: top-bar toggle + Other tab radios
+    var themeBtn = document.getElementById("theme-toggle");
+    if (themeBtn) themeBtn.addEventListener("click", function () {
+      applyTheme(rootEl.getAttribute("data-theme") === "light" ? "dark" : "light", false);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="ui-theme"]'), function (r) {
+      r.addEventListener("change", function () { if (r.checked) applyTheme(r.value, true); });
+    });
+    // Accent: preset swatches + hex field
+    var swWrap = document.getElementById("accent-swatches");
+    if (swWrap) {
+      ACCENT_PRESETS.forEach(function (pair) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "accent-swatch";
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-label", pair[0] + " accent");
+        b.setAttribute("aria-checked", "false");
+        b.setAttribute("data-hex", pair[1]);
+        b.title = pair[0] + " " + pair[1];
+        b.style.setProperty("--sw", pair[1]);
+        b.addEventListener("click", function () { applyAccent(pair[1], false); });
+        swWrap.appendChild(b);
+      });
+    }
+    var hexInput = document.getElementById("accent-hex");
+    if (hexInput) {
+      var commit = function () {
+        var v = hexInput.value.trim();
+        if (v && v[0] !== "#") v = "#" + v;
+        if (!applyAccent(v, true)) hexInput.value = currentAccent() || DEFAULT_ACCENT;
+      };
+      hexInput.addEventListener("change", commit);
+      hexInput.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); commit(); hexInput.blur(); } });
+    }
+    syncAccentControls();
+    // Motion
+    var motion = document.getElementById("motion-toggle");
+    if (motion) {
+      motion.checked = motionOn();
+      motion.addEventListener("change", function () { applyMotion(motion.checked, false); });
+    }
+    // Install
+    var installBtn = document.getElementById("other-install-btn");
+    if (installBtn) installBtn.addEventListener("click", function () {
+      if (!deferredInstall) return;
+      deferredInstall.prompt();
+      deferredInstall.userChoice.then(function () { deferredInstall = null; updateInstallUi(); });
+    });
+    updateThemeMeta();
+    updateInstallUi();
+    registerServiceWorker();
+    appearanceReady = true;
+    layoutTabs();
+  }
+
+  initAppearance();
 
   initUiEnhancements();
   poll();

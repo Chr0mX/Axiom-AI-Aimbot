@@ -3,13 +3,18 @@
 
 from PyQt6.QtCore import Qt
 from qfluentwidgets import (
-    SettingCardGroup, SettingCard, SwitchSettingCard,
     FluentIcon, ComboBox
 )
+from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from ..components.slider_spin_card import SliderDoubleSpinCard
 
 from ..base_page import BasePage
+from ..components.combo_utils import reset_items
 from ..language_manager import t
+
+# Click backends the auto-fire can use (same list as the Web Control Trigger tab; the Aim page
+# sets makcu / vigem_network together with the Move Method via core.aim_coupling).
+_CLICK_METHODS = ("mouse_event", "sendinput", "ddxoft", "arduino", "makcu", "xbox", "vigem_network")
 
 
 class TriggerPage(BasePage):
@@ -31,7 +36,7 @@ class TriggerPage(BasePage):
         """初始化所有控制項"""
 
         # === 自動射擊設定 ===
-        self.fireGroup = SettingCardGroup(t("keys_and_auto_fire"), self.scrollWidget)
+        self.fireGroup = SettingCardGroup(t("auto_fire_group", "Auto-Fire"), self.scrollWidget)
 
         # 自動射擊目標
         self.fireTargetCombo = ComboBox()
@@ -56,7 +61,7 @@ class TriggerPage(BasePage):
 
         # 滑鼠點擊方式（自動射擊使用的模擬信號）
         self.mouseClickCombo = ComboBox()
-        self.mouseClickCombo.addItems(["mouse_event", "sendinput", "ddxoft", "arduino", "makcu", "xbox"])
+        self.mouseClickCombo.addItems(list(_CLICK_METHODS))
         self.mouseClickCombo.setMinimumWidth(150)
         self.mouseClickCard = SettingCard(
             FluentIcon.FINGERPRINT,
@@ -133,10 +138,11 @@ class TriggerPage(BasePage):
         self.sprayCard.setChecked(bool(getattr(self._config, 'auto_fire_spray', False)))
 
         # 滑鼠點擊方式
-        click_methods = ["mouse_event", "sendinput", "ddxoft", "arduino", "makcu", "xbox"]
         current_click = getattr(self._config, 'mouse_click_method', 'mouse_event')
-        if current_click in click_methods:
-            self.mouseClickCombo.setCurrentIndex(click_methods.index(current_click))
+        if current_click in _CLICK_METHODS:
+            self.mouseClickCombo.blockSignals(True)
+            self.mouseClickCombo.setCurrentIndex(_CLICK_METHODS.index(current_click))
+            self.mouseClickCombo.blockSignals(False)
 
         # 開鏡延遲 - 使用新組件的 setValue
         self.scopeDelayCard.setValue(self._config.auto_fire_delay)
@@ -158,9 +164,8 @@ class TriggerPage(BasePage):
     def _onAlwaysAutoFireChanged(self, checked):
         if self._config:
             self._config.always_auto_fire = checked
-            # 啟用持續自動射擊時，自動關閉 idle detect
-            if checked:
-                self._config.idle_detect_enabled = False
+            # ai_loop already ignores the reduced detection rate while this is on, so the saved
+            # "When Not Aiming" choice is left alone (it used to be overwritten and never restored).
 
     def _onMouseClickChanged(self, text):
         if self._config:
@@ -186,7 +191,7 @@ class TriggerPage(BasePage):
         super().retranslateUi()
 
         # 群組標題
-        self.fireGroup.titleLabel.setText(t("keys_and_auto_fire"))
+        self.fireGroup.titleLabel.setText(t("auto_fire_group", "Auto-Fire"))
 
         # 自動射擊設定
         self.fireTargetCard.titleLabel.setText(t("auto_fire_target"))
@@ -198,8 +203,5 @@ class TriggerPage(BasePage):
         self.sprayCard.contentLabel.setText(t("auto_fire_spray_desc", "Hold fire while the crosshair is on target, and release when it leaves"))
 
         # 更新 ComboBox 內容
-        current_target = self.fireTargetCombo.currentIndex()
-        self.fireTargetCombo.clear()
-        self.fireTargetCombo.addItems([t("head"), t("body"), t("both")])
-        self.fireTargetCombo.setCurrentIndex(current_target)
+        reset_items(self.fireTargetCombo, [t("head"), t("body"), t("both")])
 

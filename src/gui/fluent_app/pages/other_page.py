@@ -7,12 +7,13 @@ from PyQt6.QtCore import Qt, QUrl, QTimer
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication
 from PyQt6.QtGui import QDesktopServices, QIcon
 from qfluentwidgets import (
-    SettingCardGroup, SettingCard, SwitchSettingCard,
     FluentIcon, PrimaryPushButton,
     PushButton, BodyLabel, ComboBox, SubtitleLabel, CaptionLabel, isDarkTheme
 )
+from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 
 from ..base_page import BasePage
+from core.paths import src_dir
 from ..language_manager import t
 from ..theme_colors import ThemeColors
 from ..components.no_wheel_widgets import NoWheelSpinBox
@@ -36,6 +37,8 @@ class OtherPage(BasePage):
         self._initWidgets()
         self._initLayout()
         self._connectSignals()
+        self._markAdvancedCards()
+        self.addAdvancedSwitch()
     
     def setConfig(self, config):
         """設定 Config 實例並載入值"""
@@ -349,6 +352,14 @@ class OtherPage(BasePage):
 
         self.scrollLayout.addStretch(1)
     
+    def _markAdvancedCards(self):
+        """Fine-tuning cards that only show with the global "Show advanced settings" switch
+        (components/advanced.py). Their values are never touched; the page's own visibility
+        rules keep working underneath."""
+        self.markAdvancedAttrs(*"""
+pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPortCard
+            """.split())
+
     def _connectSignals(self):
         """連接信號"""
         # Language
@@ -405,9 +416,7 @@ class OtherPage(BasePage):
         self.webControlPortSpin.blockSignals(False)
         self.webControlTokenCard.contentLabel.setText(
             getattr(self._config, 'web_control_token', '') or t("web_control_token_none", "(generated on first enable)"))
-        self.webControlPortCard.setEnabled(web_control_on)
-        self.webControlTokenCard.setEnabled(web_control_on)
-        self.webControlConnectCard.setEnabled(web_control_on)
+        self._updateWebControlVisibility(web_control_on)
         self._refreshWebControlConnect()
 
         # Labels only: the device query (150 ms wait) runs from the 3 s
@@ -459,12 +468,15 @@ class OtherPage(BasePage):
             window.close()
 
     # === Remote Control (Web Control API) ===
+    def _updateWebControlVisibility(self, enabled: bool):
+        """Port / token / connect only exist while the server is switched on (hidden, values kept)."""
+        for card in (self.webControlPortCard, self.webControlTokenCard, self.webControlConnectCard):
+            card.setVisible(bool(enabled))
+
     def _onWebControlEnableChanged(self, checked):
         if self._config:
             self._config.web_control_enabled = bool(checked)
-        self.webControlPortCard.setEnabled(checked)
-        self.webControlTokenCard.setEnabled(checked)
-        self.webControlConnectCard.setEnabled(checked)
+        self._updateWebControlVisibility(bool(checked))
         try:
             from core import web_control_server
             if checked:
@@ -547,6 +559,11 @@ class OtherPage(BasePage):
             connected = is_makcu_connected()
         except Exception:
             connected = False
+
+        # Hardware details only make sense while a MAKCU is in use (selected as the mouse method) or
+        # connected; with another mouse method and no device the whole group is just noise.
+        move_method = str(getattr(self._config, 'mouse_move_method', '')) if self._config else ''
+        self.makcuHwGroup.setVisible(bool(connected or move_method == 'makcu'))
 
         if connected:
             self.makcuHwStatusCard.contentLabel.setText(t("connected", "Connected"))
@@ -709,9 +726,7 @@ class OtherPage(BasePage):
             self.trtAppdataCard.contentLabel.setStyleSheet(f"color: {ThemeColors.ERROR.get()};")
 
         # Compute DML paths early so status block can use them
-        src_dir = os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__)))))
-        embedded_site = os.path.join(src_dir, "python", "Lib", "site-packages")
+        embedded_site = os.path.join(src_dir(), "python", "Lib", "site-packages")
         dml_dll = os.path.join(embedded_site, "onnxruntime", "capi", "DirectML.dll")
         dml_installed = os.path.exists(dml_dll)
 
@@ -757,7 +772,7 @@ class OtherPage(BasePage):
 
         # System Python — search Windows PATH, skipping the embedded interpreter
         import shutil as _shutil
-        embedded_python_dir = os.path.abspath(os.path.join(src_dir, "python"))
+        embedded_python_dir = os.path.abspath(os.path.join(src_dir(), "python"))
         sys_python = None
         for _name in ("python3", "python"):
             _found = _shutil.which(_name)
@@ -769,7 +784,7 @@ class OtherPage(BasePage):
             f"color: {ThemeColors.SUCCESS.get()};" if sys_python else f"color: {ThemeColors.ERROR.get()};")
 
         # Internal/Embedded Python (<Axiom>/src/python/python.exe)
-        internal_python = os.path.join(src_dir, "python", "python.exe")
+        internal_python = os.path.join(src_dir(), "python", "python.exe")
         if os.path.exists(internal_python):
             self.trtInternalPythonCard.contentLabel.setText(internal_python)
             self.trtInternalPythonCard.contentLabel.setStyleSheet(f"color: {ThemeColors.SUCCESS.get()};")
@@ -811,7 +826,7 @@ class OtherPage(BasePage):
         self.perfGroup.titleLabel.setText(t("performance_settings", "Performance"))
         self.threadPriorityCard.titleLabel.setText(t("thread_priority", "Thread Priority"))
         self.threadPriorityCard.contentLabel.setText(
-            t("thread_priority_desc", "CPU priority for inference, capture and NDI receive threads. Takes effect on next inference start."))
+            t("thread_priority_desc", "CPU priority for inference, capture and preprocess threads. Takes effect on next inference start."))
 
         # 程式控制
         self.showConsoleCard.titleLabel.setText(t("show_console"))
@@ -839,7 +854,8 @@ class OtherPage(BasePage):
             t("web_control_connect_desc", "Open this URL on the same PC, or on any device on your LAN."))
 
         # TensorRT 環境
-        self.trtGroup.titleLabel.setText(t("trt_env", "TensorRT Environment"))
+        self.trtGroup.titleLabel.setText(t("env_trt", "TensorRT"))
+        self.pyGroup.titleLabel.setText(t("env_python", "Python Path"))
         self.trtStatusCard.titleLabel.setText(t("trt_status", "TensorRT Status"))
         self.trtVersionCard.titleLabel.setText(t("trt_version", "TensorRT Version"))
         self.trtLibsCard.titleLabel.setText(t("trt_libs_path", "TensorRT DLL Path"))

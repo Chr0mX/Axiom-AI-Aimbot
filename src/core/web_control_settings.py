@@ -73,6 +73,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "capture_fps_limit": {"type": "int", "attr": "screenshot_interval", "reciprocal": True,
                               "min": 10, "max": 1000},
         "uvc_capture_method": {"type": "choice", "choices": ["msmf", "dshow", "any"]},
+        # One choice replaces the two switches below in the UI (core/uvc_engine.py); the two
+        # persisted fields stay writable here as API aliases for existing scripts.
+        "uvc_engine": {"type": "choice", "choices": ["opencv", "native", "ffmpeg"], "derived": "uvc_engine"},
         "uvc_dshow_backend": {"type": "choice", "choices": ["v1", "v2"]},
         "uvc_ffmpeg_enabled": {"type": "bool"},
         "uvc_device_index": {"type": "int"},
@@ -102,83 +105,58 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "fov_height": {"type": "int", "min": 50, "max": 500},
         "fov_follow_mouse": {"type": "bool"},
         "fov_circle_filter_enabled": {"type": "bool"},
+        # One choice replaces the switch + mode in the UI (core/fov_mode.py); the two persisted fields
+        # stay writable here as API aliases for existing scripts.
+        "fov_mode": {"type": "choice", "choices": ["off", "fixed", "adaptive", "dynamic", "anchor"], "derived": "fov_mode"},
         "fov_reduce_on_target_enabled": {"type": "bool"},
         "fov_min_size_pct": {"type": "float", "min": 1, "max": 100},
         "fov_min_size_duration": {"type": "float", "min": 0.0, "max": 10.0},
-        # FOV Shrinking / Advanced FOV / Target Acquisition & Tracking (inference_page.py)
+        # FOV Shrinking / Advanced FOV (inference_page.py); the lock timing settings are on the aim tab
         "fov_shrink_mode": {"type": "choice", "choices": ["fixed", "adaptive", "dynamic", "anchor"]},
         # Anchor FOV (inference_page.py's Anchor FOV groups; core/anchor_fov.py)
         "afov_source": {"type": "choice", "choices": ["detection", "tracker", "manual"]},
+        # "custom" is still accepted from old scripts and normalised to "center" after the write
+        # (_post_apply); it was the centre with only the offsets deciding, i.e. the same thing.
         "afov_position": {"type": "choice", "choices": ["center", "top", "bottom", "custom"]},
         "afov_offset_x": {"type": "int", "min": -1000, "max": 1000},
         "afov_offset_y": {"type": "int", "min": -1000, "max": 1000},
-        "afov_manual_x": {"type": "int", "min": -4096, "max": 4096},
-        "afov_manual_y": {"type": "int", "min": -4096, "max": 4096},
         "afov_follow_speed": {"type": "float", "min": 1, "max": 100},
-        "afov_smoothing": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "afov_max_speed": {"type": "int", "min": 0, "max": 50000},
-        "afov_predict_enabled": {"type": "bool"},
-        "afov_predict_strength": {"type": "float", "scale": 100.0, "min": 0, "max": 200},
-        "afov_predict_time_ms": {"type": "int", "min": 0, "max": 500},
         "afov_lost_behavior": {"type": "choice", "choices": ["hold", "return", "search"]},
-        "afov_lost_delay_ms": {"type": "int", "min": 0, "max": 5000},
-        "afov_reacquire": {"type": "choice", "choices": ["smooth", "fast"]},
-        "afov_radius": {"type": "int", "min": 1, "max": 2000},
-        "afov_min_radius": {"type": "int", "min": 1, "max": 2000},
-        "afov_max_radius": {"type": "int", "min": 1, "max": 2000},
-        "afov_dynamic_radius": {"type": "bool"},
         "fov_dynamic_safeguards": {"type": "bool"},
-        # Anchor Prediction (inference_page.py's Anchor Prediction group; core/anchor_prediction.py)
+        # Anchor Box Prediction (inference_page.py: switch, FOV horizon, FOV influence; the estimator tuning
+        # is on the Aim tab; core/anchor_prediction.py)
         "anchor_enabled": {"type": "bool"},
-        "anchor_mode": {"type": "choice", "choices": ["disabled", "linear", "velocity_accel", "smoothed", "adaptive"]},
         "anchor_horizon_ms": {"type": "float", "min": 20, "max": 500},
-        "anchor_strength": {"type": "float", "scale": 100.0, "min": 0, "max": 150},
-        "anchor_velocity_smoothing": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "anchor_accel_comp": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "anchor_confidence_threshold": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "anchor_history_len": {"type": "int", "min": 4, "max": 12},
-        "anchor_max_distance_pct": {"type": "float", "min": 0, "max": 100},
         "anchor_fov_influence_adaptive": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
         "anchor_fov_influence_dynamic": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "fov_expand_delay_ms": {"type": "int", "min": 0, "max": 2000},
         "fov_recovery_duration_ms": {"type": "int", "min": 0, "max": 3000},
         "fov_retention_enabled": {"type": "bool"},
         "fov_retention_pct": {"type": "float", "min": 100, "max": 400},
-        "min_lock_duration_ms": {"type": "int", "min": 0, "max": 2000},
-        "tracking_confidence": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "target_switch_threshold": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
-        "reacquire_radius_px": {"type": "int", "min": 0, "max": 1000},
-        "lost_target_timeout_ms": {"type": "int", "min": 0, "max": 10000},
         "detect_range_size": {"type": "int", "min": 100, "max": 1080},
         "detect_interval": {"type": "float", "scale": 1000.0, "min": 1, "max": 100},
         "min_confidence": {"type": "float", "scale": 100.0, "min": 1, "max": 100},
         "detect_semantic_filter_enabled": {"type": "bool"},
+        # One choice replaces both switches in the UI (core/detect_mode.py); the two persisted fields
+        # stay writable here as API aliases for existing scripts.
+        "detect_mode": {"type": "choice", "choices": ["full", "reduced", "stop"], "derived": "detect_mode"},
         "keep_detecting": {"type": "bool"},
         "idle_detect_enabled": {"type": "bool"},
-        "idle_detect_interval": {"type": "float", "scale": 1000.0, "min": 5, "max": 500},
         "single_target_mode": {"type": "bool"},
-        "cuda_io_binding_enabled": {"type": "bool"},
-        "frame_skip_enabled": {"type": "bool"},
         # The GUI's own slider ticks in raw ints 5-100 internally but labels
         # itself "v/10" (a SliderLabelCard quirk) — expose the human value
         # (0.5-10.0) directly here instead of replicating that internal
         # raw-int convention, since a plain number input has no separate
         # label to carry the /10 translation the GUI's format_func provides.
-        "frame_skip_threshold": {"type": "float", "min": 0.5, "max": 10.0},
         # Weapon Detection Method (inference_page.py) — off / OCR / ONNX HUD.
         "second_inference_mode": {
             "type": "choice",
             "choices": ["off", "v1_ocr", "v2_onnx"],
         },
-        "hud_confidence": {"type": "float", "min": 0.01, "max": 1.0},
     },
     "aim": {
-        "aim_part": {"type": "choice", "choices": ["head", "body", "center", "custom"]},
-        # mouse_click_method isn't set generically here when mouse_move_method
-        # becomes "makcu" — that coupling (aim_page.py's _onMouseMoveChanged)
-        # is left to the client, same precedent as ndi_source_name/
-        # ndi_force_reconnect: it already has both values in hand, so no
-        # server-side "decide" logic is needed for a plain two-key POST.
+        "aim_part": {"type": "choice", "choices": ["head", "body", "custom"]},
+        # Setting mouse_move_method to makcu / vigem_network also sets mouse_click_method to the same
+        # backend, server-side (core/aim_coupling.py, _post_apply) — the Qt Aim page uses the same rule.
         "mouse_move_method": {"type": "choice", "choices": ["ddxoft", "mouse_event", "sendinput", "arduino", "makcu", "xbox", "vigem_network"]},
         "mouse_click_method": {"type": "str"},
         "aim_start_delay_ms": {"type": "int", "min": 0, "max": 1000},
@@ -210,52 +188,53 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "humanization.intensity": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
         "humanization.micro_jitter_enabled": {"type": "bool"},
         "humanization.micro_jitter_base": {"type": "float", "min": 0.0, "max": 2.0},
-        "humanization.micro_jitter_scale": {"type": "float", "min": 0.0, "max": 0.2},
+        "humanization.micro_jitter_scale": {"type": "float", "scale": 100.0, "min": 0.0, "max": 20.0},
         "humanization.micro_jitter_idle_enabled": {"type": "bool"},
         "humanization.motion_variation_enabled": {"type": "bool"},
-        "humanization.motion_variation_range": {"type": "float", "min": 0.0, "max": 0.2},
+        "humanization.motion_variation_range": {"type": "float", "scale": 100.0, "min": 0.0, "max": 20.0},
         "humanization.speed_shaping_enabled": {"type": "bool"},
         "humanization.speed_shaping_low": {"type": "float", "min": 0.0, "max": 20.0},
         "humanization.speed_shaping_high": {"type": "float", "min": 0.0, "max": 50.0},
         "humanization.speed_shaping_low_factor": {"type": "float", "min": 0.0, "max": 1.0},
-        "humanization.micro_stutter_enabled": {"type": "bool"},
-        "humanization.micro_stutter_prob": {"type": "float", "min": 0.0, "max": 0.2},
-        "humanization.micro_stutter_min": {"type": "float", "min": 0.0, "max": 1.0},
-        "humanization.micro_stutter_max": {"type": "float", "min": 0.0, "max": 1.0},
-        "humanization.reaction_variability_enabled": {"type": "bool"},
-        "humanization.reaction_skip_prob": {"type": "float", "min": 0.0, "max": 0.1},
         "target_priority_mode": {"type": "choice", "choices": ["distance", "confidence", "composite"]},
-        "target_priority_confidence_weight": {"type": "float", "min": 0.0, "max": 1.0},
+        "target_priority_confidence_weight": {"type": "float", "scale": 100.0, "min": 0.0, "max": 100.0},
         "prediction_enabled": {"type": "bool"},
         "prediction_horizon_ms": {"type": "float", "min": 5, "max": 50},
         "prediction_max_velocity": {"type": "float", "min": 300, "max": 3000},
         "prediction_history_len": {"type": "int", "min": 2, "max": 6},
-        "prediction_method": {"type": "choice", "choices": ["velocity", "ema", "rolling", "anchor"]},
-        "prediction_lead_frames": {"type": "float", "min": 1, "max": 10},
+        # Anchor Estimator (aim_page.py): used by the Inference tab's Box Prediction (FOV layer).
+        # "disabled" and "linear" are retired (the master switch / Acceleration 0 cover them); they are
+        # still accepted from old scripts and folded by config.migrate_anchor_settings() in _post_apply.
+        "anchor_mode": {"type": "choice", "choices": ["velocity_accel", "smoothed", "adaptive", "linear", "disabled"]},
+        "anchor_strength": {"type": "float", "scale": 100.0, "min": 0, "max": 150},
+        "anchor_velocity_smoothing": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
+        "anchor_accel_comp": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
+        "anchor_confidence_threshold": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
+        "anchor_history_len": {"type": "int", "min": 4, "max": 12},
+        "anchor_max_distance_pct": {"type": "float", "min": 0, "max": 100},
         "prediction_adaptive_lead": {"type": "bool"},
         "prediction_capture_timestamps": {"type": "bool"},
         "prediction_lsq_fit": {"type": "bool"},
         "prediction_velocity_deadzone_px_s": {"type": "float", "min": 0, "max": 300},
-        "prediction_ego_motion_comp": {"type": "bool"},
-        "prediction_ego_motion_scale": {"type": "float", "min": 0.1, "max": 5.0},
-        "sticky_gap_extrapolate": {"type": "bool"},
-        "sticky_gap_frames": {"type": "int", "min": 1, "max": 8},
         "aim_ema_smoothing_enabled": {"type": "bool"},
-        "aim_ema_smoothing": {"type": "float", "min": 0.01, "max": 1.0},
-        "aim_x_offset_frac": {"type": "float", "min": -1.0, "max": 1.0},
-        "aim_y_offset_frac": {"type": "float", "min": -1.0, "max": 1.0},
+        "aim_ema_smoothing": {"type": "float", "scale": 100.0, "min": 1.0, "max": 100.0},
+        "aim_x_offset_frac": {"type": "float", "scale": 100.0, "min": -100.0, "max": 100.0},
+        "aim_y_offset_frac": {"type": "float", "scale": 100.0, "min": -100.0, "max": 100.0},
         "sticky_lock_enabled": {"type": "bool"},
         "lock_persistence_ms": {"type": "int", "min": 0, "max": 2000},
-        "lock_iou_threshold": {"type": "float", "min": 0.10, "max": 0.70},
+        "min_lock_duration_ms": {"type": "int", "min": 0, "max": 2000},
+        "tracking_confidence": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
+        "target_switch_threshold": {"type": "float", "scale": 100.0, "min": 0, "max": 100},
+        "reacquire_radius_px": {"type": "int", "min": 0, "max": 1000},
+        "lost_target_timeout_ms": {"type": "int", "min": 0, "max": 10000},
         "kalman_enabled": {"type": "bool"},
         "kalman_process_noise": {"type": "float", "min": 0.01, "max": 1.0},
         "kalman_measurement_noise": {"type": "float", "min": 0.01, "max": 1.0},
         "cam_motion_comp_enabled": {"type": "bool"},
-        "cam_motion_comp_size": {"type": "choice", "choices": [128, 256]},
         "aim_custom_y_pct": {"type": "float", "min": 0, "max": 100},
-        "head_width_ratio": {"type": "float", "min": 0.10, "max": 1.0},
-        "head_height_ratio": {"type": "float", "min": 0.10, "max": 1.0},
-        "body_width_ratio": {"type": "float", "min": 0.10, "max": 1.0},
+        "head_width_ratio": {"type": "float", "scale": 100.0, "min": 10.0, "max": 100.0},
+        "head_height_ratio": {"type": "float", "scale": 100.0, "min": 10.0, "max": 100.0},
+        "body_width_ratio": {"type": "float", "scale": 100.0, "min": 10.0, "max": 100.0},
         "aim_adaptive_ratio_enabled": {"type": "bool"},
         "aim_adaptive_ratio_ref_h": {"type": "float", "min": 20, "max": 200},
         "aim_posture_aware_enabled": {"type": "bool"},
@@ -300,7 +279,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         # ViGEm Network
         "vigem_net_host": {"type": "str"},
         "vigem_net_port": {"type": "int", "min": 1, "max": 65535},
-        "vigem_net_token": {"type": "str"},
+        # A credential: write-only over the API (GET never returns it, an empty write keeps the stored one),
+        # so it cannot be read back by anyone who only holds the page / a screenshot of its response.
+        "vigem_net_token": {"type": "str", "write_only": True},
         "vigem_net_sensitivity": {"type": "float", "min": 0.1, "max": 10.0},
         "vigem_net_input_deadzone": {"type": "float", "min": 0.0, "max": 0.5},
         "vigem_net_game_deadzone": {"type": "float", "min": 0.0, "max": 0.5},
@@ -310,6 +291,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "remote_aim_button": {"type": "choice", "choices": ["off", "lmb", "rmb", "mmb", "side1", "side2"]},
     },
     "visuals": {
+        # The global "Show advanced settings" switch (also read from /api/status so the sidebar switch
+        # follows the Qt one live). A UI preference: never part of presets or full-config snapshots.
+        "show_advanced_settings": {"type": "bool"},
         "show_fov": {"type": "bool"},
         "show_boxes": {"type": "bool"},
         "box_full_rect": {"type": "bool"},
@@ -369,11 +353,8 @@ _SCHEMA: dict[str, dict[str, dict]] = {
     },
     "trigger": {
         "auto_fire_target_part": {"type": "choice", "choices": ["head", "body", "both"]},
-        # always_auto_fire's one-directional coupling (turning it ON also
-        # turns idle_detect_enabled off, mirroring trigger_page.py's
-        # _onAlwaysAutoFireChanged) is left to the client — same "it
-        # already has both values in hand" precedent as ndi_source_name/
-        # ndi_force_reconnect, not a server-side decide function.
+        # always_auto_fire no longer rewrites idle_detect_enabled: ai_loop already ignores the
+        # reduced detection rate while it is on (core/detect_mode.py).
         "always_auto_fire": {"type": "bool"},
         # A second, independently-validated entry for the same
         # mouse_click_method Config field the "aim" tab's schema already
@@ -457,6 +438,46 @@ def _set_nested(config, dotted_field: str, value) -> bool:
     return True
 
 
+# Derived fields: one displayed choice that maps onto several persisted fields. A schema entry
+# names its pair here via "derived"; reads call the getter, writes call the setter, and both
+# stay in step with the Qt pages because they share the same pure helper modules.
+def _uvc_engine_get(config):
+    from .uvc_engine import saved_engine
+    return saved_engine(config)
+
+
+def _uvc_engine_set(config, value):
+    from .uvc_engine import apply_engine
+    apply_engine(config, value)
+
+
+def _detect_mode_get(config):
+    from .detect_mode import mode_from_config
+    return mode_from_config(config)
+
+
+def _detect_mode_set(config, value):
+    from .detect_mode import apply_mode
+    apply_mode(config, value)
+
+
+def _fov_mode_get(config):
+    from .fov_mode import mode_from_config
+    return mode_from_config(config)
+
+
+def _fov_mode_set(config, value):
+    from .fov_mode import apply_mode
+    apply_mode(config, value)
+
+
+_DERIVED = {
+    "fov_mode": (_fov_mode_get, _fov_mode_set),
+    "uvc_engine": (_uvc_engine_get, _uvc_engine_set),
+    "detect_mode": (_detect_mode_get, _detect_mode_set),
+}
+
+
 def get_tab_settings(config, tab: str) -> dict:
     """Read every field in _SCHEMA[tab] off config, in display units.
 
@@ -476,7 +497,13 @@ def get_tab_settings(config, tab: str) -> dict:
 
     result: dict = {}
     for field, spec in schema.items():
-        raw = _get_nested(config, spec.get("attr", field))
+        if spec.get("write_only"):
+            result[field] = ""
+            continue
+        if spec.get("derived"):
+            raw = _DERIVED[spec["derived"]][0](config)
+        else:
+            raw = _get_nested(config, spec.get("attr", field))
         ftype = spec["type"]
         if spec.get("reciprocal") and raw is not None:
             raw = 1.0 / float(raw) if float(raw) > 0 else None
@@ -485,7 +512,10 @@ def get_tab_settings(config, tab: str) -> dict:
         elif ftype == "bool":
             result[field] = bool(raw)
         elif ftype in ("int", "float"):
-            value = float(raw) * spec.get("scale", 1.0)
+            scale = spec.get("scale", 1.0)
+            value = float(raw) * scale
+            if scale != 1.0:
+                value = round(value, 6)          # 0.3 * 100 must read 30.0, not 30.000000000000004
             result[field] = int(round(value)) if ftype == "int" else value
         else:  # "str" / "choice"
             result[field] = raw
@@ -505,18 +535,27 @@ def get_tab_settings(config, tab: str) -> dict:
         result["ndi_height"] = int(getattr(config, "ndi_height", 0) or 0)
         result["ndi_source_nominal_fps"] = float(getattr(config, "source_nominal_fps", 0.0) or 0.0)
 
+    if tab in ("capture", "model"):
+        # Read-only extra: the Weapon Detection method (owned by the "inference" tab) decides which
+        # weapon-scan / HUD controls these tabs show, exactly like capture_page / model_page do in Qt.
+        result["second_inference_mode"] = str(getattr(config, "second_inference_mode", "off"))
+
     if tab == "inference":
         # Read-only extra: Sticky Target Lock is owned by the "aim" tab but the
         # retention / tracking cards here only apply while it is on (same
         # visibility rule as inference_page.py's _updateTrackingVisibility()).
         result["sticky_lock_enabled"] = bool(getattr(config, "sticky_lock_enabled", False))
-        # Read-only extra: the aim-lead Prediction Method (Aim tab) can be Anchor, which shares the
-        # Anchor Prediction tuning cards shown on this tab (see inference_page._updateAnchorVisibility).
-        # Method-based, not aim_uses_anchor(): with the mode on Disabled the Mode card must stay
-        # reachable or it could never be switched back on.
-        result["aim_uses_anchor"] = bool(
-            getattr(config, "prediction_enabled", False)
-            and str(getattr(config, "prediction_method", "velocity")) == "anchor")
+        # Read-only extras mirroring inference_page.py's own visibility rules: Follow Mouse is meaningless
+        # for the external feeds (uvc/ndi/udp).
+        result["screenshot_method"] = str(getattr(config, "screenshot_method", "mss"))
+        # Read-only extra: the reduced rate cannot apply while Always Aim / Always Auto-Fire is on.
+        from .detect_mode import reduced_rate_ignored
+        result["reduced_rate_ignored"] = bool(reduced_rate_ignored(config))
+
+    if tab == "aim":
+        # Read-only extra: the Anchor Estimator group is shown while Box Prediction (Inference tab) is on
+        # (same rule as aim_page._updateAnchorEstimatorVisibility()).
+        result["anchor_enabled"] = bool(getattr(config, "anchor_enabled", False))
 
     if tab == "keys":
         # Read-only extras — these three drive the Keys & HW panel's own
@@ -528,11 +567,19 @@ def get_tab_settings(config, tab: str) -> dict:
         # by the dedicated POST /api/control/always_aim route (its
         # idle_detect_enabled coupling means it must never be a plain
         # generic-schema field — see app_controller.set_always_aim()).
+        result["vigem_net_token_set"] = bool(getattr(config, "vigem_net_token", ""))
         result["mouse_move_method"] = getattr(config, "mouse_move_method", "")
         result["keep_detecting"] = bool(getattr(config, "keep_detecting", False))
         result["always_aim"] = bool(getattr(config, "always_aim", False))
 
     if tab == "visuals":
+        # Read-only extras that decide which options are worth showing (same rules as visuals_page.py):
+        # the stick gauge belongs to the vigem_network mouse method, the anchor overlay to Anchor Box
+        # Prediction, the predicted-aim marker to Prediction / Kalman.
+        result["mouse_move_method"] = str(getattr(config, "mouse_move_method", ""))
+        result["anchor_enabled"] = bool(getattr(config, "anchor_enabled", False))
+        result["prediction_or_kalman"] = bool(
+            getattr(config, "prediction_enabled", False) or getattr(config, "kalman_enabled", False))
         # Read-only extras — web_esp_enabled's canonical write is the
         # dedicated action route (see _SCHEMA["visuals"]'s comment above),
         # but the panel still needs to know the live enabled/running state
@@ -596,6 +643,8 @@ def apply_tab_settings(config, tab: str, updates: dict) -> dict:
             return {"ok": False, "reason": "unknown_field", "field": field}
         ftype = spec["type"]
 
+        if spec.get("write_only") and not str(value):
+            continue                    # an empty write means "leave the stored secret as it is"
         if ftype == "bool":
             parsed = _parse_bool(value)
             if parsed is None:
@@ -646,9 +695,27 @@ def apply_tab_settings(config, tab: str, updates: dict) -> dict:
             to_apply[field] = int(round(config_value)) if ftype == "int" else config_value
 
     for field, coerced in to_apply.items():
-        _set_nested(config, schema[field].get("attr", field), coerced)
+        if schema[field].get("derived"):
+            _DERIVED[schema[field]["derived"]][1](config, coerced)
+        else:
+            _set_nested(config, schema[field].get("attr", field), coerced)
+    _post_apply(config, to_apply)
 
     return {"ok": True, "applied": get_tab_settings(config, tab)}
+
+
+def _post_apply(config, written: dict) -> None:
+    """Side effects every writer shares (so no client has to remember them) and normalisation of
+    retired values an old script may still send (kept accepted for API compatibility)."""
+    if "mouse_move_method" in written and "mouse_click_method" not in written:
+        from .aim_coupling import click_method_for_move
+        config.mouse_click_method = click_method_for_move(
+            str(written["mouse_move_method"]), getattr(config, "mouse_click_method", "mouse_event"))
+    if "anchor_mode" in written:
+        from .config import migrate_anchor_settings
+        migrate_anchor_settings(config)
+    if written.get("afov_position") == "custom":
+        config.afov_position = "center"
 
 
 def gpu_monitor_status(config) -> str:

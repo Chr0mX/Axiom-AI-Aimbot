@@ -442,9 +442,6 @@ class TestNestedFieldPaths:
             motion_variation_enabled=True, motion_variation_range=0.06,
             speed_shaping_enabled=True, speed_shaping_low=4.0, speed_shaping_high=22.0,
             speed_shaping_low_factor=0.88,
-            micro_stutter_enabled=False, micro_stutter_prob=0.03, micro_stutter_min=0.65,
-            micro_stutter_max=0.90,
-            reaction_variability_enabled=False, reaction_skip_prob=0.015,
         )
         base.update(overrides)
         return types.SimpleNamespace(**base)
@@ -500,31 +497,9 @@ class TestNestedFieldPaths:
 
 
 class TestIntValuedChoices:
-    """"choice" fields whose choices list holds ints (cam_motion_comp_size,
-    makcu_baud_rate) instead of the usual strings — must round-trip as int,
+    """"choice" fields whose choices list holds ints (makcu_baud_rate)
+    instead of the usual strings — must round-trip as int,
     not get coerced into a string."""
-
-    def test_cam_motion_comp_size_round_trips_as_int(self):
-        config = _config(cam_motion_comp_size=128)
-        result = wcs.apply_tab_settings(config, "aim", {"cam_motion_comp_size": 256})
-        assert result["ok"] is True
-        assert config.cam_motion_comp_size == 256
-        assert isinstance(config.cam_motion_comp_size, int)
-
-    def test_cam_motion_comp_size_accepts_string_value(self):
-        """The HTML <select>'s value attribute is always a string — the
-        wire value from a real browser is "256", not the number 256."""
-        config = _config(cam_motion_comp_size=128)
-        result = wcs.apply_tab_settings(config, "aim", {"cam_motion_comp_size": "256"})
-        assert result["ok"] is True
-        assert config.cam_motion_comp_size == 256
-        assert isinstance(config.cam_motion_comp_size, int)
-
-    def test_cam_motion_comp_size_rejects_invalid_value(self):
-        config = _config(cam_motion_comp_size=128)
-        result = wcs.apply_tab_settings(config, "aim", {"cam_motion_comp_size": 512})
-        assert result == {"ok": False, "reason": "invalid_choice", "field": "cam_motion_comp_size"}
-        assert config.cam_motion_comp_size == 128
 
     def test_makcu_baud_rate_round_trips_as_int(self):
         config = _config(makcu_baud_rate=4_000_000)
@@ -598,14 +573,14 @@ class TestGetSerialPorts:
 
 class TestResetHumanization:
     def test_replaces_humanization_with_fresh_defaults(self):
-        stale = types.SimpleNamespace(enabled=False, intensity=0.1)
+        stale = types.SimpleNamespace(enabled=True, intensity=0.1)
         config = _config(humanization=stale)
         result = wcs.reset_humanization(config)
         assert result == {"ok": True}
         # core.humanization is pure Python (no Qt/onnxruntime), genuinely
         # importable here — real HumanizationConfig() defaults, not faked.
         assert config.humanization is not stale
-        assert config.humanization.enabled is True
+        assert config.humanization.enabled is False       # fresh defaults: Humanization is opt-in
         assert config.humanization.intensity == 0.5
 
     def test_humanization_unavailable(self, monkeypatch):
@@ -1295,47 +1270,62 @@ class TestConvertSchema:
 
 
 class TestFovTrackingFields:
-    """Inference-tab FOV shrink / retention / tracking fields (web client parity with the Qt page)."""
+    """Inference-tab FOV shrink / retention fields and the Aim-tab lock timing fields (web client parity
+    with the Qt pages: the lock settings moved from Inference to Aim, next to Sticky Target Lock)."""
+
+    LOCK_KEYS = ("min_lock_duration_ms", "tracking_confidence", "target_switch_threshold",
+                 "reacquire_radius_px", "lost_target_timeout_ms")
 
     def test_new_fields_are_in_the_schema_and_exist_on_config(self):
         from core.config import _FIELD_MAP
-        for key in ("fov_shrink_mode", "fov_dynamic_safeguards", "fov_expand_delay_ms",
-                    "fov_recovery_duration_ms", "fov_retention_enabled", "fov_retention_pct",
-                    "min_lock_duration_ms", "tracking_confidence", "target_switch_threshold",
-                    "reacquire_radius_px", "lost_target_timeout_ms"):
+        assert "fov_mode" in wcs._SCHEMA["inference"] and "fov_expand_delay_ms" in _FIELD_MAP   # the delay is fixed, not a control
+        for key in ("fov_shrink_mode", "fov_dynamic_safeguards",
+                    "fov_recovery_duration_ms", "fov_retention_enabled", "fov_retention_pct"):
             assert key in wcs._SCHEMA["inference"], key
             assert key in _FIELD_MAP, key          # a typo would otherwise create an unpersisted attribute
+        for key in self.LOCK_KEYS:
+            assert key in wcs._SCHEMA["aim"], key
+            assert key not in wcs._SCHEMA["inference"], key   # one home: the Aim tab
+            assert key in _FIELD_MAP, key
 
     def test_read_uses_display_units_and_sticky_extra(self):
         config = _config(tracking_confidence=0.55, target_switch_threshold=0.35,
                          fov_shrink_mode="dynamic", sticky_lock_enabled=True)
         r = wcs.get_tab_settings(config, "inference")
-        assert r["tracking_confidence"] == pytest.approx(55.0)
-        assert r["target_switch_threshold"] == pytest.approx(35.0)
         assert r["fov_shrink_mode"] == "dynamic"
-        assert r["sticky_lock_enabled"] is True
+        assert r["sticky_lock_enabled"] is True      # the retention cards still need Sticky Lock
+        a = wcs.get_tab_settings(config, "aim")
+        assert a["tracking_confidence"] == pytest.approx(55.0)
+        assert a["target_switch_threshold"] == pytest.approx(35.0)
 
     def test_write_converts_back_and_validates(self):
         config = _config(tracking_confidence=0.0, fov_shrink_mode="adaptive", fov_retention_pct=100.0,
                          fov_retention_enabled=False)
         res = wcs.apply_tab_settings(config, "inference", {
-            "tracking_confidence": 60, "fov_shrink_mode": "Dynamic",
-            "fov_retention_enabled": True, "fov_retention_pct": 150})
+            "fov_shrink_mode": "Dynamic", "fov_retention_enabled": True, "fov_retention_pct": 150})
         assert res["ok"] is True
-        assert config.tracking_confidence == pytest.approx(0.6)
         assert config.fov_shrink_mode == "dynamic"
         assert config.fov_retention_enabled is True and config.fov_retention_pct == 150
+        assert wcs.apply_tab_settings(config, "aim", {"tracking_confidence": 60})["ok"] is True
+        assert config.tracking_confidence == pytest.approx(0.6)
+
+    def test_moved_lock_keys_are_rejected_on_the_inference_tab(self):
+        config = _config(reacquire_radius_px=150)
+        res = wcs.apply_tab_settings(config, "inference", {"reacquire_radius_px": 10})
+        assert res["ok"] is False and res["reason"] == "unknown_field"
+        assert config.reacquire_radius_px == 150
 
     def test_bad_choice_rejected_without_writing(self):
         config = _config(fov_shrink_mode="adaptive")
         res = wcs.apply_tab_settings(config, "inference", {"fov_shrink_mode": "bogus"})
         assert res["ok"] is False and config.fov_shrink_mode == "adaptive"
 
-    @pytest.mark.parametrize("field,val,want", [("fov_retention_pct", 50, 100), ("fov_retention_pct", 9999, 400),
-                                                ("reacquire_radius_px", -1, 0)])
-    def test_out_of_range_numbers_are_clamped_like_other_fields(self, field, val, want):
+    @pytest.mark.parametrize("tab,field,val,want", [("inference", "fov_retention_pct", 50, 100),
+                                                    ("inference", "fov_retention_pct", 9999, 400),
+                                                    ("aim", "reacquire_radius_px", -1, 0)])
+    def test_out_of_range_numbers_are_clamped_like_other_fields(self, tab, field, val, want):
         config = _config(fov_retention_pct=100.0, reacquire_radius_px=150)
-        res = wcs.apply_tab_settings(config, "inference", {field: val})
+        res = wcs.apply_tab_settings(config, tab, {field: val})
         assert res["ok"] is True and getattr(config, field) == want
 
 
@@ -1344,6 +1334,8 @@ class TestAnchorPredictionSettings:
                    "anchor_velocity_smoothing", "anchor_accel_comp", "anchor_confidence_threshold",
                    "anchor_history_len", "anchor_max_distance_pct", "anchor_fov_influence_adaptive",
                    "anchor_fov_influence_dynamic")
+    ESTIMATOR_KEYS = ("anchor_mode", "anchor_strength", "anchor_velocity_smoothing", "anchor_accel_comp",
+                      "anchor_confidence_threshold", "anchor_history_len", "anchor_max_distance_pct")
 
     def test_every_schema_field_is_a_real_persisted_config_field(self):
         from unittest.mock import patch
@@ -1351,7 +1343,8 @@ class TestAnchorPredictionSettings:
             from core.config import Config, _FIELD_MAP
             c = Config()
         for k in self.ANCHOR_KEYS:
-            assert k in wcs._SCHEMA["inference"] and hasattr(c, k) and k in _FIELD_MAP
+            tab = "aim" if k in self.ESTIMATOR_KEYS else "inference"     # the estimator tuning is edited on the Aim tab
+            assert k in wcs._SCHEMA[tab] and hasattr(c, k) and k in _FIELD_MAP
         assert "show_anchor_debug" in wcs._SCHEMA["visuals"] and "show_anchor_debug" in _FIELD_MAP
 
     def test_round_trip_uses_percent_display_units_for_fractions(self):
@@ -1359,12 +1352,15 @@ class TestAnchorPredictionSettings:
                          anchor_velocity_smoothing=0.4, anchor_accel_comp=0.35, anchor_confidence_threshold=0.35,
                          anchor_history_len=6, anchor_max_distance_pct=25.0, anchor_fov_influence_adaptive=0.5,
                          anchor_fov_influence_dynamic=0.5)
-        shown = wcs.get_tab_settings(config, "inference")
+        shown = wcs.get_tab_settings(config, "aim")
         assert shown["anchor_strength"] == pytest.approx(100.0) and shown["anchor_accel_comp"] == pytest.approx(35.0)
-        assert shown["anchor_fov_influence_dynamic"] == pytest.approx(50.0) and shown["anchor_mode"] == "adaptive"
+        assert shown["anchor_mode"] == "adaptive"
+        assert wcs.get_tab_settings(config, "inference")["anchor_fov_influence_dynamic"] == pytest.approx(50.0)
+        result = wcs.apply_tab_settings(config, "aim", {
+            "anchor_mode": "Velocity_Accel", "anchor_strength": 80, "anchor_history_len": 9})
+        assert result["ok"] is True
         result = wcs.apply_tab_settings(config, "inference", {
-            "anchor_enabled": True, "anchor_mode": "Velocity_Accel", "anchor_horizon_ms": 250,
-            "anchor_strength": 80, "anchor_fov_influence_adaptive": 30, "anchor_history_len": 9})
+            "anchor_enabled": True, "anchor_horizon_ms": 250, "anchor_fov_influence_adaptive": 30})
         assert result["ok"] is True
         assert config.anchor_enabled is True and config.anchor_mode == "velocity_accel"
         assert config.anchor_horizon_ms == 250 and config.anchor_strength == pytest.approx(0.8)
@@ -1372,10 +1368,10 @@ class TestAnchorPredictionSettings:
 
     def test_bad_values_are_rejected_atomically_and_out_of_range_is_clamped(self):
         config = _config(anchor_mode="adaptive", anchor_strength=1.0, anchor_history_len=6)
-        bad = wcs.apply_tab_settings(config, "inference", {"anchor_strength": 50, "anchor_mode": "turbo"})
+        bad = wcs.apply_tab_settings(config, "aim", {"anchor_strength": 50, "anchor_mode": "turbo"})
         assert bad["ok"] is False and bad["field"] == "anchor_mode"
         assert config.anchor_strength == 1.0                           # nothing written
-        ok = wcs.apply_tab_settings(config, "inference", {"anchor_strength": 9999, "anchor_history_len": 99})
+        ok = wcs.apply_tab_settings(config, "aim", {"anchor_strength": 9999, "anchor_history_len": 99})
         assert ok["ok"] is True and config.anchor_strength == pytest.approx(1.5) and config.anchor_history_len == 12
 
     def test_debug_toggle_lives_on_the_visuals_tab(self):
@@ -1385,36 +1381,45 @@ class TestAnchorPredictionSettings:
 
 
 class TestAnchorAimLeadSettings:
-    """Prediction Method 'anchor' on the Aim tab + the read-only extra the Inference tab uses to
-    show the shared Anchor tuning cards (client: updateAnchorVisibility() / d.aim_uses_anchor)."""
+    """The Anchor Estimator tuning on the Aim tab + the read-only extra the Inference tab uses to
+    show the shared Anchor tuning cards (client: updateAimTuningVisibility() / d.anchor_enabled)."""
 
-    def test_anchor_is_an_accepted_prediction_method(self):
-        assert "anchor" in wcs._SCHEMA["aim"]["prediction_method"]["choices"]
-        config = _config(prediction_method="velocity")
-        assert wcs.apply_tab_settings(config, "aim", {"prediction_method": "Anchor"})["ok"] is True
-        assert config.prediction_method == "anchor"
-        bad = wcs.apply_tab_settings(config, "aim", {"prediction_method": "psychic"})
-        assert bad["ok"] is False and config.prediction_method == "anchor"
+    def test_prediction_method_is_gone(self):
+        assert "prediction_method" not in wcs._SCHEMA["aim"]
+        assert wcs.apply_tab_settings(_config(), "aim", {"prediction_method": "anchor"})["reason"] == "unknown_field"
 
-    @pytest.mark.parametrize("enabled,method,mode,want", [
-        (True, "anchor", "adaptive", True),
-        (True, "anchor", "disabled", True),        # method-based: the Mode card must stay reachable
-        (True, "velocity", "adaptive", False),
-        (False, "anchor", "adaptive", False),
-    ])
-    def test_inference_tab_extra_follows_the_aim_method(self, enabled, method, mode, want):
-        config = _config(prediction_enabled=enabled, prediction_method=method, anchor_mode=mode)
-        assert wcs.get_tab_settings(config, "inference")["aim_uses_anchor"] is want
+    def test_the_estimator_tuning_lives_on_the_aim_tab_only(self):
+        """Mode/strength/smoothing/accel/confidence/history/max distance belong to Box Prediction
+        and are edited in one place: the Aim tab (Anchor Estimator)."""
+        moved = ("anchor_mode", "anchor_strength", "anchor_velocity_smoothing", "anchor_accel_comp",
+                 "anchor_confidence_threshold", "anchor_history_len", "anchor_max_distance_pct")
+        for k in moved:
+            assert k in wcs._SCHEMA["aim"] and k not in wcs._SCHEMA["inference"], k
+        # the FOV-layer controls stay on the Inference tab
+        for k in ("anchor_enabled", "anchor_horizon_ms", "anchor_fov_influence_adaptive", "anchor_fov_influence_dynamic"):
+            assert k in wcs._SCHEMA["inference"] and k not in wcs._SCHEMA["aim"], k
 
-    def test_extra_defaults_to_false_on_a_bare_config(self):
-        assert wcs.get_tab_settings(_config(), "inference")["aim_uses_anchor"] is False
+    def test_aim_tab_extra_reports_the_box_prediction_switch(self):
+        assert wcs.get_tab_settings(_config(anchor_enabled=True), "aim")["anchor_enabled"] is True
+        assert wcs.get_tab_settings(_config(anchor_enabled=False), "aim")["anchor_enabled"] is False
+        assert wcs.get_tab_settings(_config(), "aim")["anchor_enabled"] is False        # bare config
+
+    def test_the_old_inference_extra_is_gone(self):
+        assert "aim_uses_anchor" not in wcs.get_tab_settings(_config(prediction_enabled=True), "inference")
+
+    def test_moved_fields_are_still_written_through_the_aim_route(self):
+        c = _config(anchor_strength=1.0)
+        assert wcs.apply_tab_settings(c, "aim", {"anchor_strength": 80, "anchor_mode": "smoothed"})["ok"] is True
+        assert c.anchor_strength == pytest.approx(0.8) and c.anchor_mode == "smoothed"
+        assert wcs.apply_tab_settings(c, "inference", {"anchor_strength": 80})["reason"] == "unknown_field"
 
 
 class TestAnchorFovSettings:
-    KEYS = ("afov_source", "afov_position", "afov_offset_x", "afov_offset_y", "afov_manual_x", "afov_manual_y",
-            "afov_follow_speed", "afov_smoothing", "afov_max_speed", "afov_predict_enabled",
-            "afov_predict_strength", "afov_predict_time_ms", "afov_lost_behavior", "afov_lost_delay_ms",
-            "afov_reacquire", "afov_radius", "afov_min_radius", "afov_max_radius", "afov_dynamic_radius")
+    KEYS = ("afov_source", "afov_position", "afov_offset_x", "afov_offset_y",
+            "afov_follow_speed", "afov_lost_behavior")
+    RETIRED = ("afov_manual_x", "afov_manual_y", "afov_predict_strength", "afov_radius", "afov_min_radius",
+               "afov_smoothing", "afov_max_speed", "afov_predict_time_ms", "afov_lost_delay_ms", "afov_reacquire",
+               "afov_max_radius", "afov_dynamic_radius", "afov_fit_box_enabled", "afov_fit_padding_pct")
 
     def test_every_schema_field_is_a_real_persisted_config_field(self):
         from unittest.mock import patch
@@ -1425,20 +1430,61 @@ class TestAnchorFovSettings:
             assert k in wcs._SCHEMA["inference"] and hasattr(c, k) and k in _FIELD_MAP
         assert "anchor" in wcs._SCHEMA["inference"]["fov_shrink_mode"]["choices"]
 
+    def test_retired_options_are_gone_from_the_schema(self):
+        for k in self.RETIRED:
+            assert k not in wcs._SCHEMA["inference"], k
+
     def test_round_trip_and_percent_units(self):
-        config = _config(afov_smoothing=0.3, afov_predict_strength=1.0, afov_source="detection",
-                         afov_lost_behavior="hold", afov_radius=100, fov_shrink_mode="adaptive")
+        config = _config(afov_source="detection", afov_lost_behavior="hold", afov_follow_speed=12.0,
+                         fov_shrink_mode="adaptive", fov_reduce_on_target_enabled=True)
         shown = wcs.get_tab_settings(config, "inference")
-        assert shown["afov_smoothing"] == pytest.approx(30.0) and shown["afov_predict_strength"] == pytest.approx(100.0)
+        assert shown["afov_follow_speed"] == pytest.approx(12.0) and shown["fov_mode"] == "adaptive"
         res = wcs.apply_tab_settings(config, "inference", {
-            "fov_shrink_mode": "Anchor", "afov_source": "tracker", "afov_smoothing": 60,
-            "afov_lost_behavior": "search", "afov_radius": 140})
+            "fov_mode": "Anchor", "afov_source": "tracker", "afov_follow_speed": 30,
+            "afov_lost_behavior": "search"})
         assert res["ok"] is True
         assert config.fov_shrink_mode == "anchor" and config.afov_source == "tracker"
-        assert config.afov_smoothing == pytest.approx(0.6) and config.afov_lost_behavior == "search"
-        assert config.afov_radius == 140
+        assert config.afov_follow_speed == pytest.approx(30.0) and config.afov_lost_behavior == "search"
 
     def test_bad_values_are_rejected_atomically(self):
-        config = _config(afov_source="detection", afov_radius=100)
-        bad = wcs.apply_tab_settings(config, "inference", {"afov_radius": 120, "afov_source": "psychic"})
-        assert bad["ok"] is False and bad["field"] == "afov_source" and config.afov_radius == 100
+        config = _config(afov_source="detection", afov_follow_speed=12.0)
+        bad = wcs.apply_tab_settings(config, "inference", {"afov_follow_speed": 20, "afov_source": "psychic"})
+        assert bad["ok"] is False and bad["field"] == "afov_source" and config.afov_follow_speed == 12.0
+
+    def test_retired_values_from_old_scripts_are_still_accepted_and_normalised(self):
+        config = _config(afov_position="top", anchor_mode="adaptive", anchor_enabled=True, anchor_accel_comp=0.35)
+        assert wcs.apply_tab_settings(config, "inference", {"afov_position": "custom"})["ok"] is True
+        assert config.afov_position == "center"
+        assert wcs.apply_tab_settings(config, "aim", {"anchor_mode": "linear"})["ok"] is True
+        assert (config.anchor_mode, config.anchor_accel_comp) == ("velocity_accel", 0.0)
+        assert wcs.apply_tab_settings(config, "aim", {"anchor_mode": "disabled"})["ok"] is True
+        assert config.anchor_enabled is False and config.anchor_mode == "adaptive"
+
+
+class TestWriteOnlySecret:
+    """vigem_net_token is a credential: the API accepts it but never gives it back."""
+
+    @staticmethod
+    def cfg(token="s3cret"):
+        from types import SimpleNamespace as NS
+        return NS(vigem_net_token=token)
+
+    def test_get_never_returns_the_token_only_that_it_is_set(self):
+        from core import web_control_settings as wcs
+        out = wcs.get_tab_settings(self.cfg(), "keys")
+        assert out["vigem_net_token"] == "" and out["vigem_net_token_set"] is True
+        assert "s3cret" not in str(out)
+        assert wcs.get_tab_settings(self.cfg(""), "keys")["vigem_net_token_set"] is False
+
+    def test_a_new_value_replaces_it(self):
+        from core import web_control_settings as wcs
+        c = self.cfg()
+        assert wcs.apply_tab_settings(c, "keys", {"vigem_net_token": "other"})["ok"] is True
+        assert c.vigem_net_token == "other"
+
+    def test_an_empty_write_keeps_the_stored_secret(self):
+        from core import web_control_settings as wcs
+        c = self.cfg()
+        res = wcs.apply_tab_settings(c, "keys", {"vigem_net_token": ""})
+        assert res["ok"] is True and c.vigem_net_token == "s3cret"
+        assert res["applied"]["vigem_net_token"] == ""

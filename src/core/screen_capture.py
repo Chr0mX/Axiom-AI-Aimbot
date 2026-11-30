@@ -488,16 +488,12 @@ def _draw_detection_overlay(
 
     if bool(getattr(cfg, 'show_fov', True)) and afov_on:
         # Anchor FOV markers from the controller's published state (same as overlay.py):
-        # anchor point + link to the FOV centre + predicted anchor; lost -> amber label.
+        # anchor point + link to the FOV centre; lost -> amber label.
         ax = int(getattr(cfg, 'afov_anchor_x', fcx)); ay = int(getattr(cfg, 'afov_anchor_y', fcy))
         if not afov_lost:
             acol = _c(200, 220, 0)
             cv2.line(frame, (fcx, fcy), (ax, ay), acol, 1, cv2.LINE_AA)
             cv2.circle(frame, (ax, ay), 4, acol, -1, cv2.LINE_AA)
-            if bool(getattr(cfg, 'afov_predict_enabled', False)):
-                px = int(getattr(cfg, 'afov_pred_x', ax)); py = int(getattr(cfg, 'afov_pred_y', ay))
-                cv2.line(frame, (px - 6, py), (px + 6, py), acol, 1, cv2.LINE_AA)
-                cv2.line(frame, (px, py - 6), (px, py + 6), acol, 1, cv2.LINE_AA)
         else:
             lcol = _c(0, 160, 255)
             cv2.line(frame, (fcx - 6, fcy), (fcx + 6, fcy), lcol, 1, cv2.LINE_AA)

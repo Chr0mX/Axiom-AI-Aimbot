@@ -9,6 +9,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from typing import List, Dict, Any, Optional
 
@@ -131,9 +132,6 @@ _FIELD_MAP = {
     'fov_retention_pct':          'aim.fov_reduce.retention_pct',
     'max_move_per_frame_px':      'aim.max_move_per_frame_px',
     'detect_semantic_filter_enabled': 'inference.semantic_filter.enabled',
-    'detect_min_bbox_area_px':    'inference.semantic_filter.min_bbox_area_px',
-    'detect_min_bbox_short_side_px': 'inference.semantic_filter.min_bbox_short_side_px',
-    'detect_min_bbox_max_side_frac': 'inference.semantic_filter.min_bbox_max_side_frac',
     'pid_kp_x':                   'aim.pid.x.kp',
     'pid_ki_x':                   'aim.pid.x.ki',
     'pid_kd_x':                   'aim.pid.x.kd',
@@ -152,10 +150,6 @@ _FIELD_MAP = {
     'kalman_process_noise':       'aim.kalman.process_noise',
     'kalman_measurement_noise':   'aim.kalman.measurement_noise',
     'cam_motion_comp_enabled':    'aim.cam_motion_comp.enabled',
-    'cam_motion_comp_size':       'aim.cam_motion_comp.size',
-    'aim_deadzone_enabled':       'aim.deadzone.enabled',
-    'aim_deadzone_min_px':        'aim.deadzone.min_px',
-    'aim_deadzone_close_px':      'aim.deadzone.close_px',
     'head_width_ratio':           'aim.target_area.head_width_ratio',
     'head_height_ratio':          'aim.target_area.head_height_ratio',
     'body_width_ratio':           'aim.target_area.body_width_ratio',
@@ -184,33 +178,16 @@ _FIELD_MAP = {
     'prediction_horizon_ms':      'tracking.prediction.horizon_ms',
     'prediction_max_velocity':    'tracking.prediction.max_velocity',
     'prediction_history_len':     'tracking.prediction.history_len',
-    'prediction_method':          'tracking.prediction.method',
-    'prediction_lead_frames':     'tracking.prediction.lead_frames',
     'prediction_adaptive_lead':   'tracking.prediction.adaptive_lead',
     'prediction_capture_timestamps': 'tracking.prediction.capture_timestamps',
     'prediction_lsq_fit':         'tracking.prediction.lsq_fit',
     'prediction_velocity_deadzone_px_s': 'tracking.prediction.velocity_deadzone_px_s',
-    'prediction_ego_motion_comp': 'tracking.prediction.ego_motion_comp',
-    'prediction_ego_motion_scale': 'tracking.prediction.ego_motion_scale',
     'afov_source':                'aim.fov_anchor.source',
     'afov_position':              'aim.fov_anchor.position',
     'afov_offset_x':              'aim.fov_anchor.offset_x',
     'afov_offset_y':              'aim.fov_anchor.offset_y',
-    'afov_manual_x':              'aim.fov_anchor.manual_x',
-    'afov_manual_y':              'aim.fov_anchor.manual_y',
     'afov_follow_speed':          'aim.fov_anchor.follow_speed',
-    'afov_smoothing':             'aim.fov_anchor.smoothing',
-    'afov_max_speed':             'aim.fov_anchor.max_speed',
-    'afov_predict_enabled':       'aim.fov_anchor.predict.enabled',
-    'afov_predict_strength':      'aim.fov_anchor.predict.strength',
-    'afov_predict_time_ms':       'aim.fov_anchor.predict.time_ms',
     'afov_lost_behavior':         'aim.fov_anchor.lost.behavior',
-    'afov_lost_delay_ms':         'aim.fov_anchor.lost.delay_ms',
-    'afov_reacquire':             'aim.fov_anchor.lost.reacquire',
-    'afov_radius':                'aim.fov_anchor.radius.default',
-    'afov_min_radius':            'aim.fov_anchor.radius.min',
-    'afov_max_radius':            'aim.fov_anchor.radius.max',
-    'afov_dynamic_radius':        'aim.fov_anchor.radius.dynamic',
     'anchor_enabled':             'tracking.anchor.enabled',
     'anchor_mode':                'tracking.anchor.mode',
     'anchor_horizon_ms':          'tracking.anchor.horizon_ms',
@@ -222,31 +199,22 @@ _FIELD_MAP = {
     'anchor_max_distance_pct':    'tracking.anchor.max_distance_pct',
     'anchor_fov_influence_adaptive': 'tracking.anchor.fov_influence_adaptive',
     'anchor_fov_influence_dynamic': 'tracking.anchor.fov_influence_dynamic',
-    'sticky_gap_extrapolate':     'tracking.sticky_lock.gap_extrapolate',
-    'sticky_gap_frames':          'tracking.sticky_lock.gap_frames',
     'sticky_lock_enabled':        'tracking.sticky_lock.enabled',
-    'lock_decay_frames':          'tracking.sticky_lock.decay_frames',
-    'lock_iou_threshold':         'tracking.sticky_lock.iou_threshold',
     'lock_persistence_ms':        'tracking.sticky_lock.persistence_ms',
     'lost_target_timeout_ms':     'tracking.sticky_lock.lost_timeout_ms',
     'min_lock_duration_ms':       'tracking.sticky_lock.min_lock_ms',
     'target_switch_threshold':    'tracking.sticky_lock.switch_threshold',
     'reacquire_radius_px':        'tracking.sticky_lock.reacquire_radius_px',
-    'tracking_confidence':        'inference.tracking_confidence',
-    'sticky_adaptive_iou':        'tracking.sticky_lock.adaptive_iou',
+    'tracking_confidence':        'tracking.sticky_lock.tracking_confidence',
     'target_priority_mode':       'tracking.target_priority.mode',
     'target_priority_confidence_weight': 'tracking.target_priority.confidence_weight',
 
     # --- performance ---
     'thread_priority':            'performance.thread_priority',
     'max_queue_size':             'performance.max_queue_size',
-    'cuda_io_binding_enabled':    'performance.cuda_io_binding_enabled',
     'detect_interval':            'performance.timing.detect_interval',
     'screenshot_interval':        'performance.timing.capture_interval',
-    'idle_detect_interval':       'performance.timing.idle_interval',
     'idle_detect_enabled':        'performance.timing.idle_enabled',
-    'frame_skip_enabled':         'performance.frame_skip.enabled',
-    'frame_skip_threshold':       'performance.frame_skip.threshold',
     'enable_latency_stats':       'performance.latency_stats.enabled',
     'latency_stats_interval':     'performance.latency_stats.interval',
 
@@ -339,6 +307,11 @@ _FIELD_MAP = {
     'acrylic_window_alpha':       'ui.acrylic_window_alpha',
     'acrylic_element_alpha':      'ui.acrylic_element_alpha',
     'show_console':               'ui.show_console',
+    'show_advanced_settings':     'ui.show_advanced_settings',
+    'accent_color':               'ui.accent_color',
+    'ui_animations':              'ui.animations',
+    'nav_dock':                   'ui.nav_dock',
+    'ui_style':                   'ui.style',
 
     # --- ocr / 2nd inference ---
     'second_inference_mode':      'weapon_detection.mode',
@@ -357,6 +330,7 @@ _FIELD_MAP = {
 # split out of aim, MAKCU/Arduino merged, ocr -> weapon_detection). from_dict()
 # still reads these, so v2 config.json files and grouped presets load unchanged.
 _V2_PATHS = {
+    'tracking_confidence': 'inference.tracking_confidence',   # was filed under inference.* (kept out of presets)
     'AimKeys': 'aim.aim_keys',
     'aim_toggle_key': 'aim.aim_toggle_key',
     'AimToggle': 'aim.aim_toggle',
@@ -369,9 +343,6 @@ _V2_PATHS = {
     'single_target_mode': 'aim.single_target_mode',
     'aim_target_class_ids': 'aim.target_class_ids',
     'detect_semantic_filter_enabled': 'aim.detect_semantic_filter_enabled',
-    'detect_min_bbox_area_px': 'aim.semantic_filter.min_bbox_area_px',
-    'detect_min_bbox_short_side_px': 'aim.semantic_filter.min_bbox_short_side_px',
-    'detect_min_bbox_max_side_frac': 'aim.semantic_filter.min_bbox_max_side_frac',
     'makcu_com_port': 'hardware.devices.makcu.port',
     'makcu_baud_rate': 'hardware.devices.makcu.baud_rate',
     'makcu_connection': 'hardware.devices.makcu.connection',
@@ -572,24 +543,11 @@ class Config:
         # Anchor FOV (fov_shrink_mode == 'anchor', core/anchor_fov.py): the FOV centre
         # follows an anchor and its radius is controlled independently of it.
         self.afov_source: str = 'detection'      # 'detection' / 'tracker' / 'manual'
-        self.afov_position: str = 'center'       # 'center' / 'top' / 'bottom' / 'custom'
-        self.afov_offset_x: int = 0              # px added to the anchor point
+        self.afov_position: str = 'center'       # 'center' / 'top' / 'bottom'
+        self.afov_offset_x: int = 0              # px added to the anchor point (manual source: from the crosshair)
         self.afov_offset_y: int = 0
-        self.afov_manual_x: int = 0              # manual source: px from the crosshair
-        self.afov_manual_y: int = 0
         self.afov_follow_speed: float = 12.0     # 1/s approach rate (higher = tighter)
-        self.afov_smoothing: float = 0.3         # 0..1 low-pass on the anchor (0 = off)
-        self.afov_max_speed: int = 4000          # px/s cap on the FOV centre (0 = unlimited)
-        self.afov_predict_enabled: bool = False  # lead the anchor by the tracker's velocity
-        self.afov_predict_strength: float = 1.0
-        self.afov_predict_time_ms: int = 80
         self.afov_lost_behavior: str = 'hold'    # 'hold' / 'return' / 'search'
-        self.afov_lost_delay_ms: int = 150       # anchor must be gone this long first
-        self.afov_reacquire: str = 'smooth'      # 'smooth' / 'fast' (catch-up boost)
-        self.afov_radius: int = 100              # default radius (half the FOV width, px)
-        self.afov_min_radius: int = 50
-        self.afov_max_radius: int = 300
-        self.afov_dynamic_radius: bool = False   # widen with target speed / low confidence
         # Runtime-only (unpersisted): the Anchor FOV controller's real state, published
         # every frame while the mode is active so every overlay draws what the filter used.
         self.fov_center_x = None                 # None = FOV centred on the crosshair
@@ -600,8 +558,6 @@ class Config:
         self.afov_phase: int = 0
         self.afov_anchor_x: float = 0.0
         self.afov_anchor_y: float = 0.0
-        self.afov_pred_x: float = 0.0
-        self.afov_pred_y: float = 0.0
 
         # Runtime state — not serialized (see _FIELD_MAP: neither key appears
         # there). The FOV width/height actually in effect THIS frame
@@ -777,10 +733,9 @@ class Config:
         # 偵測節流：
         # - detect_interval: 進入瞄準/需要即時反應時的間隔
         # - screenshot_interval: 螢幕截圖間隔（獨立於偵測間隔）
-        # - idle_detect_interval: 未瞄準但 keep_detecting=True 時的間隔（降低占用）
+        # - 未瞄準但 keep_detecting=True 時的間隔：固定 50 ms（ai_loop.IDLE_DETECT_INTERVAL_S，不再可調）
         self.detect_interval: float = 0.01       # 秒，預設 10ms
         self.screenshot_interval: float = 0.01   # 秒，預設 10ms
-        self.idle_detect_interval: float = 0.05  # 秒，預設 50ms
         self.idle_detect_enabled: bool = False     # 是否啟用未瞄準時降低偵測頻率
         self.aim_toggle_key: int = 45       # Insert 鍵
         self.auto_fire_key2: int = 0x04     # 滑鼠中鍵
@@ -890,6 +845,16 @@ class Config:
 
         # 主題設定
         self.dark_mode: bool = False  # 深色主題
+        # Global "Show advanced settings" switch (Qt pages + Web Control). Hides cards only — every
+        # hidden setting keeps its value. Fresh installs start without them; a config.json written
+        # before the switch existed loads as True (load_config) so nobody's view changes.
+        self.show_advanced_settings: bool = False
+        # Interface look: accent colour (#RRGGBB, drives sliders/switches/nav capsule), animation switch
+        # (off = every transition is instant) and where the floating navigation pill docks ('top' | 'left').
+        self.accent_color: str = DEFAULT_ACCENT_COLOR
+        self.ui_animations: bool = True
+        self.nav_dock: str = 'top'
+        self.ui_style: str = 'glass'          # 'glass' (default) / 'classic'; read once at start-up
 
         # Acrylic 毛玻璃效果專用設置
         self.enable_acrylic: bool = True
@@ -903,7 +868,6 @@ class Config:
         self.trt_fp16_enabled: bool = False
 
         # CUDA IO Binding 零拷貝推理（僅 CUDA provider 有效）
-        self.cuda_io_binding_enabled: bool = False
 
         # Kalman filter aim-point smoother — independent toggle from
         # prediction_enabled (VelocityPredictor); both can run together
@@ -913,28 +877,21 @@ class Config:
         self.kalman_measurement_noise: float = 0.1  # lower = reacts faster / noisier
 
         # Frame skip gate
-        self.frame_skip_enabled: bool = False
-        self.frame_skip_threshold: float = 2.0     # avg pixel diff below this → skip
 
         # Camera motion compensation — subtract per-frame global scene shift before PID
         self.cam_motion_comp_enabled: bool = False
-        self.cam_motion_comp_size: int = 128   # downsample resolution for phase correlation (128 or 256)
 
         # 速度預測瞄準（基於歷史位置估算目標未來位置）
         self.prediction_enabled: bool = False
         self.prediction_horizon_ms: float = 10.0    # 預測時間窗口 (ms)
         self.prediction_max_velocity: float = 1200.0  # 最大有效速度 (px/s)
         self.prediction_history_len: int = 3         # 歷史點數量
-        self.prediction_method: str = "velocity"     # velocity | ema | rolling | anchor (core/anchor_prediction.py, shares the anchor_* tuning)
-        self.prediction_lead_frames: float = 3.0     # rolling predictor, in frames
         self.prediction_adaptive_lead: bool = False
         # Velocity-estimate refinements — all off by default so existing
         # configs keep their current prediction feel until opted in.
         self.prediction_capture_timestamps: bool = False  # time samples by frame capture, not processing
         self.prediction_lsq_fit: bool = False             # least-squares velocity over the whole history
         self.prediction_velocity_deadzone_px_s: float = 0.0  # soft-zero speeds below this (0 = off)
-        self.prediction_ego_motion_comp: bool = False     # remove our own mouse moves from apparent motion
-        self.prediction_ego_motion_scale: float = 1.0     # screen px per mouse count sent
 
         # Anchor prediction — an additive layer that predicts the locked
         # target's future box and feeds the Adaptive/Dynamic FOV and lock
@@ -955,19 +912,14 @@ class Config:
 
         # 目標鎖定（Sticky Lock）
         self.sticky_lock_enabled: bool = False
-        self.lock_decay_frames: int = 15
-        self.lock_iou_threshold: float = 0.3
-        # Time-based tracking (replaces counting frames; lock_decay_frames is
-        # kept only so old files load, and is converted in from_dict()).
+        # Time-based tracking (replaces counting frames). The old `tracking.sticky_lock.decay_frames`
+        # key is only read as a migration source in from_dict() and is no longer written.
         self.lock_persistence_ms: int = 250       # grace period: aim state held across missed detections
         self.lost_target_timeout_ms: int = 1500   # unseen this long -> lock released, target forgotten
         self.min_lock_duration_ms: int = 150      # a lock can't be switched away from sooner than this
         self.target_switch_threshold: float = 0.35  # score advantage (0-1) a rival needs to take over
         self.reacquire_radius_px: int = 150       # how far from the last known position the same target may reappear
         self.tracking_confidence: float = 0.0     # min confidence to KEEP a lock; 0 = same as min_confidence
-        self.sticky_adaptive_iou: bool = True
-        self.sticky_gap_extrapolate: bool = False
-        self.sticky_gap_frames: int = 3
 
         # FOV filter mode
         self.fov_circle_filter_enabled: bool = False  # circular FOV test instead of square
@@ -1000,9 +952,6 @@ class Config:
         self.preset_slots: List[str] = ["", "", "", "", ""]
 
         # Aim shaping (ported from Someone_idea)
-        self.aim_deadzone_enabled: bool = False
-        self.aim_deadzone_min_px: float = 0.4
-        self.aim_deadzone_close_px: float = 0.2
         self.max_move_per_frame_px: float = 85.0
 
         # Semantic false-positive filter (ported from Someone_idea)
@@ -1010,9 +959,6 @@ class Config:
         # Minimum-geometry layer of the semantic filter (detection_semantics.py).
         # 0 = disabled (matches pre-existing behavior); not yet exposed in the
         # GUI, but now a real persisted field instead of an unreachable default.
-        self.detect_min_bbox_area_px: float = 0.0
-        self.detect_min_bbox_short_side_px: float = 0.0
-        self.detect_min_bbox_max_side_frac: float = 0.0
 
         # 供 _draw_overlay 使用的鎖定框顯示狀態（由 process_aiming 更新）
         self.display_locked_box: list | None = None
@@ -1147,6 +1093,19 @@ class Config:
                     self.lock_persistence_ms = int(round(float(legacy_frames) * 1000.0 / 60.0))
                 except (TypeError, ValueError):
                     pass
+
+        # Retired Anchor options (a one-off fold at load; see migrate_anchor_settings()).
+        if self.afov_position == 'custom':           # was the centre with only the offsets deciding
+            self.afov_position = 'center'
+        def _legacy_num(path):
+            v = _get_path(data, path)
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+        mx, my = _legacy_num('aim.fov_anchor.manual_x'), _legacy_num('aim.fov_anchor.manual_y')
+        if self.afov_source == 'manual' and (mx or my) and not (self.afov_offset_x or self.afov_offset_y):
+            self.afov_offset_x, self.afov_offset_y = int(mx or 0), int(my or 0)   # manual X/Y = the offset pair
+        migrate_anchor_settings(self)
+        if self.aim_part == 'center':               # "Smart (Center-mass)" was Custom at a different default
+            self.aim_part = 'custom'
 
         # Crosshair color: nested [r, g, b], else legacy flat r/g/b.
         # Each channel is parsed on its own and clamped to 0-255; a bad value
@@ -1316,8 +1275,6 @@ def validate_config(config_instance: Config) -> None:
     # 向後兼容：確保截圖間隔在合理範圍內 (1-100ms)
     _validate_screenshot_interval(config_instance)
 
-    # 向後兼容：確保閒置檢測間隔在合理範圍內 (5-500ms)
-    _validate_idle_detect_interval(config_instance)
 
     # 向後兼容：修正截圖方式
     _validate_screenshot_method(config_instance)
@@ -1331,6 +1288,7 @@ def validate_config(config_instance: Config) -> None:
     _validate_box_style(config_instance)
     _validate_web_esp(config_instance)
     _validate_gpu_monitor(config_instance)
+    _validate_ui_look(config_instance)
 
     # 向後兼容：修正推理後端選擇
     _validate_inference_backend(config_instance)
@@ -1371,6 +1329,11 @@ def load_config(config_instance: Config, filepath: Optional[str] = None) -> bool
 
         data = _migrate_config(data)
         config_instance.from_dict(data)
+        if _get_path(data, 'ui.show_advanced_settings') is _MISSING and data:
+            # An existing file from before the switch existed: keep everything visible, as it was.
+            # (Only here, not in from_dict(): presets and snapshots also go through from_dict and
+            # must never flip the user's own view.)
+            config_instance.show_advanced_settings = True
 
         # One-time app state lives in state.json (overrides any legacy inline values).
         load_state(config_instance, _state_path_for(filepath))
@@ -1402,17 +1365,6 @@ def _validate_detect_interval(config: Config) -> None:
     elif detect_interval_ms > 100:
         config.detect_interval = 0.1  # 100ms
         logger.warning("[Config] detect_interval too large, clamped to 100ms")
-
-
-def _validate_idle_detect_interval(config: Config) -> None:
-    """驗證並修正閒置檢測間隔"""
-    idle_ms = getattr(config, 'idle_detect_interval', 0.05) * 1000
-    if idle_ms < 5:
-        config.idle_detect_interval = 0.005
-        logger.warning("[Config] idle_detect_interval too small, clamped to 5ms")
-    elif idle_ms > 500:
-        config.idle_detect_interval = 0.5
-        logger.warning("[Config] idle_detect_interval too large, clamped to 500ms")
 
 
 def _validate_screenshot_interval(config: Config) -> None:
@@ -1460,6 +1412,10 @@ def _validate_udp_recv_buffer_size(config: Config) -> None:
 
 
 AIM_START_DELAY_MAX_MS = 1000
+
+# Capture sources that are not the local desktop: the cursor position is meaningless against a
+# UVC / NDI / UDP feed, so "FOV follows mouse" can never apply to them.
+EXTERNAL_CAPTURE_METHODS = ('uvc', 'ndi', 'udp')
 
 
 def _validate_queue_and_confidence(config: Config) -> None:
@@ -1516,6 +1472,30 @@ def _validate_web_esp(config: Config) -> None:
     config.web_esp_fps = int(max(15, min(240, _finite(getattr(config, 'web_esp_fps', 60), 60))))
 
 
+DEFAULT_ACCENT_COLOR = '#7c6cf0'
+NAV_DOCKS = ('top', 'left')
+UI_STYLES = ('glass', 'classic')
+_HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
+
+
+def normalize_accent_color(value) -> str:
+    """``#rrggbb`` (lower case) for a valid ``#RRGGBB``/``RRGGBB`` string, else the default accent."""
+    text = str(value or '').strip()
+    if re.fullmatch(r'[0-9a-fA-F]{6}', text):
+        text = '#' + text
+    return text.lower() if _HEX_COLOR_RE.match(text) else DEFAULT_ACCENT_COLOR
+
+
+def _validate_ui_look(config: Config) -> None:
+    """Repair the interface-look fields (style, accent colour, animation switch, nav dock) from outside data."""
+    config.accent_color = normalize_accent_color(getattr(config, 'accent_color', DEFAULT_ACCENT_COLOR))
+    config.ui_animations = bool(getattr(config, 'ui_animations', True))
+    dock = str(getattr(config, 'nav_dock', 'top') or 'top').lower()
+    config.nav_dock = dock if dock in NAV_DOCKS else 'top'
+    style = str(getattr(config, 'ui_style', 'glass') or 'glass').strip().lower()
+    config.ui_style = style if style in UI_STYLES else 'glass'
+
+
 def _validate_gpu_monitor(config: Config) -> None:
     """Clamp the status panel's GPU poll interval to 250-5000 ms."""
     try:
@@ -1527,23 +1507,35 @@ def _validate_gpu_monitor(config: Config) -> None:
 
 def _validate_aim_math(config: Config) -> None:
     """Clamp the optional Advanced Aim Tuning fields."""
-    if getattr(config, 'prediction_method', 'velocity') not in ('velocity', 'ema', 'rolling', 'anchor'):
-        config.prediction_method = 'velocity'
     config.aim_x_offset_frac = max(-1.0, min(1.0, float(getattr(config, 'aim_x_offset_frac', 0.0) or 0.0)))
     config.aim_y_offset_frac = max(-1.0, min(1.0, float(getattr(config, 'aim_y_offset_frac', 0.0) or 0.0)))
     config.aim_ema_smoothing = max(0.01, min(1.0, float(getattr(config, 'aim_ema_smoothing', 0.5) or 0.5)))
-    config.prediction_lead_frames = max(1.0, min(10.0, float(getattr(config, 'prediction_lead_frames', 3.0) or 3.0)))
-    config.sticky_gap_frames = max(1, min(8, int(getattr(config, 'sticky_gap_frames', 3) or 3)))
     config.prediction_velocity_deadzone_px_s = max(
         0.0, min(500.0, float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
-    config.prediction_ego_motion_scale = max(
-        0.1, min(5.0, float(getattr(config, 'prediction_ego_motion_scale', 1.0) or 1.0)))
+
+
+def migrate_anchor_settings(config) -> None:
+    """Fold the retired Anchor Box Prediction options into their replacements (idempotent).
+
+    * ``anchor_mode == 'linear'`` is Velocity with the Acceleration slider at 0 (the estimator only
+      used the mode to zero the acceleration term), so it becomes ``velocity_accel`` + accel 0.
+    * ``anchor_mode == 'disabled'`` duplicated the master switch (``anchor_enabled``): it turns the
+      FOV layer off.
+    """
+    mode = getattr(config, 'anchor_mode', 'adaptive')
+    if mode == 'linear':
+        config.anchor_mode = 'velocity_accel'
+        config.anchor_accel_comp = 0.0
+    elif mode == 'disabled':
+        config.anchor_enabled = False
+        config.anchor_mode = 'adaptive'
 
 
 def _validate_anchor(config: Config) -> None:
     """Clamp the Anchor Prediction settings."""
-    from .anchor_prediction import MODES
-    if getattr(config, 'anchor_mode', 'adaptive') not in MODES:
+    from .anchor_prediction import MODES_UI
+    migrate_anchor_settings(config)
+    if getattr(config, 'anchor_mode', 'adaptive') not in MODES_UI:
         config.anchor_mode = 'adaptive'
     config.anchor_enabled = bool(getattr(config, 'anchor_enabled', False))
     config.anchor_horizon_ms = max(20.0, min(500.0, _finite(getattr(config, 'anchor_horizon_ms', 100.0), 100.0)))
@@ -1564,7 +1556,7 @@ def _validate_anchor(config: Config) -> None:
 
 def _validate_anchor_fov(config: Config) -> None:
     """Clamp the Anchor FOV settings (core/anchor_fov.py)."""
-    from .anchor_fov import SOURCES, POSITIONS, LOST_MODES, REACQUIRE_MODES
+    from .anchor_fov import SOURCES, POSITIONS, LOST_MODES
 
     def pick(name, allowed, default):
         if getattr(config, name, default) not in allowed:
@@ -1576,26 +1568,9 @@ def _validate_anchor_fov(config: Config) -> None:
     pick('afov_source', SOURCES, 'detection')
     pick('afov_position', POSITIONS, 'center')
     pick('afov_lost_behavior', LOST_MODES, 'hold')
-    pick('afov_reacquire', REACQUIRE_MODES, 'smooth')
     num('afov_offset_x', 0, -1000, 1000, int)
     num('afov_offset_y', 0, -1000, 1000, int)
-    num('afov_manual_x', 0, -4096, 4096, int)
-    num('afov_manual_y', 0, -4096, 4096, int)
     num('afov_follow_speed', 12.0, 0.5, 100.0)
-    num('afov_smoothing', 0.3, 0.0, 1.0)
-    num('afov_max_speed', 4000, 0, 50000, int)
-    num('afov_predict_strength', 1.0, 0.0, 2.0)
-    num('afov_predict_time_ms', 80, 0, 500, int)
-    num('afov_lost_delay_ms', 150, 0, 5000, int)
-    config.afov_predict_enabled = bool(getattr(config, 'afov_predict_enabled', False))
-    config.afov_dynamic_radius = bool(getattr(config, 'afov_dynamic_radius', False))
-    # min <= default <= max, all sane: the controller relies on it
-    num('afov_min_radius', 50, 1, 4096, int)
-    num('afov_max_radius', 300, 1, 4096, int)
-    if config.afov_max_radius < config.afov_min_radius:
-        config.afov_max_radius = config.afov_min_radius
-    num('afov_radius', 100, 1, 4096, int)
-    config.afov_radius = max(config.afov_min_radius, min(config.afov_max_radius, config.afov_radius))
 
 
 def _finite(value, default: float) -> float:

@@ -5,13 +5,15 @@ import time
 
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThread
 from qfluentwidgets import (
-    SettingCardGroup, SettingCard, SwitchSettingCard, FluentIcon,
+    FluentIcon,
     PushButton, BodyLabel, ComboBox, LineEdit,
 )
+from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 
 from ..components.slider_spin_card import SliderDoubleSpinCard, SliderSpinCard
 
 from ..base_page import BasePage
+from ..components.combo_utils import reset_items
 from ..language_manager import t
 from ..theme_colors import ThemeColors
 
@@ -320,6 +322,8 @@ class KeysPage(BasePage):
         self._initWidgets()
         self._initLayout()
         self._connectSignals()
+        self._markAdvancedCards()
+        self.addAdvancedSwitch()
 
         # Aim-status poll timer (50 ms)
         self._aimStatusTimer = QTimer(self)
@@ -373,6 +377,11 @@ class KeysPage(BasePage):
         # MAKCU connection + keys groups visible only in MAKCU mode
         self.makcuConnGroup.setVisible(is_makcu)
         self.makcuKeysGroup.setVisible(is_makcu)
+        # Remote mouse buttons arrive over the ViGEm Network connection, so the group only exists with that
+        # mouse method (hidden otherwise, the saved choices are kept); the button picker needs the switch on.
+        is_vigem_net = getattr(self._config, 'mouse_move_method', '') == 'vigem_network' if self._config else False
+        self.remoteBtnGroup.setVisible(is_vigem_net)
+        self.remoteAimButtonCard.setVisible(bool(getattr(self._config, 'remote_btn_enabled', False)) if self._config else False)
         # Switching mode changes which slots are reachable, so re-run the
         # conflict scan against the newly-active set.
         self._checkKeyConflicts()
@@ -450,7 +459,7 @@ class KeysPage(BasePage):
         self.toggleKeyCard.hBoxLayout.addSpacing(16)
 
         # === 自動射擊按鍵 ===
-        self.fireKeysGroup = SettingCardGroup(t("keys_and_auto_fire"), self.scrollWidget)
+        self.fireKeysGroup = SettingCardGroup(t("auto_fire_keys_group", "Auto-Fire Keys"), self.scrollWidget)
 
         # 自動射擊鍵 1
         self.fireKey1Btn = KeyBindButton()
@@ -775,6 +784,14 @@ class KeysPage(BasePage):
     # ──────────────────────────────────────────────
     # Signal connections
     # ──────────────────────────────────────────────
+
+    def _markAdvancedCards(self):
+        """Fine-tuning cards that only show with the global "Show advanced settings" switch
+        (components/advanced.py). Their values are never touched; the page's own visibility
+        rules keep working underneath."""
+        self.markAdvancedAttrs(*"""
+makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard makcuSpreadCard
+            """.split())
 
     def _connectSignals(self):
         """連接信號"""
@@ -1356,6 +1373,7 @@ class KeysPage(BasePage):
         # The vigem_network client reads this flag live and (un)subscribes on its own.
         if self._config:
             self._config.remote_btn_enabled = bool(checked)
+            self._updateMakcuVisibility()
 
     def _onRemoteAimButtonChanged(self, index: int):
         if self._config and 0 <= index < len(self._remoteAimButtons):
@@ -1453,7 +1471,7 @@ class KeysPage(BasePage):
 
         # 群組標題
         self.aimKeysGroup.titleLabel.setText(t("aim_activation", "Aim Activation"))
-        self.fireKeysGroup.titleLabel.setText(t("keys_and_auto_fire"))
+        self.fireKeysGroup.titleLabel.setText(t("auto_fire_keys_group", "Auto-Fire Keys"))
         self.makcuConnGroup.titleLabel.setText(t("makcu_connection_group", "MAKCU Connection"))
         self.makcuKeysGroup.titleLabel.setText(t("makcu_keys_group", "MAKCU Keys"))
 
@@ -1516,15 +1534,10 @@ class KeysPage(BasePage):
             (t("aim_mode_hold", "Hold"), "hold"),
             (t("aim_mode_toggle", "Toggle"), "toggle"),
         ]
-        self.makcuAimModeCombo.clear()
-        for label, _ in self._AIM_MODE_OPTIONS:
-            self.makcuAimModeCombo.addItem(label)
-        self.makcuAimModeCombo.setCurrentIndex(current_aim_mode_idx)
+        labels = [label for label, _ in self._AIM_MODE_OPTIONS]
+        reset_items(self.makcuAimModeCombo, labels, index=current_aim_mode_idx)
         # Always Aim Mode reuses the same option list/translations
-        self.makcuAlwaysAimModeCombo.clear()
-        for label, _ in self._AIM_MODE_OPTIONS:
-            self.makcuAlwaysAimModeCombo.addItem(label)
-        self.makcuAlwaysAimModeCombo.setCurrentIndex(current_always_aim_mode_idx)
+        reset_items(self.makcuAlwaysAimModeCombo, labels, index=current_always_aim_mode_idx)
 
         # 刷新按鍵綁定按鈕文字
         self.aimKey1Btn.refreshText()

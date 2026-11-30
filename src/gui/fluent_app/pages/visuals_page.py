@@ -7,9 +7,11 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QGridLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    SettingCardGroup, SwitchSettingCard, SettingCard,
     FluentIcon, CheckBox, ComboBox, PushButton
 )
+from ..components.ui_kit import IS_GLASS, SettingCard, SwitchSettingCard, SettingCardGroup
+from ..components.restart_countdown import RestartCountdown
+from ..components.accent_picker import AccentPicker
 from ..components.slider_spin_card import SliderLabelCard
 from ..components.no_wheel_widgets import NoWheelSpinBox
 
@@ -20,11 +22,13 @@ from ..language_manager import t
 class VisualsPage(BasePage):
     """Visual Settings Page"""
 
-    # (core/gpu_monitor.py sensor key, English label)
+    # (core/gpu_monitor.py sensor key, English label). Hotspot and Voltage are not listed: NVML has no
+    # reading for either on GeForce cards (gpu_monitor marks them permanently unsupported), so a switch
+    # for them could never do anything. Their saved values are still kept in the config file.
     _GPU_SENSOR_LABELS = (
-        ("temp", "Temp"), ("hotspot", "Hotspot"), ("util", "Usage"),
+        ("temp", "Temp"), ("util", "Usage"),
         ("vram", "VRAM"), ("fan", "Fan"), ("core_clock", "Core Clock"),
-        ("mem_clock", "Mem Clock"), ("power", "Power"), ("voltage", "Voltage"),
+        ("mem_clock", "Mem Clock"), ("power", "Power"),
     )
 
     def __init__(self, parent=None):
@@ -45,6 +49,8 @@ class VisualsPage(BasePage):
         self._initWidgets()
         self._initLayout()
         self._connectSignals()
+        self._markAdvancedCards()
+        self.addAdvancedSwitch()
 
     def setConfig(self, config):
         """Sets Config instance and loads values"""
@@ -55,7 +61,7 @@ class VisualsPage(BasePage):
         """Initializes all controls"""
 
         # === Display Settings ===
-        self.displayGroup = SettingCardGroup(t("tab_display"), self.scrollWidget)
+        self.displayGroup = SettingCardGroup(t("display_group", "Display"), self.scrollWidget)
 
         # === Status Panel Settings ===
         self.statusPanelGroup = SettingCardGroup(t("status_panel_settings", "Status Panel"), self.scrollWidget)
@@ -170,9 +176,9 @@ class VisualsPage(BasePage):
         # Anchor Prediction debug overlay (predicted box, centres, direction, velocity, confidence)
         self.showAnchorDebugCard = SwitchSettingCard(
             FluentIcon.CERTIFICATE,
-            t("show_anchor_debug", "Anchor Prediction Debug"),
+            t("show_anchor_debug", "Anchor Box Debug"),
             t("show_anchor_debug_hint",
-              "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Prediction on the Inference page)"),
+              "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page)"),
             parent=self.displayGroup
         )
 
@@ -243,8 +249,8 @@ class VisualsPage(BasePage):
             self.spDetectionFpsCheck,
         ]
         for index, check in enumerate(self._statusPanelChecks):
-            row = index % 2
-            col = index // 2
+            row = index % 3        # 3 rows x 3 columns: fits a half-width card
+            col = index // 3
             self.statusPanelElementsLayout.addWidget(check, row, col)
 
         self.statusPanelElementsWidget.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
@@ -371,6 +377,50 @@ class VisualsPage(BasePage):
             parent=self.appearanceGroup
         )
 
+        # Interface look: Glass (default) / Classic. Chosen once at start-up, so a change restarts Axiom.
+        self.uiStyleCard = SettingCard(
+            FluentIcon.PALETTE,
+            t("ui_style", "Interface Style"),
+            t("ui_style_desc", "Glass is the current look; Classic is the earlier one. Changing it restarts Axiom."),
+            self.appearanceGroup
+        )
+        self.uiStyleCombo = ComboBox()
+        self.uiStyleCombo.addItems([t("ui_style_glass", "Glass"), t("ui_style_classic", "Classic")])
+        self.uiStyleCombo.setMinimumWidth(110)
+        self.uiStyleCard.hBoxLayout.addWidget(self.uiStyleCombo, 0, Qt.AlignmentFlag.AlignRight)
+        self.uiStyleCard.hBoxLayout.addSpacing(16)
+        self._restarter = RestartCountdown(self, lambda: self._config)
+
+        # Accent colour (sliders, switches, navigation capsule, buttons), animation switch, nav dock
+        self.accentCard = SettingCard(
+            FluentIcon.PALETTE,
+            t("accent_color", "Accent Colour"),
+            t("accent_color_desc", "Colour of sliders, switches, the navigation highlight and buttons"),
+            self.appearanceGroup
+        )
+        self.accentPicker = AccentPicker(self.accentCard)
+        self.accentCard.hBoxLayout.addWidget(self.accentPicker, 0, Qt.AlignmentFlag.AlignRight)
+        self.accentCard.hBoxLayout.addSpacing(16)
+
+        self.uiAnimationsCard = SwitchSettingCard(
+            FluentIcon.SPEED_HIGH,
+            t("ui_animations", "UI Animations"),
+            t("ui_animations_desc", "Smooth page, switch and navigation transitions (off = instant)"),
+            parent=self.appearanceGroup
+        )
+
+        self.navDockCard = SettingCard(
+            FluentIcon.LAYOUT,
+            t("nav_position", "Navigation Position"),
+            t("nav_position_desc", "Dock the navigation bar at the top or as a rail on the left (you can also drag it)"),
+            self.appearanceGroup
+        )
+        self.navDockCombo = ComboBox()
+        self.navDockCombo.addItems([t("nav_position_top", "Top"), t("nav_position_left", "Left")])
+        self.navDockCombo.setMinimumWidth(110)
+        self.navDockCard.hBoxLayout.addWidget(self.navDockCombo, 0, Qt.AlignmentFlag.AlignRight)
+        self.navDockCard.hBoxLayout.addSpacing(16)
+
         # === Web ESP ===
         self.webEspGroup = SettingCardGroup(t("web_esp_settings", "Web ESP"), self.scrollWidget)
 
@@ -478,6 +528,15 @@ class VisualsPage(BasePage):
         self.addContent(self.crosshairGroup)
 
         # Appearance settings
+        self.appearanceGroup.addSettingCard(self.uiStyleCard)
+        if IS_GLASS:
+            self.appearanceGroup.addSettingCard(self.accentCard)
+            self.appearanceGroup.addSettingCard(self.uiAnimationsCard)
+            self.appearanceGroup.addSettingCard(self.navDockCard)
+        else:
+            # The classic look has no accent colour, animations or navigation dock: not shown at all.
+            for _card in (self.accentCard, self.uiAnimationsCard, self.navDockCard):
+                _card.setVisible(False)
         self.appearanceGroup.addSettingCard(self.enableAcrylicCard)
         self.appearanceGroup.addSettingCard(self.windowAlphaCard)
 
@@ -492,6 +551,16 @@ class VisualsPage(BasePage):
         self.addContent(self.webEspGroup)
 
         self.scrollLayout.addStretch(1)
+
+    def _markAdvancedCards(self):
+        """Fine-tuning cards that only show with the global "Show advanced settings" switch
+        (components/advanced.py). Their values are never touched; the page's own visibility
+        rules keep working underneath."""
+        self.markAdvancedAttrs(*"""
+fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThicknessCard
+            boxThicknessCard boxCornerLengthCard chromaSpeedCard gpuSensorsCard gpuIntervalCard windowAlphaCard
+            webEspHttpPortCard webEspWsPortCard webEspFpsCard
+            """.split())
 
     def _connectSignals(self):
         """Connects signals"""
@@ -537,6 +606,10 @@ class VisualsPage(BasePage):
         self.crosshairColorBCard.valueChanged.connect(self._onCrosshairColorBChanged)
 
         # Appearance settings
+        self.uiStyleCombo.currentIndexChanged.connect(self._onUiStyleChanged)
+        self.accentPicker.colorChanged.connect(self._onAccentChanged)
+        self.uiAnimationsCard.checkedChanged.connect(self._onUiAnimationsChanged)
+        self.navDockCombo.currentIndexChanged.connect(self._onNavDockChanged)
         self.enableAcrylicCard.checkedChanged.connect(self._onAcrylicEnabledChanged)
         self.windowAlphaCard.valueChanged.connect(self._onWindowAlphaChanged)
         self.windowAlphaCard.slider.sliderReleased.connect(self._onWindowAlphaCommit)
@@ -603,7 +676,17 @@ class VisualsPage(BasePage):
         self.crosshairColorGCard.setValue(int(getattr(self._config, 'crosshair_color_g', 255)))
         self.crosshairColorBCard.setValue(int(getattr(self._config, 'crosshair_color_b', 255)))
 
-        # Appearance settings
+        # Appearance settings (silent: loading must never write back)
+        self.uiStyleCombo.blockSignals(True)
+        self.uiStyleCombo.setCurrentIndex(1 if getattr(self._config, 'ui_style', 'glass') == 'classic' else 0)
+        self.uiStyleCombo.blockSignals(False)
+        self.accentPicker.setColor(getattr(self._config, 'accent_color', '#7c6cf0'))
+        self.uiAnimationsCard.blockSignals(True)
+        self.uiAnimationsCard.setChecked(bool(getattr(self._config, 'ui_animations', True)))
+        self.uiAnimationsCard.blockSignals(False)
+        self.navDockCombo.blockSignals(True)
+        self.navDockCombo.setCurrentIndex(1 if getattr(self._config, 'nav_dock', 'top') == 'left' else 0)
+        self.navDockCombo.blockSignals(False)
         self.enableAcrylicCard.setChecked(self._config.enable_acrylic)
         safe_alpha = max(60, min(255, int(getattr(self._config, 'acrylic_window_alpha', 187))))
         if self._config.acrylic_window_alpha != safe_alpha:
@@ -615,11 +698,8 @@ class VisualsPage(BasePage):
         self.webEspEnableCard.setChecked(web_on)
         self.webEspHttpPortSpin.setValue(int(getattr(self._config, 'web_esp_http_port', 8080)))
         self.webEspWsPortSpin.setValue(int(getattr(self._config, 'web_esp_ws_port', 8765)))
-        self.webEspHttpPortCard.setEnabled(web_on)
-        self.webEspWsPortCard.setEnabled(web_on)
         self.webEspFpsCard.setValue(int(getattr(self._config, 'web_esp_fps', 60) or 60))
-        self.webEspFpsCard.setEnabled(web_on)
-        self.webEspConnectCard.setEnabled(web_on)
+        self._updateContextVisibility()
         self._refreshWebEspConnect()
 
     # === Callback Functions ===
@@ -694,7 +774,32 @@ class VisualsPage(BasePage):
         self.detectRangeThicknessCard.setVisible(bool(getattr(c, 'show_detect_range', True)))
         self.tracerThicknessCard.setVisible(bool(getattr(c, 'show_tracer_line', False)))
         self.tracerFromBottomCard.setVisible(bool(getattr(c, 'show_tracer_line', False)))
-        self.aimMarkerThicknessCard.setVisible(bool(getattr(c, 'show_aim_prediction_marker', True)))
+        self.aimMarkerThicknessCard.setVisible(bool(getattr(c, 'show_aim_prediction_marker', True))
+                                               and self._predictionOn())
+
+    def _predictionOn(self):
+        c = self._config
+        return bool(c and (getattr(c, 'prediction_enabled', False) or getattr(c, 'kalman_enabled', False)))
+
+    def _updateContextVisibility(self):
+        """Show an option only while what it draws / configures can exist (display only — hidden
+        options keep their values, and nothing here writes config)."""
+        c = self._config
+        if not c:
+            return
+        # Stick gauge draws the virtual stick of the vigem_network mouse method.
+        self.showStickGaugeCard.setVisible(str(getattr(c, 'mouse_move_method', '')) == 'vigem_network')
+        # The anchor overlay needs Anchor Box Prediction; the predicted-aim marker needs Prediction or Kalman
+        # (with both off the predicted point equals the raw one and there is nothing extra to draw).
+        self.showAnchorDebugCard.setVisible(bool(getattr(c, 'anchor_enabled', False)))
+        self.showAimPredictionCard.setVisible(self._predictionOn())
+        self._updateLineThicknessVisibility()
+        # Window transparency only exists with Acrylic on.
+        self.windowAlphaCard.setVisible(bool(getattr(c, 'enable_acrylic', False)))
+        # Web ESP options only matter while the server is enabled.
+        web_on = bool(getattr(c, 'web_esp_enabled', False))
+        for card in (self.webEspHttpPortCard, self.webEspWsPortCard, self.webEspFpsCard, self.webEspConnectCard):
+            card.setVisible(web_on)
 
     def _onBoxThemeChanged(self, text):
         if self._config:
@@ -806,9 +911,50 @@ class VisualsPage(BasePage):
         if self._config:
             self._config.crosshair_color_b = int(value)
 
+    def _onAccentChanged(self, hex_color):
+        if not self._config:
+            return
+        win = self.window()
+        if hasattr(win, 'setAccentColor'):
+            win.setAccentColor(hex_color)          # stores it on the config too
+        else:
+            self._config.accent_color = hex_color
+
+    def _onUiStyleChanged(self, index):
+        """Save the chosen look and restart: the widget classes are bound once, at start-up."""
+        if not self._config:
+            return
+        self._config.ui_style = 'classic' if index == 1 else 'glass'
+        try:
+            from core.config import save_config
+            save_config(self._config)
+        except Exception:      # noqa: BLE001 - the restart helper saves again
+            pass
+        self._restarter.start()
+
+    def _onUiAnimationsChanged(self, checked):
+        if not self._config:
+            return
+        win = self.window()
+        if hasattr(win, 'setAnimationsEnabled'):
+            win.setAnimationsEnabled(bool(checked))
+        else:
+            self._config.ui_animations = bool(checked)
+
+    def _onNavDockChanged(self, index):
+        if not self._config:
+            return
+        dock = 'left' if index == 1 else 'top'
+        win = self.window()
+        if hasattr(win, 'setNavDock'):
+            win.setNavDock(dock)
+        else:
+            self._config.nav_dock = dock
+
     def _onAcrylicEnabledChanged(self, checked):
         if self._config:
             self._config.enable_acrylic = checked
+            self._updateContextVisibility()
             self._refreshWindowEffect(apply_styles=True)
 
     def _onWindowAlphaChanged(self, value):
@@ -825,10 +971,7 @@ class VisualsPage(BasePage):
         checked = bool(checked)
         if self._config:
             self._config.web_esp_enabled = checked
-        self.webEspHttpPortCard.setEnabled(checked)
-        self.webEspWsPortCard.setEnabled(checked)
-        self.webEspFpsCard.setEnabled(checked)
-        self.webEspConnectCard.setEnabled(checked)
+        self._updateContextVisibility()
         # Start/stop the server live so the URL+QR appear immediately.
         try:
             from core import esp_server
@@ -951,7 +1094,7 @@ class VisualsPage(BasePage):
         super().retranslateUi()
 
         # Group titles
-        self.displayGroup.titleLabel.setText(t("tab_display"))
+        self.displayGroup.titleLabel.setText(t("display_group", "Display"))
         self.statusPanelGroup.titleLabel.setText(t("status_panel_settings", "Status Panel"))
 
         # Display settings
@@ -980,9 +1123,9 @@ class VisualsPage(BasePage):
         self.showAimPredictionCard.titleLabel.setText(t("show_aim_prediction_marker", "Predicted Aim Point"))
         self.showAimPredictionCard.contentLabel.setText(t("show_aim_prediction_marker_hint",
             "Draw a second marker at the locked target's post-prediction point (only while Target Tracking's prediction or Kalman is on)"))
-        self.showAnchorDebugCard.titleLabel.setText(t("show_anchor_debug", "Anchor Prediction Debug"))
+        self.showAnchorDebugCard.titleLabel.setText(t("show_anchor_debug", "Anchor Box Debug"))
         self.showAnchorDebugCard.contentLabel.setText(t("show_anchor_debug_hint",
-            "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Prediction on the Inference page)"))
+            "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page)"))
         self.showStickGaugeCard.titleLabel.setText(t("show_stick_gauge", "Stick Gauge"))
         self.showStickGaugeCard.contentLabel.setText(t("show_stick_gauge_hint",
             "Draw a circle showing the virtual stick position and dead zones (only with the vigem_network mouse method)"))
@@ -1022,6 +1165,22 @@ class VisualsPage(BasePage):
 
         # 外觀設定
         self.appearanceGroup.titleLabel.setText(t("appearance_options"))
+        self.uiStyleCard.titleLabel.setText(t("ui_style", "Interface Style"))
+        self.uiStyleCard.contentLabel.setText(t("ui_style_desc", "Glass is the current look; Classic is the earlier one. Changing it restarts Axiom."))
+        self.uiStyleCombo.blockSignals(True)
+        self.uiStyleCombo.setItemText(0, t("ui_style_glass", "Glass"))
+        self.uiStyleCombo.setItemText(1, t("ui_style_classic", "Classic"))
+        self.uiStyleCombo.blockSignals(False)
+        self.accentCard.titleLabel.setText(t("accent_color", "Accent Colour"))
+        self.accentCard.contentLabel.setText(t("accent_color_desc", "Colour of sliders, switches, the navigation highlight and buttons"))
+        self.uiAnimationsCard.titleLabel.setText(t("ui_animations", "UI Animations"))
+        self.uiAnimationsCard.contentLabel.setText(t("ui_animations_desc", "Smooth page, switch and navigation transitions (off = instant)"))
+        self.navDockCard.titleLabel.setText(t("nav_position", "Navigation Position"))
+        self.navDockCard.contentLabel.setText(t("nav_position_desc", "Dock the navigation bar at the top or as a rail on the left (you can also drag it)"))
+        self.navDockCombo.blockSignals(True)
+        self.navDockCombo.setItemText(0, t("nav_position_top", "Top"))
+        self.navDockCombo.setItemText(1, t("nav_position_left", "Left"))
+        self.navDockCombo.blockSignals(False)
         self.enableAcrylicCard.titleLabel.setText(t("enable_acrylic"))
         self.enableAcrylicCard.contentLabel.setText(t("enable_acrylic_hint"))
         self.windowAlphaCard.titleLabel.setText(t("acrylic_window_alpha"))

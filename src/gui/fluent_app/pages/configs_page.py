@@ -8,13 +8,14 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QFileDialog,
     QInputDialog, QMessageBox, QSplitter, QFrame
 )
-from qfluentwidgets import (
+from core import ui_status
+from qfluentwidgets import (RoundMenu, Action,
     FluentIcon, PrimaryPushButton, PushButton,
-    ListWidget, TitleLabel, InfoBar, InfoBarPosition, isDarkTheme,
-    qconfig
+    ListWidget, TitleLabel, CaptionLabel, InfoBar, InfoBarPosition, isDarkTheme, qconfig
 )
 
 from ..base_page import BasePage
+from ..components.ui_kit import IS_GLASS
 from ..language_manager import t
 from ..theme_colors import ThemeColors
 
@@ -48,6 +49,7 @@ _CONFIG_I18N = dict(
     delete_failed=("full_config_delete_failed", "Failed to delete config"),
     rename_failed=("full_config_rename_failed", "Failed to rename config"),
     diff_will_change="full_config_diff_will_change",
+    empty=("full_config_empty_hint", "No saved configs yet. Use Create Config to save your current settings."),
 )
 
 _PRESET_I18N = dict(
@@ -70,6 +72,7 @@ _PRESET_I18N = dict(
     delete_failed=("config_delete_failed", "Failed to delete preset"),
     rename_failed=("config_rename_failed", "Failed to rename preset"),
     diff_will_change="preset_diff_will_change",
+    empty=("preset_empty_hint", "No saved presets yet. Use Create Preset to save your current aim settings."),
 )
 
 
@@ -120,6 +123,9 @@ class _ManagerBox(QFrame):
 
         self.configList = ListWidget()
         self.configList.setMinimumHeight(280)
+        # Empty state: say how to get a first entry instead of showing a blank list.
+        self.emptyHint = CaptionLabel(_t(self._i18n["empty"]))
+        self.emptyHint.setWordWrap(True)
 
         self.rightPanel = QFrame()
         self.rightLayout = QVBoxLayout(self.rightPanel)
@@ -157,6 +163,7 @@ class _ManagerBox(QFrame):
     def _initLayout(self):
         self.leftLayout.addWidget(self.listTitle)
         self.leftLayout.addWidget(self.configList, 1)
+        self.leftLayout.addWidget(self.emptyHint)
 
         self.rightLayout.addWidget(self.buttonTitle)
         self.rightLayout.addWidget(self.createBtn)
@@ -182,6 +189,39 @@ class _ManagerBox(QFrame):
         boxLayout.addWidget(self.splitter)
 
     def applyPanelStyles(self, config):
+        """Mirrors the acrylic/theme-aware styling the page-level version of
+        this used to compute once for a single pair of panels — now called
+        once per box, both times with the same `config`/theme state, so the
+        two boxes always look identical regardless of which manager each
+        one is bound to."""
+        if not IS_GLASS:
+            return self._applyClassicPanelStyles(config)
+        from ..components.glass import accent_palette, css_rgba
+        pal = accent_palette()
+        card, border = css_rgba(ThemeColors.GLASS_CARD.get()), css_rgba(ThemeColors.GLASS_CARD_BORDER.get())
+        hover = css_rgba(ThemeColors.GLASS_ROW_HOVER.get())
+        divider = css_rgba(ThemeColors.GLASS_DIVIDER.get())
+        text = ThemeColors.GLASS_TEXT.qcolor().name()
+        sel_bg, sel_border = css_rgba(pal.soft), css_rgba((*pal.base, 150))
+
+        self.leftPanel.setObjectName("glassPanel")
+        self.rightPanel.setObjectName("glassPanel")
+        panelStyle = (f"#glassPanel{{background-color:{card};border:1px solid {border};border-radius:20px}}")
+        listStyle = (
+            "QListWidget{background-color:transparent;border:none;outline:none}"
+            f"QListWidget::item{{background-color:transparent;border:1px solid transparent;border-radius:12px;"
+            f"padding:10px 14px;margin:2px 4px;color:{text}}}"
+            f"QListWidget::item:hover{{background-color:{hover}}}"
+            f"QListWidget::item:selected{{background-color:{sel_bg};border:1px solid {sel_border};color:{text}}}")
+        titleStyle = f"font-size:15px;font-weight:700;color:{text};background:transparent;border:none"
+        self.leftPanel.setStyleSheet(panelStyle)
+        self.rightPanel.setStyleSheet(panelStyle)
+        self.configList.setStyleSheet(listStyle)
+        self.listTitle.setStyleSheet(titleStyle)
+        self.buttonTitle.setStyleSheet(titleStyle)
+        self.separator.setStyleSheet(f"background-color:{divider};border:none")
+
+    def _applyClassicPanelStyles(self, config):
         """Mirrors the acrylic/theme-aware styling the page-level version of
         this used to compute once for a single pair of panels — now called
         once per box, both times with the same `config`/theme state, so the
@@ -280,6 +320,47 @@ class _ManagerBox(QFrame):
         self.configList.setStyleSheet(listStyle)
         self.separator.setStyleSheet(f"background-color: {separator_color};")
 
+    # ── quick preset slots (the status pill's numbered buttons) ───────────────
+    def enableSlotMenu(self):
+        """Right-click a preset to assign it to one of the quick slots. Presets only — a full config
+        has no slot."""
+        self.configList.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.configList.customContextMenuRequested.connect(self._onListContextMenu)
+
+    def _onListContextMenu(self, pos):
+        item = self.configList.itemAt(pos)
+        if item is None or self._config is None:
+            return
+        name = item.text()
+        slots = ui_status.normalize_slots(getattr(self._config, 'preset_slots', []))
+        menu = RoundMenu(parent=self)
+        for i in range(len(slots)):
+            label = f"{t('assign_quick_slot', 'Assign to quick slot')} {i + 1}"
+            act = Action(label + ("  ✓" if slots[i] == name else ""))
+            act.triggered.connect(lambda _checked=False, i=i, n=name: self._assignSlot(n, i))
+            menu.addAction(act)
+        if name in slots:
+            clear = Action(t('clear_quick_slot', 'Remove from quick slots'))
+            clear.triggered.connect(lambda _checked=False, n=name: self._clearSlot(n))
+            menu.addAction(clear)
+        menu.exec(self.configList.mapToGlobal(pos))
+
+    def _saveSlots(self, slots):
+        self._config.preset_slots = slots
+        try:
+            from core.config import save_config
+            save_config(self._config)
+        except Exception:      # noqa: BLE001 - the assignment is still live in memory
+            pass
+
+    def _assignSlot(self, name: str, index: int):
+        self._saveSlots(ui_status.assign_slot(getattr(self._config, 'preset_slots', []), index, name))
+        self._showInfo(t("config_success"), t("quick_slot_assigned", "'{name}' is now quick preset {n}").format(name=name, n=index + 1))
+
+    def _clearSlot(self, name: str):
+        self._saveSlots(ui_status.clear_name(getattr(self._config, 'preset_slots', []), name))
+        self._showInfo(t("config_success"), t("quick_slot_cleared", "'{name}' removed from the quick presets").format(name=name))
+
     def _connectSignals(self):
         self.createBtn.clicked.connect(self._onCreateConfig)
         self.loadBtn.clicked.connect(self._onLoadConfig)
@@ -296,6 +377,7 @@ class _ManagerBox(QFrame):
         if self._configManager:
             for name in self._configManager.get_config_list():
                 self.configList.addItem(name)
+        self.emptyHint.setVisible(self.configList.count() == 0)
 
     def _getSelectedConfig(self) -> str:
         item = self.configList.currentItem()
@@ -372,7 +454,9 @@ class _ManagerBox(QFrame):
                 self._showInfo(t("config_success"), _t(self._i18n["loaded"]))
                 window = self.window()
                 if hasattr(window, '_refreshAllPages'):
-                    window._refreshAllPages()
+                    # Widgets only: a full re-bind would re-probe the live UVC device and re-run NDI
+                    # discovery on the GUI thread just to show a different preset.
+                    window._refreshAllPages(full=False)
             else:
                 self._showInfo(t("config_error"), _t(self._i18n["load_failed"]), False)
         except Exception:
@@ -473,6 +557,7 @@ class _ManagerBox(QFrame):
 
     def retranslateUi(self):
         self.listTitle.setText(_t(self._i18n["list_title"]))
+        self.emptyHint.setText(_t(self._i18n["empty"]))
         self.buttonTitle.setText(_t(self._i18n["box_title"]))
         self.createBtn.setText(_t(self._i18n["create"]))
         self.loadBtn.setText(_t(self._i18n["load"]))
@@ -509,6 +594,7 @@ class ConfigsPage(BasePage):
 
         self.configBox = _ManagerBox(_CONFIG_I18N, self)
         self.presetBox = _ManagerBox(_PRESET_I18N, self)
+        self.presetBox.enableSlotMenu()
 
         self.addContent(self.configBox)
         self.addContent(self.presetBox)

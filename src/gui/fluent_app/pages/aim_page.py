@@ -10,12 +10,15 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import QDesktopServices, QPainter, QColor, QPen
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from qfluentwidgets import (
-    SettingCardGroup, SwitchSettingCard,
     FluentIcon,
-    ComboBox, SettingCard,
-    SegmentedWidget,
+    ComboBox, SegmentedWidget,
     BodyLabel, PushButton, CheckBox,
 )
+from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
+from core.aim_coupling import click_method_for_move
+from core.paths import src_dir
+from ..components.combo_utils import reset_items
+from ..components.notify import notify
 from core.config import AIM_START_DELAY_MAX_MS
 
 from ..components.slider_spin_card import SliderLabelCard, SliderSpinCard
@@ -24,8 +27,72 @@ from ..base_page import BasePage
 from ..language_manager import t
 from ..theme_colors import ThemeColors
 
-_PREDICTION_METHOD_DESC = ("Velocity, EMA, a rolling average of recent steps, or Anchor (predicts the target's box; "
-                           "tuned under Anchor Prediction on the Inference page)")
+# Measurement noise is the opposite of process noise: a higher value makes the filter trust the
+# detections less, so the point is smoother but slower (it used to share process noise's text).
+_KALMAN_MEAS_NOISE_DESC = "Higher = smoother but slower to react; lower = trusts each detection more"
+
+# Advanced Aim Tuning cards: (attribute, title key, English title, description key | None, English description).
+# One table drives retranslateUi(), so a language switch refreshes every one of them (they used to keep
+# the text of the language the page was built in).
+_TUNING_TEXT = (
+    ("predictionAdaptiveLeadCard", "prediction_adaptive_lead", "Adaptive Lead",
+     "prediction_adaptive_lead_desc", "Stretch the time lead when the mouse is moving slowly"),
+    ("captureTimestampsCard", "prediction_capture_timestamps", "Capture Timestamps",
+     "prediction_capture_timestamps_desc", "Time each sample by when its frame was captured, not when it was processed"),
+    ("lsqFitCard", "prediction_lsq_fit", "Least-Squares Velocity",
+     "prediction_lsq_fit_desc", "Fit the speed through every point in the history, not just the oldest and newest"),
+    ("velocityDeadzoneCard", "prediction_velocity_deadzone", "Velocity Deadzone", None, ""),
+    ("emaSmoothingCard", "aim_ema_smoothing_enabled", "Aim Step Smoothing", "aim_ema_smoothing_desc",
+     "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference page)"),
+    ("emaAmountCard", "aim_ema_smoothing", "Step Smoothing Amount", None, ""),
+    ("aimXOffsetCard", "aim_x_offset_frac", "Aim X Offset", None, ""),
+    ("aimYOffsetCard", "aim_y_offset_frac", "Aim Y Offset", None, ""),
+)
+
+# Lock timing / switching cards, all behind Sticky Target Lock (they used to be on the Inference page):
+# (attribute, title key, English title, English description, icon, min, max, suffix, config field, scale, default).
+# The value is stored as `field = widget / scale`. One table drives construction, load, wiring, visibility
+# and retranslateUi().
+_LOCK_CARDS = (
+    ("lostTimeoutCard", "lost_target_timeout", "Lost Target Timeout",
+     "Longest time without a valid detection before the lock is released and the target forgotten. Aim is held only for Lock Persistence (which is capped by this); the target stays reacquirable until this elapses. Anchor FOV's FOV Lost Delay (Inference page) is separate and only delays the FOV.",
+     "HISTORY", 0, 10000, "ms", "lost_target_timeout_ms", 1, 1500),
+    ("minLockCard", "min_lock_duration", "Minimum Target Lock Duration",
+     "A lock can't be swapped for another target sooner than this after it was acquired. Never delays releasing a target that is really gone.",
+     "PIN", 0, 2000, "ms", "min_lock_duration_ms", 1, 150),
+    ("switchThresholdCard", "target_switch_threshold", "Target Switch Threshold",
+     "How much better (as a % of the priority score) another target must be before it replaces the current one. 100% = never switch while the current target is visible.",
+     "SYNC", 0, 100, "%", "target_switch_threshold", 100, 0.35),
+    ("reacquireRadiusCard", "reacquire_radius", "Reacquisition Radius",
+     "A target reappearing within this distance of where the lost one was last seen (extrapolated by its velocity) is treated as the same target.",
+     "ZOOM_IN", 0, 1000, "px", "reacquire_radius_px", 1, 150),
+    ("trackConfCard", "tracking_confidence", "Tracking Confidence",
+     "Minimum confidence to KEEP an existing lock. A new target still needs Min Confidence (Inference page, General Parameters), so a lock survives brief confidence dips. 0 = same as Min Confidence.",
+     "CERTIFICATE", 0, 100, "%", "tracking_confidence", 100, 0.0),
+)
+
+# "disabled" (the master switch covers it) and "linear" (= Velocity with Acceleration 0) are retired;
+# config.migrate_anchor_settings() turns old values into these on load.
+_ANCHOR_MODES = ("velocity_accel", "smoothed", "adaptive")
+
+# Anchor Estimator cards (the Inference page's Box Prediction / FOV layer uses this estimator):
+# (attribute, title key, English title, English description) - one table for construction and retranslateUi().
+_ANCHOR_EST_TEXT = (
+    ("anchorModeCard", "anchor_mode", "Estimator Mode",
+     "Velocity: the current velocity, plus acceleration by the Acceleration setting (0% = velocity only). Smoothed: smooths velocity and acceleration to cut jitter. Adaptive: smoothed, and the lead follows confidence, stability and direction changes."),
+    ("anchorStrengthCard", "anchor_strength", "Estimator Strength",
+     "Scales the whole predicted movement (100% = full)"),
+    ("anchorSmoothingCard", "anchor_velocity_smoothing", "Estimator Smoothing",
+     "Higher = steadier but slower to react (Smoothed / Adaptive modes). Separate from Aim Step Smoothing and the FOV Anchor Smoothing."),
+    ("anchorAccelCard", "anchor_accel_comp", "Acceleration Compensation",
+     "How much of the estimated acceleration is applied. 0 = velocity only"),
+    ("anchorConfCard", "anchor_confidence_threshold", "Confidence Threshold",
+     "Below this prediction confidence nothing is extrapolated"),
+    ("anchorHistoryCard", "anchor_history_len", "Estimator History",
+     "How many recent detections the motion estimate uses (acceleration needs 4 or more). Separate from the Aim Lead History."),
+    ("anchorMaxDistCard", "anchor_max_distance_pct", "Maximum Prediction Distance",
+     "Longest predicted movement, as a % of the FOV size. 0 = no limit"),
+)
 
 
 class _AimPointPreview(QWidget):
@@ -34,7 +101,7 @@ class _AimPointPreview(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(200)
-        self._aim_part = "center"
+        self._aim_part = "custom"
         self._head_h = 0.20   # fraction 0–1
         self._head_w = 0.38   # fraction 0–1
         self._body_w = 0.87   # fraction 0–1
@@ -96,7 +163,7 @@ class _AimPointPreview(QWidget):
             ay = by + head_px // 2
         elif self._aim_part == "body":
             ay = by + head_px + (bh - head_px) // 2
-        elif self._aim_part in ("custom", "center"):
+        elif self._aim_part == "custom":
             ay = by + int(bh * self._custom_y)
 
         # red X crosshair
@@ -120,8 +187,7 @@ class _AimPointPreview(QWidget):
         p.setFont(fnt)
         p.setPen(QColor(160, 160, 160, 130))
         label = {"head": "Head aim", "body": "Body aim",
-                 "custom": f"Custom ({int(self._custom_y*100)}%)",
-                 "center": f"Smart @ {int(self._custom_y*100)}%"}.get(self._aim_part, self._aim_part)
+                 "custom": f"Custom ({int(self._custom_y*100)}%)"}.get(self._aim_part, self._aim_part)
         p.drawText(6, H - 5, label)
 
         p.end()
@@ -139,14 +205,15 @@ class _ArduinoConnectWorker(QThread):
 
     finishedResult = pyqtSignal(bool)  # ok
 
-    def __init__(self, com_port: str, parent=None):
+    def __init__(self, com_port: str, baud_rate: int = 115200, parent=None):
         super().__init__(parent)
         self._com_port = com_port
+        self._baud_rate = baud_rate
 
     def run(self) -> None:
         try:
             from win_utils import connect_arduino
-            ok = connect_arduino(self._com_port)
+            ok = connect_arduino(self._com_port, self._baud_rate)
         except Exception:
             ok = False
         self.finishedResult.emit(ok)
@@ -305,6 +372,8 @@ class AimPage(BasePage):
         self._initWidgets()
         self._initLayout()
         self._connectSignals()
+        self._markAdvancedCards()
+        self.addAdvancedSwitch()
 
     def setConfig(self, config):
         """Sets Config instance and loads values"""
@@ -318,7 +387,7 @@ class AimPage(BasePage):
         self.generalGroup = SettingCardGroup(t("general_params"), self.scrollWidget)
 
         self.aimPartCombo = ComboBox()
-        self.aimPartCombo.addItems([t("head"), t("body"), t("center", "Smart (Center-mass)"), t("custom", "Custom")])
+        self.aimPartCombo.addItems([t("head"), t("body"), t("custom", "Custom")])
         self.aimPartCombo.setMinimumWidth(120)
         self.aimPartCard = SettingCard(
             FluentIcon.PEOPLE,
@@ -722,7 +791,7 @@ class AimPage(BasePage):
 
         self.humanizationEnableCard = SwitchSettingCard(
             FluentIcon.PEOPLE,
-            t("humanization_enabled", "Humanization"),
+            t("humanization_enabled", "Enable Humanization"),
             t("humanization_desc", "Perturb the final mouse output to look less robotic. Operates only on dx/dy — never touches detection or PID state."),
             parent=self.humanizationGroup
         )
@@ -758,24 +827,13 @@ class AimPage(BasePage):
             parent=self.humanizationGroup
         )
 
-        self.humanizationMicroStutterCard = SwitchSettingCard(
-            FluentIcon.PAUSE_BOLD,
-            t("humanization_micro_stutter", "Micro-Stutter"),
-            t("humanization_micro_stutter_desc", "Occasional brief magnitude reduction, modeling muscle hesitation before committing to a move."),
+        self.humanizationMicroJitterIdleCard = SwitchSettingCard(
+            FluentIcon.MOVE,
+            t("humanization_micro_jitter_idle", "Apply While Aiming Idle"),
+            t("humanization_micro_jitter_idle_desc", "Also apply Micro-Jitter's tremor while the aim key is held but no target is locked, instead of holding perfectly still."),
             parent=self.humanizationGroup
         )
 
-        self.humanizationReactionVariabilityCard = SwitchSettingCard(
-            FluentIcon.PAUSE_BOLD,
-            t("humanization_reaction_variability", "Reaction Variability"),
-            t("humanization_reaction_variability_desc", "Occasionally skip a frame's mouse injection to simulate human micro-hesitation. Adds real per-frame latency — off by default."),
-            parent=self.humanizationGroup
-        )
-
-        # Fine-tuning sliders for the sub-parameters behind each feature above.
-        # Each slider is scaled like the PID Kp sliders (int travel / divisor ->
-        # float config value) — see _loadHumanizationFromConfig() / the matching
-        # _onHumanization*Changed() handler for each divisor.
         self.humanizationJitterBaseCard = SliderLabelCard(
             FluentIcon.MOVE,
             t("humanization_jitter_base", "Jitter Base"),
@@ -793,13 +851,6 @@ class AimPage(BasePage):
             format_func=lambda v: f"{v/10:.1f}%",
             description=t("humanization_jitter_scale_desc", "Extra jitter added per pixel of movement, as % of movement size."),
             slider_width=160,
-            parent=self.humanizationGroup
-        )
-
-        self.humanizationMicroJitterIdleCard = SwitchSettingCard(
-            FluentIcon.MOVE,
-            t("humanization_micro_jitter_idle", "Apply While Aiming Idle"),
-            t("humanization_micro_jitter_idle_desc", "Also apply Micro-Jitter's tremor while the aim key is held but no target is locked, instead of holding perfectly still."),
             parent=self.humanizationGroup
         )
 
@@ -843,52 +894,12 @@ class AimPage(BasePage):
             parent=self.humanizationGroup
         )
 
-        self.humanizationStutterProbCard = SliderLabelCard(
-            FluentIcon.PAUSE_BOLD,
-            t("humanization_stutter_prob", "Stutter Chance"),
-            0, 200,
-            format_func=lambda v: f"{v/10:.1f}%",
-            description=t("humanization_stutter_prob_desc", "Probability per frame of a brief magnitude reduction."),
-            slider_width=160,
-            parent=self.humanizationGroup
-        )
-
-        self.humanizationStutterMinCard = SliderLabelCard(
-            FluentIcon.PAUSE_BOLD,
-            t("humanization_stutter_min", "Stutter Min"),
-            0, 100,
-            format_func=lambda v: f"{v/100:.2f}",
-            description=t("humanization_stutter_min_desc", "Lower bound of the stutter magnitude factor."),
-            slider_width=160,
-            parent=self.humanizationGroup
-        )
-
-        self.humanizationStutterMaxCard = SliderLabelCard(
-            FluentIcon.PAUSE_BOLD,
-            t("humanization_stutter_max", "Stutter Max"),
-            0, 100,
-            format_func=lambda v: f"{v/100:.2f}",
-            description=t("humanization_stutter_max_desc", "Upper bound of the stutter magnitude factor."),
-            slider_width=160,
-            parent=self.humanizationGroup
-        )
-
-        self.humanizationReactionSkipProbCard = SliderLabelCard(
-            FluentIcon.PAUSE_BOLD,
-            t("humanization_reaction_skip_prob", "Skip Chance"),
-            0, 100,
-            format_func=lambda v: f"{v/10:.1f}%",
-            description=t("humanization_reaction_skip_prob_desc", "Probability per frame of skipping the mouse injection entirely."),
-            slider_width=160,
-            parent=self.humanizationGroup
-        )
-
         self.humanizationResetBtn = PushButton(t("humanization_reset", "Reset to Defaults"))
         self.humanizationResetBtn.setFixedWidth(160)
         self.humanizationResetCard = SettingCard(
             FluentIcon.ROTATE,
             t("humanization_reset", "Reset to Defaults"),
-            t("humanization_reset_desc", "Reset the whole Humanization section — Intensity, every feature toggle, and every fine-tuning slider above — back to default values."),
+            t("humanization_reset_desc", "Reset the whole Humanization section — Intensity, every feature toggle and every fine-tuning value — back to default values."),
             self.humanizationGroup
         )
         self.humanizationResetCard.hBoxLayout.addWidget(self.humanizationResetBtn, 0)
@@ -924,14 +935,14 @@ class AimPage(BasePage):
 
         self.predictionEnableCard = SwitchSettingCard(
             FluentIcon.RINGER,
-            t("prediction_enabled", "Velocity Prediction"),
-            t("prediction_desc", "Extrapolate target position forward by the prediction horizon."),
+            t("prediction_enabled", "Aim Lead"),
+            t("prediction_desc", "Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon."),
             parent=self.trackingGroup
         )
 
         self.predictionHorizonCard = SliderLabelCard(
             FluentIcon.HISTORY,
-            t("prediction_horizon", "Prediction Horizon"),
+            t("prediction_horizon", "Aim Lead Horizon"),
             5, 50,
             format_func=lambda v: f"{v} ms",
             label_width=55,
@@ -950,9 +961,10 @@ class AimPage(BasePage):
 
         self.predictionHistoryCard = SliderLabelCard(
             FluentIcon.HISTORY,
-            t("prediction_history", "History Frames"),
+            t("prediction_history", "Aim Lead History"),
             2, 6,
             format_func=lambda v: str(v),
+            description=t("prediction_history_desc", "How many recent detections the Aim Lead velocity estimate uses."),
             parent=self.trackingGroup
         )
 
@@ -968,20 +980,15 @@ class AimPage(BasePage):
             t("lock_persistence", "Lock Persistence"),
             0, 2000,
             format_func=lambda v: f"{v} ms",
-            description=t("lock_persistence_desc", "How long aim is held after the target is lost before the lock is released (time-based, so it behaves the same at any inference FPS)"),
+            description=t("lock_persistence_desc", "How long aim is held after the target is lost before the lock is released (time-based, so it behaves the same at any inference FPS). Never longer than Lost Target Timeout."),
             label_width=55,
             parent=self.trackingGroup
         )
 
-        self.lockIouCard = SliderLabelCard(
-            FluentIcon.ZOOM_IN,
-            t("lock_iou_threshold", "IoU Match Threshold"),
-            10, 70,
-            format_func=lambda v: f"{v / 100:.2f}",
-            description=t("lock_iou_desc", "Minimum overlap required to match the same target across frames"),
-            slider_width=160,
-            parent=self.trackingGroup
-        )
+        for _attr, _key, _title, _desc, _icon, _lo, _hi, _suffix, _f, _sc, _d in _LOCK_CARDS:
+            setattr(self, _attr, SliderSpinCard(
+                getattr(FluentIcon, _icon), t(_key, _title), _lo, _hi, suffix=_suffix,
+                description=t(_key + "_desc", _desc), parent=self.trackingGroup))
 
         self.kalmanEnableCard = SwitchSettingCard(
             FluentIcon.SPEED_HIGH,
@@ -1005,7 +1012,7 @@ class AimPage(BasePage):
             t("kalman_meas_noise_label", "Measurement Noise"),
             1, 100,
             format_func=lambda v: f"{v / 100:.2f}",
-            description=t("kalman_noise_desc", "Lower = reacts faster but noisier"),
+            description=t("kalman_meas_noise_desc", _KALMAN_MEAS_NOISE_DESC),
             slider_width=160,
             parent=self.trackingGroup
         )
@@ -1016,19 +1023,6 @@ class AimPage(BasePage):
             t("cam_motion_comp_desc", "Subtract per-frame global scene shift (phase correlation) from aim error to cancel camera shake."),
             parent=self.trackingGroup
         )
-
-        self.camMotionCompSizeSegment = SegmentedWidget()
-        for _lbl, _key in [("128", "128"), ("256", "256")]:
-            self.camMotionCompSizeSegment.addItem(routeKey=_key, text=_lbl)
-        self.camMotionCompSizeSegment.setCurrentItem("128")
-        self.camMotionCompSizeCard = SettingCard(
-            FluentIcon.ZOOM_IN,
-            t("cam_motion_comp_size", "Compensation Resolution"),
-            t("cam_motion_comp_size_desc", "128 = ~0.2 ms (recommended), 256 = ~0.5 ms (more precise)"),
-            self.trackingGroup
-        )
-        self.camMotionCompSizeCard.hBoxLayout.addWidget(self.camMotionCompSizeSegment, 0, Qt.AlignmentFlag.AlignRight)
-        self.camMotionCompSizeCard.hBoxLayout.addSpacing(16)
 
         # === Target Area (shared by aim-point calculation and auto-fire hit zone) ===
         self.targetAreaGroup = SettingCardGroup(t("target_point_tracking", "Target Point Tracking"), self.scrollWidget)
@@ -1217,12 +1211,6 @@ class AimPage(BasePage):
         self.humanizationGroup.addSettingCard(self.humanizationSpeedShapingLowCard)
         self.humanizationGroup.addSettingCard(self.humanizationSpeedShapingHighCard)
         self.humanizationGroup.addSettingCard(self.humanizationSpeedShapingLowFactorCard)
-        self.humanizationGroup.addSettingCard(self.humanizationMicroStutterCard)
-        self.humanizationGroup.addSettingCard(self.humanizationStutterProbCard)
-        self.humanizationGroup.addSettingCard(self.humanizationStutterMinCard)
-        self.humanizationGroup.addSettingCard(self.humanizationStutterMaxCard)
-        self.humanizationGroup.addSettingCard(self.humanizationReactionVariabilityCard)
-        self.humanizationGroup.addSettingCard(self.humanizationReactionSkipProbCard)
         self.humanizationGroup.addSettingCard(self.humanizationResetCard)
         self.addContent(self.humanizationGroup)
 
@@ -1238,30 +1226,15 @@ class AimPage(BasePage):
         self.trackingGroup.addSettingCard(self.predictionHistoryCard)
         self.trackingGroup.addSettingCard(self.stickyLockCard)
         self.trackingGroup.addSettingCard(self.lockDecayCard)
-        self.trackingGroup.addSettingCard(self.lockIouCard)
+        for _attr, *_rest in _LOCK_CARDS:
+            self.trackingGroup.addSettingCard(getattr(self, _attr))
         self.trackingGroup.addSettingCard(self.kalmanEnableCard)
         self.trackingGroup.addSettingCard(self.kalmanProcessNoiseCard)
         self.trackingGroup.addSettingCard(self.kalmanMeasNoiseCard)
         self.trackingGroup.addSettingCard(self.camMotionCompCard)
-        self.trackingGroup.addSettingCard(self.camMotionCompSizeCard)
         self.addContent(self.trackingGroup)
 
         self.mathGroup = SettingCardGroup(t("aim_tuning_group", "Advanced Aim Tuning"), self.scrollWidget)
-        self.predictionMethodCombo = ComboBox()
-        self.predictionMethodCombo.addItems(["Velocity", "EMA", "Rolling", "Anchor"])
-        self.predictionMethodCombo.setMinimumWidth(130)
-        self.predictionMethodCard = SettingCard(
-            FluentIcon.HISTORY,
-            t("prediction_method", "Prediction Method"),
-            t("prediction_method_desc", _PREDICTION_METHOD_DESC),
-            self.mathGroup,
-        )
-        self.predictionMethodCard.hBoxLayout.addWidget(self.predictionMethodCombo, 0)
-        self.predictionMethodCard.hBoxLayout.addSpacing(16)
-        self.predictionLeadFramesCard = SliderLabelCard(
-            FluentIcon.HISTORY, t("prediction_lead_frames", "Rolling Lead"),
-            1, 10, format_func=lambda v: f"{v} fr", parent=self.mathGroup,
-        )
         self.predictionAdaptiveLeadCard = SwitchSettingCard(
             FluentIcon.SPEED_HIGH,
             t("prediction_adaptive_lead", "Adaptive Lead"),
@@ -1284,24 +1257,14 @@ class AimPage(BasePage):
             FluentIcon.REMOVE_FROM, t("prediction_velocity_deadzone", "Velocity Deadzone"),
             0, 300, format_func=lambda v: "Off" if v == 0 else f"{v} px/s", parent=self.mathGroup,
         )
-        self.egoMotionCard = SwitchSettingCard(
-            FluentIcon.MOVE,
-            t("prediction_ego_motion_comp", "Own-Mouse Compensation"),
-            t("prediction_ego_motion_comp_desc", "Don't count the camera turn from our own mouse moves as target motion. Ignored while Camera Motion Compensation is on"),
-            parent=self.mathGroup,
-        )
-        self.egoScaleCard = SliderLabelCard(
-            FluentIcon.ZOOM, t("prediction_ego_motion_scale", "Pixels per Mouse Count"),
-            10, 500, format_func=lambda v: f"{v / 100:.2f}", parent=self.mathGroup,
-        )
         self.emaSmoothingCard = SwitchSettingCard(
             FluentIcon.SYNC,
-            t("aim_ema_smoothing_enabled", "Output EMA"),
-            t("aim_ema_smoothing_desc", "Smooth the move step after the PID or the path"),
+            t("aim_ema_smoothing_enabled", "Aim Step Smoothing"),
+            t("aim_ema_smoothing_desc", "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference page)"),
             parent=self.mathGroup,
         )
         self.emaAmountCard = SliderLabelCard(
-            FluentIcon.SYNC, t("aim_ema_smoothing", "EMA Amount"),
+            FluentIcon.SYNC, t("aim_ema_smoothing", "Step Smoothing Amount"),
             1, 100, format_func=lambda v: f"{v}%", parent=self.mathGroup,
         )
         self.aimXOffsetCard = SliderLabelCard(
@@ -1312,25 +1275,46 @@ class AimPage(BasePage):
             FluentIcon.MOVE, t("aim_y_offset_frac", "Aim Y Offset"),
             -100, 100, format_func=lambda v: f"{v}%", parent=self.mathGroup,
         )
-        self.stickyGapCard = SwitchSettingCard(
-            FluentIcon.RINGER,
-            t("sticky_gap_extrapolate", "Gap Extrapolation"),
-            t("sticky_gap_extrapolate_desc", "Keep aiming along the last velocity for a few missed frames"),
-            parent=self.mathGroup,
-        )
-        self.stickyGapFramesCard = SliderLabelCard(
-            FluentIcon.HISTORY, t("sticky_gap_frames", "Gap Frames"),
-            1, 8, parent=self.mathGroup,
-        )
         for card in (
-            self.predictionMethodCard, self.predictionLeadFramesCard, self.predictionAdaptiveLeadCard,
+            self.predictionAdaptiveLeadCard,
             self.captureTimestampsCard, self.lsqFitCard, self.velocityDeadzoneCard,
-            self.egoMotionCard, self.egoScaleCard,
             self.emaSmoothingCard, self.emaAmountCard, self.aimXOffsetCard, self.aimYOffsetCard,
-            self.stickyGapCard, self.stickyGapFramesCard,
         ):
             self.mathGroup.addSettingCard(card)
         self.addContent(self.mathGroup)
+
+        # Anchor Estimator: the one home for the Inference page's Box Prediction tuning
+        # (it used to live on the Inference page).
+        self.anchorEstGroup = SettingCardGroup(t("anchor_estimator", "Anchor Estimator"), self.scrollWidget)
+        _est = {a: (k, ti, de) for a, k, ti, de in _ANCHOR_EST_TEXT}
+
+        def _et(attr):
+            k, ti, de = _est[attr]
+            return t(k, ti), t(k + "_desc", de)
+
+        self.anchorModeCombo = ComboBox()
+        self.anchorModeCombo.addItems([
+            t("anchor_mode_velocity", "Velocity"),
+            t("anchor_mode_smoothed", "Smoothed"),
+            t("anchor_mode_adaptive", "Adaptive"),
+        ])
+        self.anchorModeCombo.setMinimumWidth(180)
+        self.anchorModeCard = SettingCard(FluentIcon.ROBOT, *_et("anchorModeCard"), self.anchorEstGroup)
+        self.anchorModeCard.hBoxLayout.addWidget(self.anchorModeCombo, 0)
+        self.anchorModeCard.hBoxLayout.addSpacing(16)
+        for attr, icon, lo, hi, suffix in (
+                ("anchorStrengthCard", FluentIcon.SPEED_HIGH, 0, 150, "%"),
+                ("anchorSmoothingCard", FluentIcon.SYNC, 0, 100, "%"),
+                ("anchorAccelCard", FluentIcon.SPEED_HIGH, 0, 100, "%"),
+                ("anchorConfCard", FluentIcon.CERTIFICATE, 0, 100, "%"),
+                ("anchorHistoryCard", FluentIcon.HISTORY, 4, 12, ""),
+                ("anchorMaxDistCard", FluentIcon.ZOOM, 0, 100, "%")):
+            title, desc = _et(attr)
+            setattr(self, attr, SliderSpinCard(icon, title, lo, hi, suffix=suffix, description=desc, parent=self.anchorEstGroup))
+        for card in (self.anchorModeCard, self.anchorStrengthCard, self.anchorSmoothingCard, self.anchorAccelCard,
+                     self.anchorConfCard, self.anchorHistoryCard, self.anchorMaxDistCard):
+            self.anchorEstGroup.addSettingCard(card)
+        self.addContent(self.anchorEstGroup)
 
         # Target Area (shared aim-point geometry + auto-fire hit zone)
         self.targetAreaGroup.addSettingCard(self.aimPreview)
@@ -1347,6 +1331,25 @@ class AimPage(BasePage):
         self.addContent(self.targetAreaGroup)
 
         self.scrollLayout.addStretch(1)
+
+    def _markAdvancedCards(self):
+        """Fine-tuning cards that only show with the global "Show advanced settings" switch
+        (components/advanced.py). Their values are never touched; the page's own visibility
+        rules keep working underneath."""
+        self.markAdvancedAttrs(*"""
+pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduceFloorCard
+            pidYReduceRampCard pidYReduceSettleCard pidYReduceVelCard
+            humanizationMicroJitterIdleCard humanizationJitterBaseCard humanizationJitterScaleCard
+            humanizationMotionVariationRangeCard humanizationSpeedShapingLowCard
+            humanizationSpeedShapingHighCard humanizationSpeedShapingLowFactorCard
+            humanizationResetCard
+            predictionMaxVelCard predictionHistoryCard kalmanProcessNoiseCard kalmanMeasNoiseCard
+            headWidthCard headHeightCard bodyWidthCard adaptiveRatioRefHCard crouchAspectCard
+            captureTimestampsCard lsqFitCard velocityDeadzoneCard
+            emaSmoothingCard emaAmountCard
+            anchorStrengthCard anchorSmoothingCard anchorAccelCard anchorConfCard anchorHistoryCard anchorMaxDistCard
+            lostTimeoutCard minLockCard switchThresholdCard reacquireRadiusCard trackConfCard
+            """.split())
 
     def _connectSignals(self):
         """Connect signals"""
@@ -1392,6 +1395,7 @@ class AimPage(BasePage):
         self.maxMovePerFrameCard.valueChanged.connect(
             lambda v: setattr(self._config, 'max_move_per_frame_px', float(v)) if self._config else None)
         self.pidYReduceEnableCard.checkedChanged.connect(lambda checked: self._onPidChanged('aim_y_reduce_enabled', checked, is_bool=True))
+        self.pidYReduceEnableCard.checkedChanged.connect(lambda _c: self._updateAimTuningVisibility())
         self.pidYReduceDelayCard.valueChanged.connect(lambda v: self._onPidChanged('aim_y_reduce_delay', v))
         self.pidYReduceFloorCard.valueChanged.connect(lambda v: self._onPidChanged('aim_y_reduce_floor', v))
         self.pidYReduceRampCard.valueChanged.connect(lambda v: self._onPidChanged('aim_y_reduce_ramp', v))
@@ -1406,19 +1410,13 @@ class AimPage(BasePage):
         self.humanizationMicroJitterCard.checkedChanged.connect(self._onHumanizationMicroJitterChanged)
         self.humanizationMotionVariationCard.checkedChanged.connect(self._onHumanizationMotionVariationChanged)
         self.humanizationSpeedShapingCard.checkedChanged.connect(self._onHumanizationSpeedShapingChanged)
-        self.humanizationMicroStutterCard.checkedChanged.connect(self._onHumanizationMicroStutterChanged)
-        self.humanizationReactionVariabilityCard.checkedChanged.connect(self._onHumanizationReactionVariabilityChanged)
+        self.humanizationMicroJitterIdleCard.checkedChanged.connect(self._onHumanizationMicroJitterIdleChanged)
         self.humanizationJitterBaseCard.valueChanged.connect(self._onHumanizationJitterBaseChanged)
         self.humanizationJitterScaleCard.valueChanged.connect(self._onHumanizationJitterScaleChanged)
-        self.humanizationMicroJitterIdleCard.checkedChanged.connect(self._onHumanizationMicroJitterIdleChanged)
         self.humanizationMotionVariationRangeCard.valueChanged.connect(self._onHumanizationMotionVariationRangeChanged)
         self.humanizationSpeedShapingLowCard.valueChanged.connect(self._onHumanizationSpeedShapingLowChanged)
         self.humanizationSpeedShapingHighCard.valueChanged.connect(self._onHumanizationSpeedShapingHighChanged)
         self.humanizationSpeedShapingLowFactorCard.valueChanged.connect(self._onHumanizationSpeedShapingLowFactorChanged)
-        self.humanizationStutterProbCard.valueChanged.connect(self._onHumanizationStutterProbChanged)
-        self.humanizationStutterMinCard.valueChanged.connect(self._onHumanizationStutterMinChanged)
-        self.humanizationStutterMaxCard.valueChanged.connect(self._onHumanizationStutterMaxChanged)
-        self.humanizationReactionSkipProbCard.valueChanged.connect(self._onHumanizationReactionSkipProbChanged)
         self.humanizationResetBtn.clicked.connect(self._onHumanizationResetClicked)
 
         # Target Priority
@@ -1427,31 +1425,35 @@ class AimPage(BasePage):
 
         # Target Tracking
         self.predictionEnableCard.checkedChanged.connect(self._onPredictionEnableChanged)
-        self.predictionMethodCombo.currentTextChanged.connect(self._onAimMathChanged)
-        self.predictionLeadFramesCard.valueChanged.connect(self._onAimMathChanged)
         self.predictionAdaptiveLeadCard.checkedChanged.connect(self._onAimMathChanged)
         self.captureTimestampsCard.checkedChanged.connect(self._onAimMathChanged)
         self.lsqFitCard.checkedChanged.connect(self._onAimMathChanged)
         self.velocityDeadzoneCard.valueChanged.connect(self._onAimMathChanged)
-        self.egoMotionCard.checkedChanged.connect(self._onAimMathChanged)
-        self.egoScaleCard.valueChanged.connect(self._onAimMathChanged)
         self.emaSmoothingCard.checkedChanged.connect(self._onAimMathChanged)
         self.emaAmountCard.valueChanged.connect(self._onAimMathChanged)
         self.aimXOffsetCard.valueChanged.connect(self._onAimMathChanged)
         self.aimYOffsetCard.valueChanged.connect(self._onAimMathChanged)
-        self.stickyGapCard.checkedChanged.connect(self._onAimMathChanged)
-        self.stickyGapFramesCard.valueChanged.connect(self._onAimMathChanged)
+
+        # Anchor Estimator
+        self.anchorModeCombo.currentIndexChanged.connect(self._onAnchorModeChanged)
+        self.anchorStrengthCard.valueChanged.connect(lambda v: self._setCfgValue('anchor_strength', v / 100.0))
+        self.anchorSmoothingCard.valueChanged.connect(lambda v: self._setCfgValue('anchor_velocity_smoothing', v / 100.0))
+        self.anchorAccelCard.valueChanged.connect(lambda v: self._setCfgValue('anchor_accel_comp', v / 100.0))
+        self.anchorConfCard.valueChanged.connect(lambda v: self._setCfgValue('anchor_confidence_threshold', v / 100.0))
+        self.anchorHistoryCard.valueChanged.connect(lambda v: self._setCfgValue('anchor_history_len', int(v)))
+        self.anchorMaxDistCard.valueChanged.connect(lambda v: self._setCfgValue('anchor_max_distance_pct', float(v)))
         self.predictionHorizonCard.valueChanged.connect(self._onPredictionHorizonChanged)
         self.predictionMaxVelCard.valueChanged.connect(self._onPredictionMaxVelChanged)
         self.predictionHistoryCard.valueChanged.connect(self._onPredictionHistoryChanged)
         self.stickyLockCard.checkedChanged.connect(self._onStickyLockChanged)
         self.lockDecayCard.valueChanged.connect(self._onLockDecayChanged)
-        self.lockIouCard.valueChanged.connect(self._onLockIouChanged)
+        for _attr, _k, _t, _d, _i, _lo, _hi, _sfx, _f, _sc, _def in _LOCK_CARDS:
+            getattr(self, _attr).valueChanged.connect(
+                lambda v, f=_f, sc=_sc: self._setCfgValue(f, int(v) if sc == 1 else v / sc))
         self.kalmanEnableCard.checkedChanged.connect(self._onKalmanEnableChanged)
         self.kalmanProcessNoiseCard.valueChanged.connect(self._onKalmanProcessNoiseChanged)
         self.kalmanMeasNoiseCard.valueChanged.connect(self._onKalmanMeasNoiseChanged)
         self.camMotionCompCard.checkedChanged.connect(self._onCamMotionCompChanged)
-        self.camMotionCompSizeSegment.currentItemChanged.connect(self._onCamMotionCompSizeChanged)
 
         # Target Area
         self.headWidthCard.valueChanged.connect(self._onHeadWidthChanged)
@@ -1471,8 +1473,8 @@ class AimPage(BasePage):
         self._isLoadingConfig = True
         try:
             # General
-            aim_parts = ["head", "body", "center", "custom"]
-            part = self._config.aim_part if self._config.aim_part in aim_parts else "center"
+            aim_parts = ["head", "body", "custom"]
+            part = self._config.aim_part if self._config.aim_part in aim_parts else "custom"
             self.aimPartCombo.setCurrentIndex(aim_parts.index(part))
             self._updateTargetAreaVisibility(part)
 
@@ -1502,6 +1504,7 @@ class AimPage(BasePage):
             # Xbox
             self.xboxSensitivityCard.setValue(int(round(getattr(self._config, 'xbox_sensitivity', 1.0) * 100)))
             self.xboxDeadzoneCard.setValue(int(round(getattr(self._config, 'xbox_deadzone', 0.05) * 100)))
+            self._applyXboxSettings()
             self._updateXboxConnectionStatus()
 
             # ViGEm Network
@@ -1555,39 +1558,33 @@ class AimPage(BasePage):
             self.predictionHistoryCard.setValue(int(getattr(self._config, 'prediction_history_len', 3)))
             self.stickyLockCard.setChecked(bool(getattr(self._config, 'sticky_lock_enabled', False)))
             self.lockDecayCard.setValue(int(getattr(self._config, 'lock_persistence_ms', 250)))
-            self.lockIouCard.setValue(int(round(getattr(self._config, 'lock_iou_threshold', 0.3) * 100)))
+            for _attr, _k, _t, _d, _i, _lo, _hi, _sfx, _f, _sc, _def in _LOCK_CARDS:
+                getattr(self, _attr).setValue(int(round(float(getattr(self._config, _f, _def)) * _sc)))
 
             kalman_on = bool(getattr(self._config, 'kalman_enabled', False))
             self.kalmanEnableCard.setChecked(kalman_on)
             self.kalmanProcessNoiseCard.setValue(int(round(getattr(self._config, 'kalman_process_noise', 0.01) * 100)))
             self.kalmanMeasNoiseCard.setValue(int(round(getattr(self._config, 'kalman_measurement_noise', 0.1) * 100)))
-            self.kalmanProcessNoiseCard.setEnabled(kalman_on)
-            self.kalmanMeasNoiseCard.setEnabled(kalman_on)
 
             cmc_on = bool(getattr(self._config, 'cam_motion_comp_enabled', False))
             self.camMotionCompCard.setChecked(cmc_on)
-            cmc_size = str(getattr(self._config, 'cam_motion_comp_size', 128))
-            if cmc_size not in ("128", "256"):
-                cmc_size = "128"
-            self.camMotionCompSizeSegment.setCurrentItem(cmc_size)
-            self.camMotionCompSizeCard.setEnabled(cmc_on)
 
-            method_map = {"velocity": "Velocity", "ema": "EMA", "rolling": "Rolling", "anchor": "Anchor"}
-            self.predictionMethodCombo.setCurrentText(method_map.get(
-                str(getattr(self._config, 'prediction_method', 'velocity')), "Velocity"))
-            self.predictionLeadFramesCard.setValue(int(getattr(self._config, 'prediction_lead_frames', 3)))
             self.predictionAdaptiveLeadCard.setChecked(bool(getattr(self._config, 'prediction_adaptive_lead', False)))
             self.captureTimestampsCard.setChecked(bool(getattr(self._config, 'prediction_capture_timestamps', False)))
             self.lsqFitCard.setChecked(bool(getattr(self._config, 'prediction_lsq_fit', False)))
             self.velocityDeadzoneCard.setValue(int(float(getattr(self._config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
-            self.egoMotionCard.setChecked(bool(getattr(self._config, 'prediction_ego_motion_comp', False)))
-            self.egoScaleCard.setValue(int(round(float(getattr(self._config, 'prediction_ego_motion_scale', 1.0) or 1.0) * 100)))
             self.emaSmoothingCard.setChecked(bool(getattr(self._config, 'aim_ema_smoothing_enabled', False)))
             self.emaAmountCard.setValue(int(round(float(getattr(self._config, 'aim_ema_smoothing', 0.5)) * 100)))
             self.aimXOffsetCard.setValue(int(round(float(getattr(self._config, 'aim_x_offset_frac', 0.0)) * 100)))
             self.aimYOffsetCard.setValue(int(round(float(getattr(self._config, 'aim_y_offset_frac', 0.0)) * 100)))
-            self.stickyGapCard.setChecked(bool(getattr(self._config, 'sticky_gap_extrapolate', False)))
-            self.stickyGapFramesCard.setValue(int(getattr(self._config, 'sticky_gap_frames', 3)))
+            amode = str(getattr(self._config, 'anchor_mode', 'adaptive'))
+            self.anchorModeCombo.setCurrentIndex(_ANCHOR_MODES.index(amode) if amode in _ANCHOR_MODES else 2)
+            self.anchorStrengthCard.setValue(int(round(float(getattr(self._config, 'anchor_strength', 1.0)) * 100)))
+            self.anchorSmoothingCard.setValue(int(round(float(getattr(self._config, 'anchor_velocity_smoothing', 0.4)) * 100)))
+            self.anchorAccelCard.setValue(int(round(float(getattr(self._config, 'anchor_accel_comp', 0.35)) * 100)))
+            self.anchorConfCard.setValue(int(round(float(getattr(self._config, 'anchor_confidence_threshold', 0.35)) * 100)))
+            self.anchorHistoryCard.setValue(int(getattr(self._config, 'anchor_history_len', 6)))
+            self.anchorMaxDistCard.setValue(int(round(float(getattr(self._config, 'anchor_max_distance_pct', 25.0)))))
             self._updateAimTuningVisibility()
 
             # Target Area
@@ -1635,14 +1632,15 @@ class AimPage(BasePage):
         return sorted(ports, key=_num, reverse=True)
 
     def _refreshComPorts(self):
-        self.comPortCombo.clear()
-        self.comPortCombo.addItem(t("no_com_port"))
+        # Rebuild without emitting (that would write the first entry) and keep the selection.
+        previous = self.comPortCombo.currentText()
+        items = [t("no_com_port")]
         try:
             import serial.tools.list_ports
-            for port in self._sorted_com_ports(serial.tools.list_ports.comports()):
-                self.comPortCombo.addItem(port.device)
+            items += [port.device for port in self._sorted_com_ports(serial.tools.list_ports.comports())]
         except ImportError:
             pass
+        reset_items(self.comPortCombo, items, text=previous)
 
     def _updateMethodGroupVisibility(self, method):
         self.arduinoGroup.setVisible(method == "arduino")
@@ -1652,28 +1650,26 @@ class AimPage(BasePage):
     # ── General Callbacks ────────────────────────
 
     def _onAimPartChanged(self, index):
-        parts = ["head", "body", "center", "custom"]
+        parts = ["head", "body", "custom"]
         if self._config and 0 <= index < len(parts):
             self._config.aim_part = parts[index]
         self._updateTargetAreaVisibility(parts[index] if 0 <= index < len(parts) else "head")
 
     def _updateTargetAreaVisibility(self, aim_part):
-        is_smart = aim_part == "center"
-        is_custom = aim_part == "custom"
         is_head_or_body = aim_part in ("head", "body")
-        uses_custom_y = is_smart or is_custom
+        uses_custom_y = aim_part == "custom"
         self.targetAreaGroup.titleLabel.setText(t("target_point_tracking", "Target Point Tracking"))
         # head_height_ratio and the adaptive-ratio scale it feeds are only
-        # consumed by calculate_aim_target()'s Head/Body branches — Smart and
-        # Custom modes use aim_custom_y_pct instead, so these do nothing there.
+        # consumed by calculate_aim_target()'s Head/Body branches — Custom
+        # mode uses aim_custom_y_pct instead, so these do nothing there.
         for card in [self.headHeightCard, self.adaptiveRatioCard, self.adaptiveRatioRefHCard]:
             card.setEnabled(is_head_or_body)
         # head_width_ratio/body_width_ratio are consumed only by auto_fire.py's
         # hit-zone geometry, entirely independent of aim_part — always tunable.
         self.headWidthCard.setEnabled(True)
         self.bodyWidthCard.setEnabled(True)
-        # Posture-aware's crouch check runs before the aim_part switch inside
-        # calculate_aim_target() and applies to every mode, not just Smart —
+        # Posture-aware's crouch check overrides the aim_part switch inside
+        # calculate_aim_target() and applies to every mode —
         # always tunable so it can't get silently stuck on/off from another tab.
         self.postureAwareCard.setEnabled(True)
         self.crouchAspectCard.setEnabled(True)
@@ -1685,12 +1681,12 @@ class AimPage(BasePage):
         self.aimPreview.setParams(aim_part, head_h, head_w, body_w, custom_y)
 
     def _onMouseMoveChanged(self, text):
-        if self._config:
+        # Only a user's change counts: while a config/preset is being loaded the combo is set
+        # to the saved value, and the saved click method must not be overwritten by it.
+        if self._config and not self._isLoadingConfig:
             self._config.mouse_move_method = text
-            if text == "makcu":
-                self._config.mouse_click_method = "makcu"
-            if text == "vigem_network":
-                self._config.mouse_click_method = "vigem_network"
+            self._config.mouse_click_method = click_method_for_move(
+                text, getattr(self._config, 'mouse_click_method', 'mouse_event'))
             if text == "ddxoft":
                 try:
                     from win_utils import ensure_ddxoft_ready
@@ -1728,11 +1724,11 @@ class AimPage(BasePage):
             else:
                 com_port = self.comPortCombo.currentText()
                 if not com_port or com_port == t("no_com_port"):
-                    QMessageBox.warning(self, t("config_error"), t("no_com_port"))
+                    notify(self, "warning", t("config_error"), t("no_com_port"))
                     return
                 self._startArduinoConnect(com_port)
         except ImportError:
-            QMessageBox.warning(self, t("config_error"), "pyserial not installed.\npip install pyserial")
+            notify(self, "warning", t("config_error"), "pyserial not installed.\npip install pyserial")
 
     def _startArduinoConnect(self, com_port: str) -> None:
         """Run connect_arduino() on a background thread instead of blocking
@@ -1741,7 +1737,8 @@ class AimPage(BasePage):
             return  # a connect attempt is already in flight
         self.arduinoConnectBtn.setEnabled(False)
         self.connectionLabel.setText(t("connecting", "Connecting..."))
-        self._arduinoConnectWorker = _ArduinoConnectWorker(com_port, parent=self)
+        baud = int(getattr(self._config, 'arduino_baud_rate', 115200) or 115200) if self._config else 115200
+        self._arduinoConnectWorker = _ArduinoConnectWorker(com_port, baud, parent=self)
         self._arduinoConnectWorker.finishedResult.connect(
             lambda ok, port=com_port: self._onArduinoConnectFinished(ok, port))
         self._arduinoConnectWorker.start()
@@ -1749,7 +1746,7 @@ class AimPage(BasePage):
     def _onArduinoConnectFinished(self, ok: bool, com_port: str) -> None:
         self.arduinoConnectBtn.setEnabled(True)
         if not ok:
-            QMessageBox.warning(self, t("config_error"),
+            notify(self, "warning", t("config_error"),
                                 f"Arduino {t('disconnected')}: {com_port}")
         self._updateArduinoConnectionStatus()
 
@@ -1772,10 +1769,7 @@ class AimPage(BasePage):
 
     def _onOpenGuide(self):
         from PyQt6.QtCore import QUrl
-        guide_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
-            "Arduino_User_Guide.html"
-        )
+        guide_path = os.path.join(src_dir(), "Arduino_User_Guide.html")
         if os.path.exists(guide_path):
             QDesktopServices.openUrl(QUrl.fromLocalFile(guide_path))
 
@@ -1790,15 +1784,15 @@ class AimPage(BasePage):
                 from win_utils.arduino_spoofer import spoof_arduino_board
                 success, boards_path = spoof_arduino_board()
                 if success:
-                    QMessageBox.information(self, t("spoof_success_title"),
+                    notify(self, "success", t("spoof_success_title"),
                                             t("spoof_success_msg").replace("\\n", "\n"))
                 else:
-                    QMessageBox.warning(self, t("spoof_error_title"),
+                    notify(self, "warning", t("spoof_error_title"),
                                         f"Spoof operation returned unsuccessful.\nFile: {boards_path}")
             except FileNotFoundError as e:
-                QMessageBox.warning(self, t("spoof_error_title"), str(e))
+                notify(self, "warning", t("spoof_error_title"), str(e))
             except Exception as e:
-                QMessageBox.critical(self, t("spoof_error_title"), f"Error: {e}")
+                notify(self, "error", t("spoof_error_title"), f"Error: {e}")
 
     def _onVerifySpoof(self):
         try:
@@ -1808,11 +1802,11 @@ class AimPage(BasePage):
                 specific_port = self._config.arduino_com_port
             is_spoofed, message = verify_spoof(specific_port)
             if is_spoofed:
-                QMessageBox.information(self, t("verify_success_title"), message)
+                notify(self, "success", t("verify_success_title"), message)
             else:
-                QMessageBox.warning(self, t("verify_fail_title"), message)
+                notify(self, "warning", t("verify_fail_title"), message)
         except Exception as e:
-            QMessageBox.critical(self, t("verify_fail_title"), f"Error: {e}")
+            notify(self, "error", t("verify_fail_title"), f"Error: {e}")
 
     def _onTestHeart(self):
         import math as _math
@@ -1828,11 +1822,12 @@ class AimPage(BasePage):
             if not arduino_mouse.is_connected():
                 com_port = self._config.arduino_com_port if self._config else ""
                 if not com_port:
-                    QMessageBox.warning(self, t("test_heart_confirm_title"),
+                    notify(self, "warning", t("test_heart_confirm_title"),
                                         "Arduino not connected. Please set COM port first.")
                     return
-                if not arduino_mouse.connect(com_port):
-                    QMessageBox.warning(self, t("test_heart_confirm_title"),
+                baud = int(getattr(self._config, 'arduino_baud_rate', 115200) or 115200)
+                if not arduino_mouse.connect(com_port, baud):
+                    notify(self, "warning", t("test_heart_confirm_title"),
                                         f"Failed to connect to {com_port}.")
                     return
 
@@ -1879,16 +1874,31 @@ class AimPage(BasePage):
             except ImportError:
                 pass
 
+    def _applyXboxSettings(self):
+        """Push the saved sensitivity / deadzone into the controller singleton.
+
+        The sliders only reach it from their own change handlers, and loading blocks their signals, so
+        a saved value, a loaded preset or a restart used to leave the controller on its defaults."""
+        if not self._config:
+            return
+        try:
+            from win_utils import set_xbox_sensitivity, set_xbox_deadzone
+            set_xbox_sensitivity(float(getattr(self._config, 'xbox_sensitivity', 1.0)))
+            set_xbox_deadzone(float(getattr(self._config, 'xbox_deadzone', 0.05)))
+        except ImportError:
+            pass
+
     def _onXboxConnectToggle(self):
         try:
             from win_utils import is_xbox_connected, connect_xbox, disconnect_xbox
             if is_xbox_connected():
                 disconnect_xbox()
             else:
+                self._applyXboxSettings()
                 connect_xbox()
             self._updateXboxConnectionStatus()
         except ImportError:
-            QMessageBox.warning(self, t("config_error"),
+            notify(self, "warning", t("config_error"),
                                  "vgamepad not installed.\npip install vgamepad\nInstall ViGEmBus driver.")
 
     def _updateXboxConnectionStatus(self):
@@ -1945,7 +1955,7 @@ class AimPage(BasePage):
                 port = int(getattr(self._config, 'vigem_net_port', 5555))
                 token = str(getattr(self._config, 'vigem_net_token', '') or '')
                 if not host:
-                    QMessageBox.warning(self, "ViGEm Network", "Host is not configured.")
+                    notify(self, "warning", "ViGEm Network", "Host is not configured.")
                     return
                 connect_vigem_network(host, port, token, self._config)
             self._updateVigemConnectionStatus()
@@ -2019,8 +2029,7 @@ class AimPage(BasePage):
     # === Humanization Callbacks ===
 
     def _loadHumanizationFromConfig(self):
-        """Push self._config.humanization into every Humanization widget,
-        including the fine-tuning sub-parameter sliders. Shared by
+        """Push self._config.humanization into every Humanization widget. Shared by
         _loadFromConfig() and the Reset to Defaults button so both stay in
         sync with one code path."""
         if not self._config:
@@ -2045,30 +2054,17 @@ class AimPage(BasePage):
             min(100, max(0, int(round(getattr(hcfg, 'speed_shaping_high', 22.0) * 2)))))
         self.humanizationSpeedShapingLowFactorCard.setValue(
             min(100, max(0, int(round(getattr(hcfg, 'speed_shaping_low_factor', 0.88) * 100)))))
-        self.humanizationMicroStutterCard.setChecked(bool(getattr(hcfg, 'micro_stutter_enabled', False)))
-        self.humanizationStutterProbCard.setValue(
-            min(200, max(0, int(round(getattr(hcfg, 'micro_stutter_prob', 0.03) * 1000)))))
-        self.humanizationStutterMinCard.setValue(
-            min(100, max(0, int(round(getattr(hcfg, 'micro_stutter_min', 0.65) * 100)))))
-        self.humanizationStutterMaxCard.setValue(
-            min(100, max(0, int(round(getattr(hcfg, 'micro_stutter_max', 0.90) * 100)))))
-        self.humanizationReactionVariabilityCard.setChecked(bool(getattr(hcfg, 'reaction_variability_enabled', False)))
-        self.humanizationReactionSkipProbCard.setValue(
-            min(100, max(0, int(round(getattr(hcfg, 'reaction_skip_prob', 0.015) * 1000)))))
-        self.humanizationIntensityCard.setEnabled(h_on)
-        self.humanizationMicroJitterCard.setEnabled(h_on)
-        self.humanizationMotionVariationCard.setEnabled(h_on)
-        self.humanizationSpeedShapingCard.setEnabled(h_on)
-        self.humanizationMicroStutterCard.setEnabled(h_on)
-        self.humanizationReactionVariabilityCard.setEnabled(h_on)
         self._updateHumanizationSubEnabled()
 
     def _updateHumanizationSubEnabled(self):
-        """A sub-parameter slider is shown (and enabled) only while both the
-        master Humanization switch AND its own feature's toggle are on —
-        hidden rather than just greyed out, so an off feature doesn't leave
-        clutter behind."""
+        """Enable the Humanization cards only while the master switch is on; a feature's fine-tuning
+        cards also need that feature's own toggle. Hidden rather than greyed out, like the other
+        conditional options."""
         h_on = self.humanizationEnableCard.isChecked()
+        for card in (self.humanizationIntensityCard, self.humanizationMicroJitterCard,
+                     self.humanizationMotionVariationCard, self.humanizationSpeedShapingCard):
+            card.setEnabled(h_on)
+        # Each fine-tuning card shows only while the master switch and its own feature toggle are on.
         jitter_on = h_on and self.humanizationMicroJitterCard.isChecked()
         for card in (self.humanizationJitterBaseCard, self.humanizationJitterScaleCard,
                      self.humanizationMicroJitterIdleCard):
@@ -2082,25 +2078,11 @@ class AimPage(BasePage):
                      self.humanizationSpeedShapingLowFactorCard):
             card.setEnabled(shaping_on)
             card.setVisible(shaping_on)
-        stutter_on = h_on and self.humanizationMicroStutterCard.isChecked()
-        for card in (self.humanizationStutterProbCard, self.humanizationStutterMinCard,
-                     self.humanizationStutterMaxCard):
-            card.setEnabled(stutter_on)
-            card.setVisible(stutter_on)
-        reaction_on = h_on and self.humanizationReactionVariabilityCard.isChecked()
-        self.humanizationReactionSkipProbCard.setEnabled(reaction_on)
-        self.humanizationReactionSkipProbCard.setVisible(reaction_on)
 
     def _onHumanizationEnableChanged(self, checked):
         h_on = bool(checked)
         if self._config and getattr(self._config, 'humanization', None) is not None:
             self._config.humanization.enabled = h_on
-        self.humanizationIntensityCard.setEnabled(h_on)
-        self.humanizationMicroJitterCard.setEnabled(h_on)
-        self.humanizationMotionVariationCard.setEnabled(h_on)
-        self.humanizationSpeedShapingCard.setEnabled(h_on)
-        self.humanizationMicroStutterCard.setEnabled(h_on)
-        self.humanizationReactionVariabilityCard.setEnabled(h_on)
         self._updateHumanizationSubEnabled()
 
     def _onHumanizationIntensityChanged(self, value):
@@ -2122,16 +2104,6 @@ class AimPage(BasePage):
             self._config.humanization.speed_shaping_enabled = bool(checked)
         self._updateHumanizationSubEnabled()
 
-    def _onHumanizationMicroStutterChanged(self, checked):
-        if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.micro_stutter_enabled = bool(checked)
-        self._updateHumanizationSubEnabled()
-
-    def _onHumanizationReactionVariabilityChanged(self, checked):
-        if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.reaction_variability_enabled = bool(checked)
-        self._updateHumanizationSubEnabled()
-
     def _onHumanizationJitterBaseChanged(self, value):
         if self._config and getattr(self._config, 'humanization', None) is not None:
             self._config.humanization.micro_jitter_base = value / 100.0
@@ -2139,10 +2111,6 @@ class AimPage(BasePage):
     def _onHumanizationJitterScaleChanged(self, value):
         if self._config and getattr(self._config, 'humanization', None) is not None:
             self._config.humanization.micro_jitter_scale = value / 1000.0
-
-    def _onHumanizationMicroJitterIdleChanged(self, checked):
-        if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.micro_jitter_idle_enabled = bool(checked)
 
     def _onHumanizationMotionVariationRangeChanged(self, value):
         if self._config and getattr(self._config, 'humanization', None) is not None:
@@ -2160,26 +2128,14 @@ class AimPage(BasePage):
         if self._config and getattr(self._config, 'humanization', None) is not None:
             self._config.humanization.speed_shaping_low_factor = value / 100.0
 
-    def _onHumanizationStutterProbChanged(self, value):
+    def _onHumanizationMicroJitterIdleChanged(self, checked):
         if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.micro_stutter_prob = value / 1000.0
-
-    def _onHumanizationStutterMinChanged(self, value):
-        if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.micro_stutter_min = value / 100.0
-
-    def _onHumanizationStutterMaxChanged(self, value):
-        if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.micro_stutter_max = value / 100.0
-
-    def _onHumanizationReactionSkipProbChanged(self, value):
-        if self._config and getattr(self._config, 'humanization', None) is not None:
-            self._config.humanization.reaction_skip_prob = value / 1000.0
+            self._config.humanization.micro_jitter_idle_enabled = bool(checked)
 
     def _onHumanizationResetClicked(self):
         """Reset the entire Humanization block (master toggle, Intensity,
-        every feature toggle, and every fine-tuning slider) back to the
-        HumanizationConfig dataclass defaults, then refresh the widgets."""
+        every feature toggle and every fine-tuning value) back to the HumanizationConfig dataclass
+        defaults, then refresh the widgets."""
         if not self._config:
             return
         from core.humanization import HumanizationConfig
@@ -2191,6 +2147,7 @@ class AimPage(BasePage):
     def _onTargetPriorityModeChanged(self, text):
         if self._config:
             self._config.target_priority_mode = str(text).lower()
+        self._updateAimTuningVisibility()
 
     def _onTargetPriorityWeightChanged(self, value):
         if self._config:
@@ -2204,44 +2161,67 @@ class AimPage(BasePage):
         # old values back over a preset/web change.
         if not self._config or self._isLoadingConfig:
             return
-        method = {"Velocity": "velocity", "EMA": "ema", "Rolling": "rolling", "Anchor": "anchor"}.get(
-            self.predictionMethodCombo.currentText(), "velocity")
-        self._config.prediction_method = method
-        self._config.prediction_lead_frames = float(self.predictionLeadFramesCard.value())
         self._config.prediction_adaptive_lead = bool(self.predictionAdaptiveLeadCard.isChecked())
         self._config.prediction_capture_timestamps = bool(self.captureTimestampsCard.isChecked())
         self._config.prediction_lsq_fit = bool(self.lsqFitCard.isChecked())
         self._config.prediction_velocity_deadzone_px_s = float(self.velocityDeadzoneCard.value())
-        self._config.prediction_ego_motion_comp = bool(self.egoMotionCard.isChecked())
-        self._config.prediction_ego_motion_scale = self.egoScaleCard.value() / 100.0
         self._config.aim_ema_smoothing_enabled = bool(self.emaSmoothingCard.isChecked())
         self._config.aim_ema_smoothing = self.emaAmountCard.value() / 100.0
         self._config.aim_x_offset_frac = self.aimXOffsetCard.value() / 100.0
         self._config.aim_y_offset_frac = self.aimYOffsetCard.value() / 100.0
-        self._config.sticky_gap_extrapolate = bool(self.stickyGapCard.isChecked())
-        self._config.sticky_gap_frames = int(self.stickyGapFramesCard.value())
         self._updateAimTuningVisibility()
 
     def _updateAimTuningVisibility(self):
         """Show each Advanced Aim Tuning sub-setting only while the option it
         tunes is active — hidden rather than greyed out, same as Humanization."""
         pred_on = self.predictionEnableCard.isChecked()
-        method = self.predictionMethodCombo.currentText()
-        self.predictionMethodCard.setVisible(pred_on)
-        # Rolling uses a frame lead; Velocity/EMA/Anchor use the time horizon, which
-        # Adaptive Lead stretches (ai_aiming skips it for Rolling). Anchor's own tuning
-        # (mode, strength, smoothing, ...) is the Anchor Prediction group on the Inference page.
-        self.predictionLeadFramesCard.setVisible(pred_on and method == "Rolling")
-        self.predictionAdaptiveLeadCard.setVisible(pred_on and method != "Rolling")
-        # Rolling uses a frame count, so timestamps don't apply to it; the
-        # least-squares fit and deadzone are Velocity-method options.
-        self.captureTimestampsCard.setVisible(pred_on and method != "Rolling")
-        self.lsqFitCard.setVisible(pred_on and method == "Velocity")
-        self.velocityDeadzoneCard.setVisible(pred_on and method == "Velocity")
-        self.egoMotionCard.setVisible(pred_on)
-        self.egoScaleCard.setVisible(pred_on and self.egoMotionCard.isChecked())
+        # The Anchor Estimator group below is tuning for Box Prediction (Inference page), not the Aim Lead.
+        self.predictionAdaptiveLeadCard.setVisible(pred_on)
+        self.captureTimestampsCard.setVisible(pred_on)
+        self.lsqFitCard.setVisible(pred_on)
+        self.velocityDeadzoneCard.setVisible(pred_on)
         self.emaAmountCard.setVisible(self.emaSmoothingCard.isChecked())
-        self.stickyGapFramesCard.setVisible(self.stickyGapCard.isChecked())
+
+        # The rest of the "only while its parent option is on" rules (hidden, values kept; nothing here
+        # writes config): prediction timing, sticky-lock tuning, Kalman noise, camera compensation size,
+        # the Y-recoil detail cards and the composite-only confidence weight.
+        self.predictionHorizonCard.setVisible(pred_on)
+        self.predictionMaxVelCard.setVisible(pred_on)
+        self.predictionHistoryCard.setVisible(pred_on)
+        sticky_on = self.stickyLockCard.isChecked()
+        self.lockDecayCard.setVisible(sticky_on)
+        for _attr, *_rest in _LOCK_CARDS:
+            getattr(self, _attr).setVisible(sticky_on)
+        kalman_on = self.kalmanEnableCard.isChecked()
+        self.kalmanProcessNoiseCard.setVisible(kalman_on)
+        self.kalmanMeasNoiseCard.setVisible(kalman_on)
+        y_on = self.pidYReduceEnableCard.isChecked()
+        for card in (self.pidYReduceDelayCard, self.pidYReduceFloorCard, self.pidYReduceRampCard,
+                     self.pidYReduceSettleCard, self.pidYReduceVelCard):
+            card.setVisible(y_on)
+        self.targetPriorityWeightCard.setVisible(self.targetPriorityModeCombo.currentText() == "Composite")
+        self._updateAnchorEstimatorVisibility()
+
+    def _updateAnchorEstimatorVisibility(self):
+        """The estimator tuning shows while Box Prediction (Inference page, read from config) uses it.
+        Hidden, never greyed; values are kept."""
+        shared = bool(getattr(self._config, 'anchor_enabled', False)) if self._config else False
+        self.anchorEstGroup.setVisible(shared)
+        idx = self.anchorModeCombo.currentIndex()
+        mode = _ANCHOR_MODES[idx] if 0 <= idx < len(_ANCHOR_MODES) else 'adaptive'
+        for card in (self.anchorModeCard, self.anchorStrengthCard, self.anchorAccelCard, self.anchorConfCard,
+                     self.anchorHistoryCard, self.anchorMaxDistCard):
+            card.setVisible(shared)
+        self.anchorSmoothingCard.setVisible(shared and mode in ('smoothed', 'adaptive'))
+
+    def _setCfgValue(self, name, value):
+        if self._config and not self._isLoadingConfig:
+            setattr(self._config, name, value)
+
+    def _onAnchorModeChanged(self, index):
+        if self._config and not self._isLoadingConfig and 0 <= index < len(_ANCHOR_MODES):
+            self._config.anchor_mode = _ANCHOR_MODES[index]
+        self._updateAimTuningVisibility()
 
     def _onPredictionEnableChanged(self, checked):
         if self._config:
@@ -2263,20 +2243,16 @@ class AimPage(BasePage):
     def _onStickyLockChanged(self, checked):
         if self._config:
             self._config.sticky_lock_enabled = bool(checked)
+        self._updateAimTuningVisibility()
 
     def _onLockDecayChanged(self, value):
         if self._config:
             self._config.lock_persistence_ms = int(value)
 
-    def _onLockIouChanged(self, value):
-        if self._config:
-            self._config.lock_iou_threshold = value / 100.0
-
     def _onKalmanEnableChanged(self, checked):
         if self._config:
             self._config.kalman_enabled = bool(checked)
-        self.kalmanProcessNoiseCard.setEnabled(bool(checked))
-        self.kalmanMeasNoiseCard.setEnabled(bool(checked))
+        self._updateAimTuningVisibility()
 
     def _onKalmanProcessNoiseChanged(self, value):
         if self._config:
@@ -2289,11 +2265,7 @@ class AimPage(BasePage):
     def _onCamMotionCompChanged(self, checked):
         if self._config:
             self._config.cam_motion_comp_enabled = bool(checked)
-        self.camMotionCompSizeCard.setEnabled(bool(checked))
-
-    def _onCamMotionCompSizeChanged(self, key):
-        if self._config:
-            self._config.cam_motion_comp_size = int(key)
+        self._updateAimTuningVisibility()
 
     def _onHeadWidthChanged(self, value):
         if self._config:
@@ -2316,9 +2288,9 @@ class AimPage(BasePage):
         self._refreshPreview()
 
     def _refreshPreview(self):
-        parts = ["head", "body", "center", "custom"]
+        parts = ["head", "body", "custom"]
         idx = self.aimPartCombo.currentIndex()
-        aim_part = parts[idx] if 0 <= idx < len(parts) else "center"
+        aim_part = parts[idx] if 0 <= idx < len(parts) else "custom"
         self.aimPreview.setParams(
             aim_part,
             self.headHeightCard.value() if hasattr(self.headHeightCard, 'value') else 20,
@@ -2412,7 +2384,7 @@ class AimPage(BasePage):
         self.pidYReduceVelCard.titleLabel.setText("Y Velocity Restore")
 
         self.humanizationGroup.titleLabel.setText(t("humanization", "Humanization"))
-        self.humanizationEnableCard.titleLabel.setText(t("humanization_enabled", "Humanization"))
+        self.humanizationEnableCard.titleLabel.setText(t("humanization_enabled", "Enable Humanization"))
         self.humanizationEnableCard.contentLabel.setText(t("humanization_desc", "Perturb the final mouse output to look less robotic. Operates only on dx/dy — never touches detection or PID state."))
         self.humanizationIntensityCard.titleLabel.setText(t("humanization_intensity", "Intensity"))
         self.humanizationIntensityCard.contentLabel.setText(t("humanization_intensity_desc", "0% = robotic precision, 100% = fully human-like. Scales every effect below."))
@@ -2436,20 +2408,8 @@ class AimPage(BasePage):
         self.humanizationSpeedShapingHighCard.contentLabel.setText(t("humanization_speed_shaping_high_desc", "Movements above this size pass through unmodified."))
         self.humanizationSpeedShapingLowFactorCard.titleLabel.setText(t("humanization_speed_shaping_low_factor", "Low-Speed Factor"))
         self.humanizationSpeedShapingLowFactorCard.contentLabel.setText(t("humanization_speed_shaping_low_factor_desc", "Magnitude scale applied to movements below the Fine-Control Threshold."))
-        self.humanizationMicroStutterCard.titleLabel.setText(t("humanization_micro_stutter", "Micro-Stutter"))
-        self.humanizationMicroStutterCard.contentLabel.setText(t("humanization_micro_stutter_desc", "Occasional brief magnitude reduction, modeling muscle hesitation before committing to a move."))
-        self.humanizationStutterProbCard.titleLabel.setText(t("humanization_stutter_prob", "Stutter Chance"))
-        self.humanizationStutterProbCard.contentLabel.setText(t("humanization_stutter_prob_desc", "Probability per frame of a brief magnitude reduction."))
-        self.humanizationStutterMinCard.titleLabel.setText(t("humanization_stutter_min", "Stutter Min"))
-        self.humanizationStutterMinCard.contentLabel.setText(t("humanization_stutter_min_desc", "Lower bound of the stutter magnitude factor."))
-        self.humanizationStutterMaxCard.titleLabel.setText(t("humanization_stutter_max", "Stutter Max"))
-        self.humanizationStutterMaxCard.contentLabel.setText(t("humanization_stutter_max_desc", "Upper bound of the stutter magnitude factor."))
-        self.humanizationReactionVariabilityCard.titleLabel.setText(t("humanization_reaction_variability", "Reaction Variability"))
-        self.humanizationReactionVariabilityCard.contentLabel.setText(t("humanization_reaction_variability_desc", "Occasionally skip a frame's mouse injection to simulate human micro-hesitation. Adds real per-frame latency — off by default."))
-        self.humanizationReactionSkipProbCard.titleLabel.setText(t("humanization_reaction_skip_prob", "Skip Chance"))
-        self.humanizationReactionSkipProbCard.contentLabel.setText(t("humanization_reaction_skip_prob_desc", "Probability per frame of skipping the mouse injection entirely."))
         self.humanizationResetCard.titleLabel.setText(t("humanization_reset", "Reset to Defaults"))
-        self.humanizationResetCard.contentLabel.setText(t("humanization_reset_desc", "Reset the whole Humanization section — Intensity, every feature toggle, and every fine-tuning slider above — back to default values."))
+        self.humanizationResetCard.contentLabel.setText(t("humanization_reset_desc", "Reset the whole Humanization section — Intensity, every feature toggle and every fine-tuning value — back to default values."))
         self.humanizationResetBtn.setText(t("humanization_reset", "Reset to Defaults"))
 
         self.targetPriorityGroup.titleLabel.setText(t("target_priority", "Target Priority"))
@@ -2460,32 +2420,45 @@ class AimPage(BasePage):
 
         self.trackingGroup.titleLabel.setText(t("target_tracking", "Target Tracking"))
         self.mathGroup.titleLabel.setText(t("aim_tuning_group", "Advanced Aim Tuning"))
-        self.predictionMethodCard.titleLabel.setText(t("prediction_method", "Prediction Method"))
-        self.predictionMethodCard.contentLabel.setText(t("prediction_method_desc", _PREDICTION_METHOD_DESC))
-        self.predictionEnableCard.titleLabel.setText(t("prediction_enabled", "Velocity Prediction"))
-        self.predictionEnableCard.contentLabel.setText(t("prediction_desc", "Extrapolate target position forward by the prediction horizon."))
-        self.predictionHorizonCard.titleLabel.setText(t("prediction_horizon", "Prediction Horizon"))
+        for attr, title_key, title, desc_key, desc in _TUNING_TEXT:
+            card = getattr(self, attr)
+            card.titleLabel.setText(t(title_key, title))
+            if desc_key:
+                card.contentLabel.setText(t(desc_key, desc))
+        self.targetAreaGroup.titleLabel.setText(t("target_point_tracking", "Target Point Tracking"))
+        for attr, key, title, desc, *_rest in _LOCK_CARDS:
+            card = getattr(self, attr)
+            card.titleLabel.setText(t(key, title))
+            card.contentLabel.setText(t(key + "_desc", desc))
+        self.anchorEstGroup.titleLabel.setText(t("anchor_estimator", "Anchor Estimator"))
+        for attr, key, title, desc in _ANCHOR_EST_TEXT:
+            card = getattr(self, attr)
+            card.titleLabel.setText(t(key, title))
+            card.contentLabel.setText(t(key + "_desc", desc))
+        for i, (key, default) in enumerate((("anchor_mode_velocity", "Velocity"),
+                                            ("anchor_mode_smoothed", "Smoothed"), ("anchor_mode_adaptive", "Adaptive"))):
+            self.anchorModeCombo.setItemText(i, t(key, default))
+        self.predictionEnableCard.titleLabel.setText(t("prediction_enabled", "Aim Lead"))
+        self.predictionEnableCard.contentLabel.setText(t("prediction_desc", "Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon."))
+        self.predictionHorizonCard.titleLabel.setText(t("prediction_horizon", "Aim Lead Horizon"))
         self.predictionMaxVelCard.titleLabel.setText(t("prediction_max_velocity", "Max Velocity Cap"))
         self.predictionMaxVelCard.contentLabel.setText(t("prediction_max_vel_desc", "Velocity spikes above this are treated as detection jumps and reset prediction"))
-        self.predictionHistoryCard.titleLabel.setText(t("prediction_history", "History Frames"))
+        self.predictionHistoryCard.titleLabel.setText(t("prediction_history", "Aim Lead History"))
+        self.predictionHistoryCard.contentLabel.setText(t("prediction_history_desc", "How many recent detections the Aim Lead velocity estimate uses."))
         self.stickyLockCard.titleLabel.setText(t("sticky_lock_enabled", "Sticky Target Lock"))
         self.stickyLockCard.contentLabel.setText(t("sticky_lock_desc", "Lock onto a target and hold aim across short detection gaps."))
         self.lockDecayCard.titleLabel.setText(t("lock_persistence", "Lock Persistence"))
-        self.lockDecayCard.contentLabel.setText(t("lock_persistence_desc", "How long aim is held after the target is lost before the lock is released (time-based, so it behaves the same at any inference FPS)"))
-        self.lockIouCard.titleLabel.setText(t("lock_iou_threshold", "IoU Match Threshold"))
-        self.lockIouCard.contentLabel.setText(t("lock_iou_desc", "Minimum overlap required to match the same target across frames"))
+        self.lockDecayCard.contentLabel.setText(t("lock_persistence_desc", "How long aim is held after the target is lost before the lock is released (time-based, so it behaves the same at any inference FPS). Never longer than Lost Target Timeout."))
         self.kalmanEnableCard.titleLabel.setText(t("kalman_enabled_label", "Kalman Filter"))
         self.kalmanEnableCard.contentLabel.setText(t("kalman_enabled_desc", "2D Kalman filter for aim-point smoothing."))
         self.kalmanProcessNoiseCard.titleLabel.setText(t("kalman_process_noise_label", "Process Noise"))
         self.kalmanProcessNoiseCard.contentLabel.setText(t("kalman_noise_desc", "Lower = smoother but slower to react"))
         self.kalmanMeasNoiseCard.titleLabel.setText(t("kalman_meas_noise_label", "Measurement Noise"))
-        self.kalmanMeasNoiseCard.contentLabel.setText(t("kalman_noise_desc", "Lower = reacts faster but noisier"))
+        self.kalmanMeasNoiseCard.contentLabel.setText(t("kalman_meas_noise_desc", _KALMAN_MEAS_NOISE_DESC))
         self.camMotionCompCard.titleLabel.setText(t("cam_motion_comp_enabled", "Camera Motion Compensation"))
         self.camMotionCompCard.contentLabel.setText(t("cam_motion_comp_desc", "Subtract per-frame global scene shift (phase correlation) from aim error to cancel camera shake."))
-        self.camMotionCompSizeCard.titleLabel.setText(t("cam_motion_comp_size", "Compensation Resolution"))
-        self.camMotionCompSizeCard.contentLabel.setText(t("cam_motion_comp_size_desc", "128 = ~0.2 ms (recommended), 256 = ~0.5 ms (more precise)"))
 
-        parts = ["head", "body", "center", "custom"]
+        parts = ["head", "body", "custom"]
         idx = self.aimPartCombo.currentIndex()
         self._updateTargetAreaVisibility(parts[idx] if 0 <= idx < len(parts) else "head")
         self.customYCard.titleLabel.setText(t("aim_custom_y_pct", "Custom Aim Y Position (%)"))
@@ -2506,7 +2479,4 @@ class AimPage(BasePage):
         self.targetClassCard.contentLabel.setText(t("aim_target_class_ids_desc",
             "Choose which detected classes count as a valid aim target (e.g. never aim at a teammate class). All checked = no restriction."))
 
-        current_aim = self.aimPartCombo.currentIndex()
-        self.aimPartCombo.clear()
-        self.aimPartCombo.addItems([t("head"), t("body"), t("center", "Smart (Center-mass)"), t("custom", "Custom")])
-        self.aimPartCombo.setCurrentIndex(current_aim)
+        reset_items(self.aimPartCombo, [t("head"), t("body"), t("custom", "Custom")])

@@ -2,9 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Axiom HUD</title>
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <canvas id="esp"></canvas>
@@ -14,6 +17,7 @@
   <button id="cfg-toggle" title="HUD Settings">⚙</button>
   <div id="cfg-panel">
     <div class="cfg-title">HUD Settings</div>
+    <div class="cfg-note">Saved in this browser only — the app's own settings are not changed here.</div>
 
     <div class="cfg-row">
       <label>Font Size</label>
@@ -83,6 +87,6 @@
     <button id="cfg-reset">Reset to defaults</button>
   </div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

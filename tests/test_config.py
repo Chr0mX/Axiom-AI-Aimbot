@@ -605,35 +605,6 @@ class TestValidateDetectInterval:
 
 
 # ============================================================
-# 5. _validate_idle_detect_interval 測試
-# ============================================================
-
-class TestValidateIdleDetectInterval:
-    """測試閒置檢測間隔驗證"""
-
-    def test_normal_value_unchanged(self):
-        from core.config import _validate_idle_detect_interval
-        c = _make_config()
-        c.idle_detect_interval = 0.05  # 50ms
-        _validate_idle_detect_interval(c)
-        assert c.idle_detect_interval == 0.05
-
-    def test_too_small_corrected(self):
-        from core.config import _validate_idle_detect_interval
-        c = _make_config()
-        c.idle_detect_interval = 0.001  # 1ms < 5ms
-        _validate_idle_detect_interval(c)
-        assert c.idle_detect_interval == 0.005
-
-    def test_too_large_corrected(self):
-        from core.config import _validate_idle_detect_interval
-        c = _make_config()
-        c.idle_detect_interval = 1.0  # 1000ms > 500ms
-        _validate_idle_detect_interval(c)
-        assert c.idle_detect_interval == 0.5
-
-
-# ============================================================
 # 6. _validate_mouse_method 測試
 # ============================================================
 
@@ -1032,7 +1003,7 @@ class TestV3Layout:
             "aim": {"aim_keys": [1, 6, 2], "aim_toggle_key": 45, "min_confidence": 0.3,
                     "detect_range_size": 640, "keep_detecting": True, "target_class_ids": [0],
                     "detect_semantic_filter_enabled": True,
-                    "semantic_filter": {"min_bbox_area_px": 12.0}, "fov_size": 222},
+                    "semantic_filter": {"enabled": True}, "fov_size": 222},
             "autofire": {"key": 5, "key2": 6},
             "hardware": {"devices": {"makcu": {"port": "COM7", "connection": "udp"},
                                      "arduino": {"port": "COM3"}},
@@ -1045,7 +1016,7 @@ class TestV3Layout:
         assert c.AimKeys == [1, 6, 2] and c.aim_toggle_key == 45
         assert c.min_confidence == 0.3 and c.detect_range_size == 640
         assert c.aim_target_class_ids == [0] and c.detect_semantic_filter_enabled is True
-        assert c.detect_min_bbox_area_px == 12.0 and c.fov_size == 222
+        assert c.fov_size == 222
         assert (c.auto_fire_key, c.auto_fire_key2) == (5, 6)
         assert c.makcu_com_port == "COM7" and c.makcu_connection == "udp"
         assert c.arduino_com_port == "COM3" and c.makcu_aim_button == "rmb"
@@ -1109,6 +1080,13 @@ class TestTrackingSettings:
         c.from_dict({'tracking': {'sticky_lock': {'decay_frames': 30, 'persistence_ms': 120}}})
         assert c.lock_persistence_ms == 120          # explicit new value wins
 
+    def test_legacy_decay_frames_is_read_but_never_written_back(self):
+        c = _make_config()
+        c.from_dict({'tracking': {'sticky_lock': {'decay_frames': 30}}})
+        sticky = c.to_dict()['tracking']['sticky_lock']
+        assert 'decay_frames' not in sticky and sticky['persistence_ms'] == 500
+        assert not hasattr(c, 'lock_decay_frames')
+
     def test_validation_clamps(self):
         from core.config import validate_config
         c = _make_config()
@@ -1126,33 +1104,47 @@ class TestTrackingSettings:
         assert c.tracking_confidence == 0.6          # capped at the acquisition bar
 
 
-class TestPredictionMethodValidation:
-    """prediction_method accepts velocity / ema / rolling / anchor; anything else falls back to velocity."""
+class TestRemovedPredictionMethod:
+    """The Aim Lead method choice is gone (only the Velocity predictor is left): old files that carry
+    tracking.prediction.method are ignored and the key is no longer written."""
 
-    def test_default_is_velocity(self):
-        assert _make_config().prediction_method == 'velocity'
+    def test_field_is_gone(self):
+        assert not hasattr(_make_config(), 'prediction_method')
+        assert 'method' not in _make_config().to_dict()['tracking']['prediction']
 
-    @pytest.mark.parametrize("method", ["velocity", "ema", "rolling", "anchor"])
-    def test_known_methods_survive_validation(self, method):
-        from core.config import validate_config
+    @pytest.mark.parametrize("old", ["anchor", "ema", "rolling", "velocity"])
+    def test_old_files_still_load(self, old):
         c = _make_config()
-        c.prediction_method = method
-        validate_config(c)
-        assert c.prediction_method == method
+        c.from_dict({'tracking': {'prediction': {'enabled': True, 'method': old}}})
+        assert c.prediction_enabled is True
+        assert not hasattr(c, 'prediction_method')
 
-    @pytest.mark.parametrize("junk", ["", "ANCHOR2", "kalman", None, 3])
-    def test_unknown_methods_fall_back_to_velocity(self, junk):
-        from core.config import validate_config
-        c = _make_config()
-        c.prediction_method = junk
-        validate_config(c)
-        assert c.prediction_method == 'velocity'
 
-    def test_anchor_round_trips_through_the_file_format(self):
+class TestCleanupMigrations:
+    """Old files must keep loading after the settings cleanup."""
+
+    def test_aim_part_center_becomes_custom(self):
         c = _make_config()
-        c.prediction_method = 'anchor'
-        d = c.to_dict()
-        assert d['tracking']['prediction']['method'] == 'anchor'
-        c2 = _make_config()
-        c2.from_dict(d)
-        assert c2.prediction_method == 'anchor'
+        c.from_dict({"aim": {"aim_part": "center"}})
+        assert c.aim_part == "custom"
+
+    def test_tracking_confidence_reads_new_and_old_location(self):
+        new = _make_config()
+        new.from_dict({"tracking": {"sticky_lock": {"tracking_confidence": 0.4}}})
+        old = _make_config()
+        old.from_dict({"inference": {"tracking_confidence": 0.3}})
+        assert new.tracking_confidence == 0.4 and old.tracking_confidence == 0.3
+        assert new.to_dict()["tracking"]["sticky_lock"]["tracking_confidence"] == 0.4
+        assert "tracking_confidence" not in new.to_dict().get("inference", {})
+
+    def test_tracking_confidence_is_preset_eligible(self):
+        from core.config_manager import _AIM_PRESET_FIELDS
+        assert "tracking_confidence" in _AIM_PRESET_FIELDS
+
+    def test_removed_fields_in_old_files_are_ignored(self):
+        c = _make_config()
+        c.from_dict({"performance": {"frame_skip": {"enabled": True}, "cuda_io_binding_enabled": True},
+                     "aim": {"deadzone": {"enabled": True}}, "inference": {"semantic_filter": {"min_bbox_area_px": 9}}})
+        for gone in ("frame_skip_enabled", "cuda_io_binding_enabled", "aim_deadzone_enabled", "detect_min_bbox_area_px"):
+            assert not hasattr(c, gone)
+        assert "frame_skip" not in str(c.to_dict())

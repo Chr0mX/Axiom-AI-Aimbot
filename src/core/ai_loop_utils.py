@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from .anchor_fov import anchor_fov_active
 from .anchor_prediction import anchor_active
+from .config import EXTERNAL_CAPTURE_METHODS
 from .target_tracking import clamp01, edge_ratio as _edge_ratio, find_continuation, lost_timeout_s
 
 if TYPE_CHECKING:
@@ -93,7 +94,7 @@ def apply_cam_shift_deadzone(value: float, threshold: float) -> float:
     velocity predictor/Kalman filter). That integral feeds a
     frame-to-frame-differenced, then horizon-extrapolated, signal, so
     phase correlation's own measurement noise floor (quantization from the
-    cam_motion_comp_size downsample, sensor/compression noise) gets
+    the capture downsample, sensor/compression noise) gets
     amplified in a way the existing one-frame PID-error use of
     state.cam_shift_x/y itself (unfiltered, not differenced or
     extrapolated) never showed. Deadzoning here — only accumulating a
@@ -118,10 +119,26 @@ def aim_start_delay_elapsed(config: Config, aiming_start_time: float, current_ti
     return current_time - aiming_start_time >= delay_s
 
 
+def fov_follow_effective(config: Config) -> bool:
+    """Whether the FOV actually follows the mouse: the setting, unless the capture is an
+    external feed. The saved setting is never rewritten (the GUI only hides its card), so
+    switching back to mss/dxcam restores the user's choice."""
+    return bool(getattr(config, 'fov_follow_mouse', False)) and \
+        str(getattr(config, 'screenshot_method', 'mss')).lower() not in EXTERNAL_CAPTURE_METHODS
+
+
+def cuda_io_binding_effective(config: Config, providers=()) -> bool:
+    """Whether a session running on ``providers`` uses CUDA IO binding: always on CUDA and TensorRT, never
+    elsewhere. It used to be a user switch (off by default for plain CUDA, forced on under TensorRT); the
+    runtime already falls back to ``model.run`` when binding fails, so there is nothing left to choose.
+    ``config`` is kept for the call signature."""
+    return any('Tensorrt' in str(p) or 'CUDA' in str(p) for p in providers)
+
+
 def update_crosshair_position(config: Config, half_width: int, half_height: int) -> None:
     """Update crosshair position"""
 
-    if config.fov_follow_mouse:
+    if fov_follow_effective(config):
         try:
             import win32api
             x, y = win32api.GetCursorPos()
@@ -227,9 +244,6 @@ def get_effective_detect_range_size(
     # The lower bound is max(fov_size, fov_height) — the square detection
     # region must contain the whole FOV rectangle, not just its width.
     return max(fov_size, fov_height, min(int(capture_height), int(capture_width), detection_size))
-
-
-FOV_SHRINK_MODES = ('fixed', 'adaptive', 'dynamic')
 
 
 # A gap longer than this between calls (idle branch, app pause) means the clock
@@ -628,8 +642,6 @@ def anchor_reset(config: Config, state: LoopState) -> None:
     state.anchor_view.invalidate()
     state.anchor_fov.reset()
     state.anchor_params_t = 0.0
-    state.aim_anchor.reset()
-    state.aim_anchor_params_t = 0.0
     config.anchor_debug = None
 
 
