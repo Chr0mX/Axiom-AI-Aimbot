@@ -381,7 +381,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
 
         # TensorRT 環境檢查
         self.trtRecheckBtn.clicked.connect(self._checkTensorRT)
-        self._checkTensorRT()
+        # The check imports tensorrt and probes DLL folders; run it just after the window is up instead of
+        # while the page is being constructed (the cards fill in a moment later).
+        from PyQt6.QtCore import QTimer as _TrtTimer
+        _TrtTimer.singleShot(1500, self._checkTensorRT)
 
         # MAKCU Hardware — auto-refresh every 3 s
         from PyQt6.QtCore import QTimer as _QTimer

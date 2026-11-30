@@ -107,6 +107,8 @@ from core.logging_config import setup_logging
 
 from version import __version__
 logger = setup_logging("INFO")
+from core import startup_timing as _st
+_st.mark("logging ready")
 logger.info(f"Axiom v{__version__} Starting...")
 
 # 獲取項目根目錄（src 的父目錄）
@@ -152,6 +154,7 @@ if _early_backend != "directml":
 # 初始化 pywin32 - 必須先導入 pywintypes
 import pywintypes  # noqa: F401  (side effect: must load before any other pywin32 module)
 import onnxruntime as ort
+_st.mark("onnxruntime imported")
 
 # ── CUDA / cuDNN DLL pre-registration ────────────────────────────────────────
 # MUST happen immediately after `import onnxruntime` and before ANY ort call
@@ -265,6 +268,7 @@ if sys.platform == "win32":
             if os.path.isdir(candidate):
                 _maybe_add_dll_dir(candidate)
 
+_st.mark("nvidia DLL dirs registered")
 # 從我們自己建立的模組中導入
 from core.config import Config, load_config, save_config
 from win_utils import check_and_request_admin, test_ddxoft_functions, ensure_ddxoft_ready
@@ -287,10 +291,14 @@ from core.app_controller import (
 )
 
 
+_st.mark("first-party imports")
+
+
 def main():
     """主程式入口"""
     # 檢查管理員權限
     check_and_request_admin()
+    _st.mark("admin check")
 
     config = Config()
     load_config(config)
@@ -300,16 +308,21 @@ def main():
     from core import ui_style
     ui_style.set_style(getattr(config, 'ui_style', ui_style.DEFAULT_STYLE))
 
-    try:
-        available_providers = ort.get_available_providers()
-    except Exception as e:
-        available_providers = ["CPUExecutionProvider"]
-        logger.warning("取得可用 ONNX providers 失敗，預設為 CPUExecutionProvider：%s", e)
+    _st.mark("config loaded")
 
-    selected_backend = getattr(config, "inference_backend", "auto")
-    logger.info("ONNX 可用 providers: %s", available_providers)
-    logger.info("設定選擇推理後端: %s", selected_backend)
-    logger.info("最終啟用 ONNX provider: 尚未載入模型")
+    # The provider list is only logged here (the session builds its own list later), so it is queried
+    # off the start-up path: the first ORT provider probe can take a noticeable moment.
+    def _log_providers() -> None:
+        try:
+            available_providers = ort.get_available_providers()
+        except Exception as e:
+            available_providers = ["CPUExecutionProvider"]
+            logger.warning("取得可用 ONNX providers 失敗，預設為 CPUExecutionProvider：%s", e)
+        logger.info("ONNX 可用 providers: %s", available_providers)
+        logger.info("設定選擇推理後端: %s", getattr(config, "inference_backend", "auto"))
+        logger.info("最終啟用 ONNX provider: 尚未載入模型")
+
+    threading.Thread(target=_log_providers, name="ort-providers", daemon=True).start()
     
     # 調試：顯示載入的滑鼠移動方式
     logger.info("配置載入：滑鼠移動方式 %s", config.mouse_move_method)
@@ -359,6 +372,7 @@ def main():
 
     # 在主線程中創建 QApplication
     app = QApplication(sys.argv)
+    _st.mark("QApplication created")
     
     # 檢查免責聲明同意狀態
     if not config.disclaimer_agreed:
@@ -383,6 +397,7 @@ def main():
     # 建立並顯示主要的繪圖覆蓋層 (人物框, FOV)
     main_overlay = PyQtOverlay(overlay_boxes_queue, overlay_confidences_queue, config)
     main_overlay.show()
+    _st.mark("overlay shown")
 
     # Web ESP overlay — stream detection state to a browser Canvas renderer (LAN)
     if getattr(config, 'web_esp_enabled', False):
@@ -398,17 +413,21 @@ def main():
     # flag and fails the same soft way if fastapi/uvicorn aren't vendored in
     # yet — one subsystem missing must never block the rest of the app.
     if getattr(config, 'web_control_enabled', False):
-        try:
-            from core import web_control_server
-            web_control_server.start(
-                config,
-                overlay_boxes_queue=overlay_boxes_queue,
-                overlay_confidences_queue=overlay_confidences_queue,
-                auto_fire_boxes_queue=auto_fire_boxes_queue,
-            )
-        except Exception as exc:
-            import logging as _logging
-            _logging.getLogger(__name__).error("[WebControl] failed to start: %s", exc)
+        # Started on its own thread: importing fastapi/uvicorn/pydantic would otherwise delay the window.
+        def _start_web_control() -> None:
+            try:
+                from core import web_control_server
+                web_control_server.start(
+                    config,
+                    overlay_boxes_queue=overlay_boxes_queue,
+                    overlay_confidences_queue=overlay_confidences_queue,
+                    auto_fire_boxes_queue=auto_fire_boxes_queue,
+                )
+            except Exception as exc:
+                import logging as _logging
+                _logging.getLogger(__name__).error("[WebControl] failed to start: %s", exc)
+
+        threading.Thread(target=_start_web_control, name="web-control-start", daemon=True).start()
 
     # 建立並顯示新的狀態面板（根據配置決定是否顯示）
     status_panel = StatusPanel(config)
@@ -428,7 +447,9 @@ def main():
     from gui.fluent_app.window import AxiomWindow
     from core.config_manager import ConfigManager
     
+    _st.mark("window module imported")
     settings_window = AxiomWindow()
+    _st.mark("AxiomWindow built")
     
     # 注入配置實例給 GUI
     settings_window.setConfig(config)
@@ -437,11 +458,22 @@ def main():
     
     if settings_window:
         settings_window.show()
-    
+    _st.mark("settings window shown")
+
     # 啟動 AI 偵測線程（使用配置中的模型路徑）
+    # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the
+    # GUI thread before the event loop ran, so the window sat unpainted. start_ai_threads() is already
+    # called from Web Control's worker threads and guards itself with a lock, so it runs on its own thread.
     if config.model_path:
-        if not start_threads_callback(config.model_path):
-            logger.warning("AI 偵測線程啟動失敗，請檢查模型路徑")
+        def _start_ai_in_background() -> None:
+            try:
+                if not start_threads_callback(config.model_path):
+                    logger.warning("AI 偵測線程啟動失敗，請檢查模型路徑")
+            except Exception:
+                logger.exception("AI start-up failed")
+            _st.mark("AI threads started (background)")
+
+        threading.Thread(target=_start_ai_in_background, name="ai-start", daemon=True).start()
 
     def _shutdown() -> None:
         """Release everything the OS won't clean up for us, before exit.
@@ -487,6 +519,7 @@ def main():
     # are still usable here — unlike code after app.exec() returns, which
     # would run too late to stop anything cleanly.
     app.aboutToQuit.connect(_shutdown)
+    _st.mark("event loop starting")
 
     # 啟動 PyQt 應用程式事件循環，這會管理所有 PyQt 視窗
     sys.exit(app.exec())
