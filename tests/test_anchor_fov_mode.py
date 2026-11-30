@@ -411,3 +411,167 @@ def test_anchor_settings_are_aim_preset_eligible():
     from core.config_manager import _AIM_PRESET_FIELDS
     assert {"afov_source", "afov_lost_behavior", "afov_follow_speed"} <= set(_AIM_PRESET_FIELDS)
     assert "fov_center_x" not in _AIM_PRESET_FIELDS
+
+
+# ── crosshair-distance adaptive radius ───────────────────────────────────────
+def dcfg(**kw):
+    base = dict(afov_radius_mode="distance", afov_shrink_start=0.10, afov_expand_end=0.80,
+                fov_min_size_pct=25, fov_min_size_duration=0.5, fov_recovery_duration_ms=500)
+    base.update(kw)
+    return cfg(**base)
+
+
+def hold_target(c, s, x, y, frames=432, fps=144.0, start=T0):
+    b = box_at(x, y)
+    return run(c, s, seq(frames, lambda i, t: ([b], list(b))), fps, start)
+
+
+class TestDistanceScale:
+    def test_smoothstep_endpoints_and_monotonic(self):
+        f = lambda d: af.distance_scale(d, 0.10, 0.80, 0.25)       # noqa: E731
+        assert f(0.0) == pytest.approx(0.25) and f(0.10) == pytest.approx(0.25)
+        assert f(0.80) == pytest.approx(1.0) and f(5.0) == pytest.approx(1.0)
+        assert f(0.45) == pytest.approx(0.25 + 0.75 * 0.5)         # smoothstep midpoint
+        vals = [f(i / 100) for i in range(0, 120)]
+        assert all(b >= a - 1e-12 for a, b in zip(vals, vals[1:]))
+
+    def test_degenerate_span_is_a_step_not_a_crash(self):
+        assert af.distance_scale(0.5, 0.8, 0.8, 0.25) == 1.0
+
+    def test_move_towards_never_overshoots(self):
+        assert af.move_towards(0.5, 1.0, 0.2) == pytest.approx(0.7)
+        assert af.move_towards(0.5, 1.0, 9.0) == 1.0
+        assert af.move_towards(0.9, 0.3, 0.2) == pytest.approx(0.7)
+        assert af.move_towards(0.9, 0.3, 9.0) == 0.3
+
+
+class TestDistanceRadius:
+    def test_target_at_crosshair_gives_minimum_size(self):
+        c, s = dcfg(), new_state()
+        out = hold_target(c, s, 320, 320)
+        assert out[-1][2] == 50                       # 25 % of FOV width 200
+
+    def test_far_target_gives_full_size(self):
+        c, s = dcfg(), new_state()
+        out = hold_target(c, s, 520, 320)             # 200 px = 2.0 of half-width 100 > 0.8
+        assert out[-1][2] == 200
+
+    def test_radius_responds_to_distance_not_anchor_position(self):
+        """Same target, anchor shifted by a big offset: the radius is unchanged."""
+        a = hold_target(dcfg(), new_state(), 320, 320)[-1][2]
+        b = hold_target(dcfg(afov_offset_x=300, afov_offset_y=-200), new_state(), 320, 320)[-1][2]
+        assert a == b == 50
+
+    def test_manual_source_measures_the_real_target_not_the_offset(self):
+        c = dcfg(afov_source="manual", afov_offset_x=250, afov_offset_y=0)
+        s = new_state()
+        b = box_at(320, 320)
+        out = run(c, s, seq(432, lambda i, t: ([b], list(b))))
+        assert out[-1][2] == 50                       # target on the crosshair -> minimum, despite the 250 px manual point
+        assert out[-1][0] > 400                       # while the centre did move to the manual point
+
+    def test_manual_without_a_target_recovers_to_full_size(self):
+        c, s = dcfg(afov_source="manual"), new_state()
+        out = run(c, s, seq(432, lambda i, t: ([], None)))
+        assert out[-1][2] == 200
+
+    def test_tracker_source_uses_the_tracked_target(self):
+        c, s = dcfg(afov_source="tracker"), new_state()
+        b = box_at(320, 320)
+        out = run(c, s, seq(432, lambda i, t: ([b], list(b))), tracker_feed=True)
+        assert out[-1][2] == 50
+
+    @pytest.mark.parametrize("fps", [30.0, 60.0, 240.0])
+    def test_shrink_and_recovery_are_fps_independent(self, fps):
+        c, s = dcfg(fov_min_size_duration=1.0, fov_recovery_duration_ms=2000), new_state()
+        b_far = box_at(520, 320)
+        run(c, s, seq(int(fps * 2), lambda i, t: ([b_far], list(b_far))), fps)       # full size
+        b_near = box_at(320, 320)
+        half = run(c, s, seq(int(fps * 0.5), lambda i, t: ([b_near], list(b_near))), fps, start=T0 + 5)
+        # 0.5 s into a 1.0 s shrink the scale is about 1 - 0.5*0.75 -> width ~ 125
+        assert half[-1][2] == pytest.approx(125, abs=6)
+        full = run(c, s, seq(int(fps * 1.0), lambda i, t: ([b_near], list(b_near))), fps, start=T0 + 6)
+        assert full[-1][2] == 50
+        # recovery takes 2 s for the same span: after 1 s it is half way back
+        mid = run(c, s, seq(int(fps * 1.0), lambda i, t: ([b_far], list(b_far))), fps, start=T0 + 7)
+        assert mid[-1][2] == pytest.approx(125, abs=8)
+
+    def test_zero_durations_are_instant(self):
+        c, s = dcfg(fov_min_size_duration=0.0, fov_recovery_duration_ms=0), new_state()
+        b = box_at(320, 320)
+        out = run(c, s, seq(4, lambda i, t: ([b], list(b))))
+        assert out[-1][2] == 50
+        far = box_at(520, 320)
+        out = run(c, s, seq(3, lambda i, t: ([far], list(far))), start=T0 + 1)
+        assert out[-1][2] == 200
+
+    def test_shrinking_does_not_reexpand_the_radius(self):
+        """Distance is normalised by the configured FOV: a target at 0.3 stays at 0.3 as the FOV shrinks."""
+        c, s = dcfg(), new_state()
+        out = hold_target(c, s, 320 + 30, 320, frames=720)         # 30 px / 100 = 0.30 of the configured half width
+        widths = [o[2] for o in out[100:]]
+        assert all(b <= a for a, b in zip(widths, widths[1:]))      # monotone down to the target scale, no bounce
+        scale = af.distance_scale(0.30, 0.10, 0.80, 0.25)
+        assert out[-1][2] == pytest.approx(200 * scale, abs=2)
+
+    def test_deadband_ignores_tiny_jitter(self):
+        c, s = dcfg(fov_min_size_duration=0.0, fov_recovery_duration_ms=0), new_state()
+        widths = set()
+        for i in range(60):
+            x = 320 + 30 + (0.5 if i % 2 else -0.5)                # +-0.5 px = 0.01 normalised peak to peak < deadband
+            b = box_at(x, 320)
+            w = run(c, s, seq(1, lambda k, t: ([b], list(b))), start=T0 + i / 144.0)[-1][2]
+            if i >= 2:                                             # first frames: initial size, then the first reading
+                widths.add(w)
+        assert len(widths) == 1
+
+    def test_rectangular_fov_uses_an_elliptical_metric(self):
+        c = dcfg(fov_height=100)                                   # half 100 x 50
+        s = new_state()
+        out = hold_target(c, s, 320, 320 + 40)                     # 40 px vertical = 0.8 normalised -> full size
+        assert out[-1][2] == 200 and out[-1][3] == 100             # aspect kept
+
+    def test_lost_target_recovers_and_search_still_expands(self):
+        c, s = dcfg(afov_lost_behavior="search"), new_state()
+        hold_target(c, s, 320, 320)                                # tight
+        out = run(c, s, seq(576, lambda i, t: ([], None)), start=T0 + 4)
+        assert out[-1][2] > 200                                    # recovered and grew into the search headroom
+        c2, s2 = dcfg(afov_lost_behavior="hold"), new_state()
+        hold_target(c2, s2, 320, 320)
+        out2 = run(c2, s2, seq(576, lambda i, t: ([], None)), start=T0 + 4)
+        assert out2[-1][2] == 200                                  # hold: back to the configured size, no more
+
+    def test_minimum_never_goes_below_the_radius_floor(self):
+        c, s = dcfg(fov_size=100, fov_height=100, fov_min_size_pct=1), new_state()
+        out = hold_target(c, s, 320, 320)
+        assert out[-1][2] >= 2 * af.MIN_RADIUS_PX
+
+    def test_fixed_mode_is_the_original_behaviour(self):
+        c, s = dcfg(afov_radius_mode="fixed"), new_state()
+        out = hold_target(c, s, 320, 320)
+        assert out[-1][2] == 200
+        legacy = cfg()                                             # no afov_radius_mode at all (stub / old config)
+        assert hold_target(legacy, new_state(), 320, 320)[-1][2] == 200
+
+
+def test_radius_settings_defaults_persistence_and_validation():
+    from unittest.mock import patch
+    from core import config as cm
+    with patch.object(cm, "_get_screen_size", return_value=(1920, 1080)):
+        c = cm.Config()
+    assert (c.afov_radius_mode, c.afov_shrink_start, c.afov_expand_end) == ("distance", 0.10, 0.80)
+    assert cm._FIELD_MAP["afov_radius_mode"] == "aim.fov_anchor.radius.mode"
+    data = c.to_dict()
+    assert data["aim"]["fov_anchor"]["radius"] == {"mode": "distance", "shrink_start": 0.10, "expand_end": 0.80}
+    c.afov_radius_mode, c.afov_shrink_start, c.afov_expand_end = "bogus", 0.9, 0.5
+    cm.validate_config(c)
+    assert c.afov_radius_mode == "distance"
+    assert c.afov_expand_end >= c.afov_shrink_start + 0.05         # span repaired
+    d = cm.Config() if False else None                             # noqa: F841
+    from core.config_manager import _AIM_PRESET_FIELDS
+    assert {"afov_radius_mode", "afov_shrink_start", "afov_expand_end"} <= set(_AIM_PRESET_FIELDS)
+
+
+def test_still_exactly_five_fov_modes():
+    from core import fov_mode
+    assert len(fov_mode.MODES) == 5

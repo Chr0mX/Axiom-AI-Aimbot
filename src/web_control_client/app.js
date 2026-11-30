@@ -801,7 +801,7 @@
           updateUvcSubVisibility();
         }
         if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
-        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior")) updateAnchorFovVisibility();
+        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
         if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
         if (tab === "capture" && key === "hud_udp_enabled") updateWeaponDetectVisibility();
@@ -859,8 +859,18 @@
     var anchor = mode === "anchor";
     var src = val("afov_source", "detection");
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    ["anchor", "move", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
+    ["anchor", "move", "radius", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
     show("inf-afov-position-card", anchor && src !== "manual");
+    // Distance Adaptive: the start/end distances apply, and the shared shrink settings (minimum size
+    // and the two durations) are shown for Anchor too (inference_page.py does the same).
+    var dist = val("afov_radius_mode", "distance") === "distance";
+    show("inf-afov-shrinkstart-card", anchor && dist);
+    show("inf-afov-expandend-card", anchor && dist);
+    if (anchor && dist) {
+      show("inf-fov-min-size-card", true);
+      show("inf-fov-min-duration-card", true);
+      show("inf-fov-recovery-card", true);
+    }
   }
 
   // Mirrors inference_page.py's _updateAnchorVisibility(): Anchor Box Prediction shows only what is
@@ -2941,7 +2951,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "27") return;
+    if (cssVer !== "28") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

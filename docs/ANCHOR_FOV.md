@@ -73,10 +73,25 @@ A new anchor is always followed at the normal speed. The radius returns to its b
 
 ## Radius
 
-The size is the same **FOV Width / Height** every mode uses: radius = `fov_size / 2` (a 200 px FOV has radius
-100), floor 25 px, height keeps the configured `fov_height / fov_size` aspect. The search radius is only
-headroom to grow into; it never cuts the base size. The shape (rectangle or ellipse/circle) is still the
-existing *FOV Circle* setting.
+Position and radius are independent: the anchor decides **where** the FOV is, the radius decides **how big**.
+`afov_radius_mode` picks how:
+
+* **Distance Adaptive** (default) -- the radius follows how far the real tracked target is from the real
+  crosshair. Distance is the elliptical, normalised `d = hypot(dx / (fov_size/2), dy / (fov_height/2))`, always
+  against the *configured* FOV (never the shrunk one, so shrinking cannot raise `d` and re-expand the FOV).
+  `u = clamp((d - start) / (end - start), 0, 1)`, `s = u^2 (3 - 2u)`, `scale = min + (1 - min) * s`, with
+  `min = fov_min_size_pct / 100` (never below the 25 px radius floor) and the full configured size at 1.0.
+  The scale moves at a constant rate (`(1 - min) / T`) with `T = fov_min_size_duration` when shrinking and
+  `fov_recovery_duration_ms` when growing (0 = instant), so it is independent of the inference FPS. The
+  distance only updates when it has moved by the 0.02 deadband, which filters detector jitter. The target
+  measured is the real detection / tracker box centre -- with the Manual source the locked target, never the
+  manual offset point. With no target the radius recovers to the configured size; the `search` lost behaviour
+  can still grow past it into the search headroom.
+* **Fixed** -- the original behaviour: radius = `fov_size / 2` (floor 25 px), approached with a fixed time
+  constant, widened while searching. A config that has no `afov_radius_mode` behaves like this.
+
+Height keeps the configured `fov_height / fov_size` aspect, and the shape (rectangle or ellipse) is still the
+*FOV Circle* setting. The other four modes do not use any of this.
 
 ## Visualisation
 
@@ -90,8 +105,9 @@ Web ESP snapshot keys: `fov_center`, `afov` (both `null` in every other mode).
 ## Settings
 
 Stored under `aim.fov_anchor.*` (aim-preset eligible). Inference page -> FOV Mode -> **Anchor** reveals
-three groups (Anchor / Movement / Lost Anchor); the same in the Web Control Inference tab. Selecting Anchor
-hides the shrink-only cards.
+four groups (Anchor / Movement / Radius / Lost Anchor); the same in the Web Control Inference tab. With Radius
+Control = Distance Adaptive the shared FOV Min Size, Min Size Duration and (advanced) Recovery cards are shown
+for Anchor too and are the limits and speed of the radius.
 
 | Setting | Default | Range |
 |---|---|---|
@@ -100,6 +116,9 @@ hides the shrink-only cards.
 | `afov_offset_x/y` | 0 | -1000..1000 px |
 | `afov_follow_speed` | 12 /s | 0.5..100 |
 | `afov_lost_behavior` | hold | hold / return / search |
+| `afov_radius_mode` | distance | distance / fixed |
+| `afov_shrink_start` | 0.10 (10 %) | 0..2 -- distance below which the FOV stays at its minimum |
+| `afov_expand_end` | 0.80 (80 %) | start + 0.05..2 -- distance of full size |
 
 ## How it relates to the other settings
 

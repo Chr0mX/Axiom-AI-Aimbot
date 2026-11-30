@@ -19,9 +19,13 @@ Responsibilities are kept in separate, small pieces:
                              exponential follow, speed cap -- frame-rate
                              independent, no jumps; the smoothing and speed cap
                              are fixed values, only the follow speed is a setting)
-* radius                  -- :meth:`AnchorFovController._radius_target`
-                             (independent of the position; the FOV Width / 2,
-                             widened to ``SEARCH_RADIUS_PX`` while searching)
+* radius                  -- independent of the position. ``afov_radius_mode``:
+                             ``distance`` (default) -- the radius follows the real
+                             target's distance from the crosshair through a smoothstep
+                             (:func:`distance_scale`), rate-limited by the shared FOV
+                             shrink / recovery durations (:func:`move_towards`);
+                             ``fixed`` -- the FOV Width / 2 with a fixed time constant.
+                             Either way widened to ``SEARCH_RADIUS_PX`` while searching
 * lost-anchor handling    -- the ``hold`` / ``return`` / ``search`` branch in
                              :meth:`AnchorFovController.step`
 * visualisation           -- :func:`publish_anchor_fov` writes the controller's
@@ -60,6 +64,11 @@ MAX_SPEED_PX_S = 4000.0    # cap on how fast the FOV centre may move (never a ju
 LOST_DELAY_S = 0.15        # the anchor must be gone this long before the lost behaviour starts; was a slider
 SEARCH_RADIUS_PX = 300.0   # how far the FOV grows while searching for a lost anchor (never below its own size)
 _MIN_IOU = 0.10            # locked box <-> detection match
+RADIUS_MODES = ('distance', 'fixed')
+DISTANCE_DEADBAND = 0.02   # normalised crosshair distance must move this much before the radius responds
+DEFAULT_SHRINK_START = 0.10
+DEFAULT_EXPAND_END = 0.80
+_MIN_SPAN = 0.05           # Full Expansion Distance must exceed Shrink Start by at least this
 
 
 def anchor_fov_active(config) -> bool:
@@ -91,7 +100,9 @@ def _num(config, name: str, default: float) -> float:
 class AnchorFovParams:
     """Settings snapshot, refreshed in place each frame (no allocation)."""
     __slots__ = ('source', 'position', 'off_x', 'off_y', 'follow',
-                 'lost_mode', 'radius', 'min_radius', 'max_radius', 'aspect')
+                 'lost_mode', 'radius', 'min_radius', 'max_radius', 'aspect',
+                 'radius_mode', 'shrink_start', 'expand_end', 'min_scale', 'shrink_s', 'recover_s',
+                 'base_hw', 'base_hh')
 
     def __init__(self) -> None:
         for n in self.__slots__:
@@ -100,6 +111,10 @@ class AnchorFovParams:
         self.position = 'center'
         self.lost_mode = 'hold'
         self.aspect = 1.0
+        self.radius_mode = 'fixed'
+        self.shrink_start, self.expand_end = DEFAULT_SHRINK_START, DEFAULT_EXPAND_END
+        self.min_scale, self.shrink_s, self.recover_s = 1.0, 0.0, 0.0
+        self.base_hw = self.base_hh = 1.0
 
     def load(self, c) -> None:
         src = str(getattr(c, 'afov_source', 'detection'))
@@ -120,11 +135,46 @@ class AnchorFovParams:
         self.radius = base
         self.max_radius = clamp(SEARCH_RADIUS_PX, base, 4096.0)
         self.aspect = _aspect(c)
+        # Radius control. A config without the field (stubs, old tests) keeps the original behaviour.
+        rm = str(getattr(c, 'afov_radius_mode', 'fixed'))
+        self.radius_mode = rm if rm in RADIUS_MODES else 'fixed'
+        start = clamp(_num(c, 'afov_shrink_start', DEFAULT_SHRINK_START), 0.0, 4.0)
+        end = clamp(_num(c, 'afov_expand_end', DEFAULT_EXPAND_END), start + _MIN_SPAN, 4.0 + _MIN_SPAN)
+        self.shrink_start, self.expand_end = start, end
+        # Distances are normalised by the *configured* FOV (never the shrunk one), so shrinking can't
+        # raise the measured distance and re-expand the FOV.
+        self.base_hw = max(1.0, _num(c, 'fov_size', 2.0 * DEFAULT_RADIUS_PX) * 0.5)
+        self.base_hh = max(1.0, self.base_hw * self.aspect)
+        min_pct = clamp(_num(c, 'fov_min_size_pct', 25.0), 1.0, 100.0) / 100.0
+        self.min_scale = clamp(max(min_pct, rmin / base), 0.0, 1.0)      # never below the radius floor
+        self.shrink_s = clamp(_num(c, 'fov_min_size_duration', 0.5), 0.0, 30.0)
+        self.recover_s = clamp(_num(c, 'fov_recovery_duration_ms', 300.0), 0.0, 5000.0) / 1000.0
+
+
+# ── radius controller (pure helpers) ─────────────────────────────────────────
+
+def distance_scale(d: float, start: float, end: float, min_scale: float) -> float:
+    """Radius scale (``min_scale`` .. 1) for a normalised crosshair distance ``d``:
+    smoothstep from ``start`` (tightest) to ``end`` (full size)."""
+    span = end - start
+    u = 1.0 if span <= 0.0 else clamp((d - start) / span, 0.0, 1.0)
+    return min_scale + (1.0 - min_scale) * (u * u * (3.0 - 2.0 * u))
+
+
+def move_towards(current: float, target: float, step: float) -> float:
+    """``current`` moved at most ``step`` (>= 0) toward ``target`` without overshooting."""
+    if target > current:
+        return min(current + step, target)
+    return max(current - step, target)
 
 
 class AnchorSample:
-    """What the source resolution found this frame (one reused instance)."""
-    __slots__ = ('valid', 'x', 'y')
+    """What the source resolution found this frame (one reused instance).
+
+    ``x, y`` is the anchor point (position + offsets); ``tx, ty`` is the real tracked target's centre
+    (no position choice, no offsets) that the distance-adaptive radius measures, so manual offsets
+    never influence the radius."""
+    __slots__ = ('valid', 'x', 'y', 'has_target', 'tx', 'ty')
 
     def __init__(self) -> None:
         self.clear()
@@ -132,6 +182,8 @@ class AnchorSample:
     def clear(self) -> None:
         self.valid = False
         self.x = self.y = 0.0
+        self.has_target = False
+        self.tx = self.ty = 0.0
 
 
 # ── anchor position ──────────────────────────────────────────────────────────
@@ -190,6 +242,8 @@ def resolve_detection_anchor(s: AnchorSample, p: AnchorFovParams, boxes, locked_
         return
     s.valid = True
     s.x, s.y = x, y
+    s.has_target = True
+    s.tx, s.ty = (best[0] + best[2]) * 0.5, (best[1] + best[3]) * 0.5
 
 
 def resolve_tracker_anchor(s: AnchorSample, p: AnchorFovParams, tracker, now: float) -> None:
@@ -213,9 +267,12 @@ def resolve_tracker_anchor(s: AnchorSample, p: AnchorFovParams, tracker, now: fl
         return
     s.valid = True
     s.x, s.y = x, y
+    s.has_target = True
+    s.tx, s.ty = (lb[0] + lb[2]) * 0.5 + dx, (lb[1] + lb[3]) * 0.5 + dy
 
 
-def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, cross_y: float) -> None:
+def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, cross_y: float,
+                          locked_box=None, tracker=None) -> None:
     """Manual source: a fixed point given as the X/Y offset from the crosshair (the same
     offset pair the other sources add to their anchor point)."""
     s.clear()
@@ -223,6 +280,13 @@ def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, c
     if math.isfinite(x) and math.isfinite(y):
         s.valid = True
         s.x, s.y = x, y
+    # The radius still measures the real tracked target, never this manual point.
+    if locked_box is not None:
+        s.has_target = True
+        s.tx, s.ty = (locked_box[0] + locked_box[2]) * 0.5, (locked_box[1] + locked_box[3]) * 0.5
+    elif tracker is not None and getattr(tracker, 'locked', False) and tracker.last_center is not None:
+        s.has_target = True
+        s.tx, s.ty = float(tracker.last_center[0]), float(tracker.last_center[1])
 
 
 # ── the controller ───────────────────────────────────────────────────────────
@@ -230,7 +294,7 @@ def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, c
 class AnchorFovController:
     """Holds the FOV's actual centre/radius and moves them toward the anchor."""
     __slots__ = ('params', 'sample', 'initialised', 'cx', 'cy', 'sx', 'sy', 'radius',
-                 'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost')
+                 'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost', 'scale', 'dist')
 
     def __init__(self) -> None:
         self.params = AnchorFovParams()
@@ -247,6 +311,8 @@ class AnchorFovController:
         self.lost_since = 0.0
         self.phase = PH_FOLLOW
         self.lost = False
+        self.scale = 1.0               # distance-adaptive radius scale (1 = configured size)
+        self.dist = None               # normalised crosshair distance the radius currently responds to
 
     # -- helpers ------------------------------------------------------------
     @staticmethod
@@ -254,6 +320,30 @@ class AnchorFovController:
         """Independent of the position: the base radius, widened to the search radius while
         looking for a lost anchor."""
         return p.max_radius if searching else base_r
+
+    def _step_distance_radius(self, p: AnchorFovParams, s: AnchorSample, base_r: float,
+                              cross_x: float, cross_y: float, searching: bool, dt: float) -> None:
+        """Crosshair-distance radius: far target -> full size, near target -> ``min_scale``.
+
+        Position and radius are independent: the anchor moves the centre, this only looks at where
+        the real target is relative to the real crosshair.  No target (lost) recovers to the full
+        configured size; searching may grow past it (up to the search radius)."""
+        max_scale = max(1.0, p.max_radius / base_r) if searching else 1.0
+        if s.has_target:
+            d = math.hypot((s.tx - cross_x) / p.base_hw, (s.ty - cross_y) / p.base_hh)
+            if self.dist is None or abs(d - self.dist) >= DISTANCE_DEADBAND:    # jitter filter
+                self.dist = d
+            desired = distance_scale(self.dist, p.shrink_start, p.expand_end, p.min_scale)
+        else:
+            self.dist = None
+            desired = 1.0
+        desired = max(desired, max_scale) if searching else desired
+        span = max(1.0 - p.min_scale, 1e-6)
+        dur = p.shrink_s if desired < self.scale else p.recover_s       # shared FOV shrink / recovery timing
+        step = float('inf') if dur <= 0.0 else span / dur * dt
+        self.scale = move_towards(self.scale, desired, step)
+        self.scale = clamp(self.scale, p.min_scale, max(1.0, p.max_radius / base_r))
+        self.radius = base_r * self.scale
 
     # -- main step ----------------------------------------------------------
     def step(self, now: float, cross_x: float, cross_y: float, bounds) -> None:
@@ -318,9 +408,12 @@ class AnchorFovController:
                 dx, dy = dx * lim / step, dy * lim / step
             self.cx = clamp(self.cx + dx, l, r)
             self.cy = clamp(self.cy + dy, t, b)
-            # 3) size: the base radius (widened while searching)
-            rt = self._radius_target(p, base_r, searching)
-            self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
+            # 3) size
+            if p.radius_mode == 'distance':
+                self._step_distance_radius(p, s, base_r, cross_x, cross_y, searching, dt)
+            else:       # fixed: the base radius (widened while searching)
+                rt = self._radius_target(p, base_r, searching)
+                self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
         else:
             # first/stalled frame: keep the target consistent, move nothing
             self.sx, self.sy = clamp(self.sx, l, r), clamp(self.sy, t, b)
@@ -355,7 +448,8 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
     if p.source == 'tracker':
         resolve_tracker_anchor(s, p, getattr(state, 'tracker', None), now)
     elif p.source == 'manual':
-        resolve_manual_anchor(s, p, float(cross_x), float(cross_y))
+        resolve_manual_anchor(s, p, float(cross_x), float(cross_y),
+                              getattr(state, 'locked_box', None), getattr(state, 'tracker', None))
     else:
         resolve_detection_anchor(s, p, boxes, getattr(state, 'locked_box', None),
                                  getattr(state, 'tracker', None), now, fcx, fcy, hw, hh)
