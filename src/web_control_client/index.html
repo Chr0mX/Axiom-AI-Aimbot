@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=27">
+  <link rel="stylesheet" href="styles.css?v=28">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -747,6 +747,44 @@
               <div class="field-control">
                 <input type="number" id="inf-afov_follow_speed" data-key="afov_follow_speed" data-type="number" min="1" max="100" step="0.5">
                 <span class="field-slider-value">/s</span>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module hidden" id="inf-afov-sec-radius">
+          <div class="field-group-title">Anchor FOV: Radius</div>
+          <div class="field-group">
+            <div class="field-card" id="inf-afov-radiusmode-card">
+              <div class="field-info">
+                <div class="field-title">Radius Control</div>
+                <div class="field-desc">Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: always the FOV Width.</div>
+              </div>
+              <div class="field-control">
+                <select id="inf-afov_radius_mode" data-key="afov_radius_mode" data-type="choice">
+                  <option value="distance">Distance Adaptive</option>
+                  <option value="fixed">Fixed</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-afov-shrinkstart-card">
+              <div class="field-info">
+                <div class="field-title">Shrink Start Distance</div>
+                <div class="field-desc">Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-afov_shrink_start" data-key="afov_shrink_start" data-type="number" min="0" max="200" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="inf-afov-expandend-card">
+              <div class="field-info">
+                <div class="field-title">Full Expansion Distance</div>
+                <div class="field-desc">Target distance from the crosshair at which the FOV is back at its full configured size.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-afov_expand_end" data-key="afov_expand_end" data-type="number" min="5" max="200" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
           </div>
@@ -2725,6 +2763,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=27"></script>
+  <script src="app.js?v=28"></script>
 </body>
 </html>

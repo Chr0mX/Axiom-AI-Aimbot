@@ -1,6 +1,6 @@
 <div align="center">
 
-![Version](https://img.shields.io/badge/Version-6.3-green.svg)
+![Version](https://img.shields.io/badge/Version-6.4-green.svg)
 ![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)
 ![License](https://img.shields.io/badge/License-PolyForm--Noncommercial%201.0.0-blueviolet.svg)
 ![GitHub last commit](https://img.shields.io/github/last-commit/Chr0mX/Axiom-AI-Aimbot)
@@ -12,8 +12,9 @@
 ## <a href="https://discord.gg/DpcqaQEj5b">Discord (Support)</a>
 
 <p>
-  <img src="./guidemo.gif" alt="Demo GIF" width="720">
+  <img src="./docs/images/ui-glass-aim.png" alt="Axiom's glass interface: floating pill navigation, translucent setting cards and the quick-preset pill" width="860">
 </p>
+<sub>Offscreen render of the default glass interface (Windows acrylic and fonts look slightly different on a real desktop).</sub>
 
 <p><strong>If this project helps you, please give us a ⭐ Star!</strong></p>
 
@@ -46,7 +47,9 @@ Found a feature in the code that isn't listed above? Let us know rather than ass
   - PID controller with separate X/Y axis tuning; an **Unsafe Mode** toggle re-maps the reaction-speed (Kp) sliders from the default safe 0–0.5 range up to a full 0–1.0 for users who want to push past the normally-capped travel.
   - Customizable FOV with independent width/height (so it can be a rectangle, not just a square) and an optional circle/ellipse shape, plus an independent detection range.
   - **Reduce FOV on Active Target** — once a target is locked the FOV shrinks gradually to a set percentage, so another target near the edge can't steal the lock. Three shrink modes: **Fixed** (always the set percentage), **Adaptive** (tightens while the target is steady, confident and central; opens when it nears the edge) and **Dynamic** (reacts to the target's speed, direction changes and detection stability), with an expansion delay, a recovery time and an optional lock-retention zone.
-  - **Anchor FOV** — a fourth FOV mode where the FOV *moves*: its centre follows an anchor (the selected detection, the tracker, or a manual point; box centre / top / bottom plus an X/Y offset) with adjustable smoothing and speed limit, optional look-ahead, and a Hold / Return to Centre / Search behaviour when the anchor is lost. Its size is the FOV Width/Height, or - with **Fit FOV to Target Box While Aiming** - the padded box of the locked target while aim is active (released again when aim is not). See [docs/ANCHOR_FOV.md](docs/ANCHOR_FOV.md).
+  - **Anchor FOV** — a fifth FOV mode (next to Off, Fixed, Adaptive and Dynamic) where the FOV *moves*: its centre follows an anchor (the selected detection, the tracker, or a manual point; box centre / top / bottom plus an X/Y offset) with adjustable smoothing and speed limit, optional look-ahead, and a Hold / Return to Centre / Search behaviour when the anchor is lost. Its size is the FOV Width/Height, or - with **Fit FOV to Target Box While Aiming** - the padded box of the locked target while aim is active (released again when aim is not). **Radius Control: Distance Adaptive** (default) keeps the FOV tight while the target is near your crosshair and widens it smoothly as the target moves away (a smoothstep between **Shrink Start Distance** and **Full Expansion Distance**, measured against your configured FOV so it can't oscillate), using the shared FOV Min Size, Shrink Duration and Recovery settings for its limits and speed; **Fixed** keeps the old always-FOV-Width behaviour. See [docs/ANCHOR_FOV.md](docs/ANCHOR_FOV.md).
+
+<p><img src="./docs/images/ui-anchor-fov-radius.png" alt="Inference page in Anchor FOV mode with the Radius group" width="760"></p>
   - **Target class filter** — pick which model classes count as targets (e.g. enemies only on a model that also detects teammates).
   - **Aim Start Delay** — wait a set number of milliseconds after aim engages before moving.
   - Single-target mode for focusing on the nearest threat.
@@ -115,7 +118,13 @@ Found a feature in the code that isn't listed above? Let us know rather than ass
   - Presets and configs as a card list (the loaded one is marked), plus five Quick Preset shortcut slots in the sidebar.
   - Sidebar GPU tiles (temperature, load, VRAM, fan, clocks, power) when GPU Monitoring is on; Model Info shows the precision actually running (e.g. FP16 · TensorRT) and any selected-but-pending change.
   - **LAN Speed Test** and Test Connection on the Other tab: ping/jitter (with how long Axiom itself spent per request), download, upload, and — when capture is UDP — frame interval, jitter, loss and reordering of the live UDP stream.
-  - Two looks to choose from on its Other tab: **Studio** (default, uses the full window width) and **Instrument** (dense).
+  - Two looks to choose from on its Other tab: **Studio** (default, uses the full window width) and **Instrument** (dense). Studio follows the desktop app's glass design: floating pill tabs (a bottom bar on phones), light/dark theme, an accent colour and an animations switch, all remembered per browser.
+  - **Installable app (PWA)**: add it to your home screen or desktop from the Other tab. Install, the offline page and the service worker need a secure context (`https://` or `http://localhost`); over a plain `http://<LAN-ip>` address the page works as before without them. Settings and status are never cached. On iPhone Safari the page is an app shell (only an inner area scrolls) so the status-bar strip stays solid instead of showing content through it.
+
+<p>
+  <img src="./docs/images/web-control-desktop.png" alt="Web Control on a desktop browser" width="560">
+  <img src="./docs/images/web-control-phone.png" alt="Web Control on a phone" width="180">
+</p>
 
 - **Status Panel GPU Monitoring** (optional, NVIDIA)
   - Temperature, load, VRAM, fan, clocks and power on the in-game status panel, each switchable. Needs an NVIDIA GPU and driver; the NVML bindings (`nvidia-ml-py`) are bundled.
@@ -126,10 +135,18 @@ Found a feature in the code that isn't listed above? Let us know rather than ass
   - **Presets** hold only the Aim tab's settings (aim, tracking, humanization); **Configs** are full snapshots of every setting. Both live on the Configs tab.
   - Loading either shows a summary of exactly what it will change first, instead of silently overwriting your current settings. The status panel shows which one is loaded.
 
-- **Modern Fluent Design UI**
-  - Built with PyQt6 + QFluentWidgets for a native Windows 11 look.
-  - Acrylic (frosted glass) window effect with configurable transparency.
-  - Dark / Light theme toggle.
+- **Glass interface (default) and Classic**
+  - Built with PyQt6 + QFluentWidgets. A floating **pill navigation** with a sliding accent highlight sits in the title row (or dock it as a vertical rail on the left; drag it or use Visuals → Appearance), with a bottom **status pill** showing CPU load, five **quick preset slots** (assign by right-clicking a preset on the Configs tab) and the loaded preset.
+  - Translucent setting cards with value badges, gradient sliders and large switches; pages use two columns on a wide window and one on a narrow one; theme and accent changes cross-fade.
+  - Choose any **accent colour** and turn **UI animations** off in Visuals → Appearance. Acrylic (frosted glass) window effect with configurable transparency; Dark / Light theme toggle.
+  - **Classic**: prefer the earlier look (left navigation, stock cards, one column)? Visuals → Appearance → **Interface Style** → Classic. The choice is read at start-up, so Axiom restarts to apply it (cancel the countdown to apply it on the next launch). Classic ignores the accent colour, animation and dock settings.
+
+<p>
+  <img src="./docs/images/ui-glass-left-dock.png" alt="Glass interface with the navigation docked on the left" width="420">
+  <img src="./docs/images/ui-classic-aim.png" alt="The Classic interface style" width="420">
+</p>
+
+- **Other interface features**
   - Chroma visuals — cycling hue box colors for ESP-style overlays, plus named box-color theme presets.
   - First-run Setup Wizard for quick configuration.
   - Detailed Other page for debugging device/provider state.
@@ -314,7 +331,7 @@ Use these logs to verify which provider actually ended up active, or whether run
 2. **Configure Settings**
    - **Model Tab** — Select your ONNX model (searchable dropdown, with a cached-TensorRT-engine badge per entry), pick the inference backend (Auto / DirectML / TensorRT / CPU) and precision, view model info and notes, and pick the game profile and HUD model for weapon detection.
    - **Capture Tab** — Choose and configure your screen capture backend (dxcam / MSS / UVC / NDI / UDP), Capture FPS Limit, HUD UDP Stream; live preview panel.
-   - **Inference Tab** — FOV size and shape, FOV shrinking (Fixed / Adaptive / Dynamic / Anchor), lock retention, Anchor Box Prediction, detection range, detection sensitivity and the other detection settings, and performance tuning.
+   - **Inference Tab** — FOV size and shape, FOV mode (Off / Fixed / Adaptive / Dynamic / Anchor, with Anchor's distance-adaptive radius), lock retention, Anchor Box Prediction, detection range, detection sensitivity and the other detection settings, and performance tuning.
    - **Aim Tab** — Mouse method, FOV, PID tuning, Aim Lead (Velocity / EMA / Rolling / Anchor, Kalman), smoothing, aim-point fine-tune, Humanization, Y-axis recoil suppression, sticky lock with all its timing (persistence, lost-target timeout, minimum lock, switch threshold, reacquisition radius, tracking confidence), Anchor Estimator, target priority; Arduino and Xbox 360 controller setup.
    - **Trigger Tab** — Configure auto-fire delay, interval, and target priority.
    - **Keys & HW Tab** — Hotkeys for aim, toggle and auto-fire (with a warning if a rebind creates a genuinely confusing conflict), plus MAKCU connection and MAKCU button settings.
@@ -356,7 +373,10 @@ Axiom/
 ├── docs/
 │   ├── MAKCU_Native_API.md       # MAKCU serial wire-protocol reference
 │   ├── ANCHOR_PREDICTION.md      # Anchor Prediction: algorithm, FOV interaction, measured results
-│   └── ANCHOR_FOV.md             # Anchor FOV mode: design, settings, limitations
+│   ├── ANCHOR_FOV.md             # Anchor FOV mode: design, settings, radius control, limitations
+│   ├── UI_REDESIGN.md            # Glass interface + Classic switch + Web Control PWA: design, testing, limits
+│   ├── images/                   # Screenshots used by this README
+│   └── ui_redesign/              # Before/after screenshots for UI_REDESIGN.md
 ├── Model/                        # ONNX detection model files
 ├── Model_Hud/                    # Beta: YOLO weapon/attachment HUD detector models
 ├── trt_cache/                    # Built TensorRT engines (auto-created)
@@ -380,6 +400,9 @@ Axiom/
 │   │   ├── anchor_prediction.py  # Anchor Prediction: predicted target box (feeds the Adaptive/Dynamic FOV and the Anchor aim-lead method)
 │   │   ├── anchor_fov.py         # Anchor FOV mode: FOV centre follows an anchor, independent radius
 │   │   ├── box_style.py          # Box / line thickness rules shared by the overlays
+│   │   ├── ui_style.py           # Interface look (glass / classic), chosen once at start-up
+│   │   ├── ui_accent.py / ui_motion.py / ui_layout.py / ui_status.py  # Pure UI rules: accent palette, animation timing, column layout, status pill
+│   │   ├── pwa_assets.py         # Static-file headers for the installable Web Control page
 │   │   ├── auto_fire.py          # Triggerbot logic
 │   │   ├── config.py             # Config class + _FIELD_MAP (schema v3)
 │   │   ├── paths.py              # Where user files live (user/) + one-time move from the root
@@ -412,7 +435,7 @@ Axiom/
 │   │   ├── convert_to_engine.py  # ONNX → TensorRT engine builder
 │   │   ├── logging_config.py     # Logging setup
 │   │   ├── updater.py            # Auto-update checker
-│   ├── web_control_client/        # Web Control page (index.html / app.js / styles.css)
+│   ├── web_control_client/        # Web Control page (index.html / app.js / styles.css, manifest.webmanifest, sw.js, offline.html, icons/)
 │   ├── web_overlay/               # Web ESP static client (served to the browser)
 │   │   ├── index.html
 │   │   ├── app.js
@@ -422,12 +445,13 @@ Axiom/
 │   │   ├── status_panel.py       # In-game status panel
 │   │   ├── disclaimer_dialog.py  # First-run disclaimer prompt
 │   │   └── fluent_app/           # Fluent Design main window & pages
-│   │       ├── window.py         # AxiomWindow: navigation, acrylic, preview panel
+│   │       ├── window.py         # AxiomWindow: floating nav, status pill, backdrop, preview panel
+│   │       ├── window_classic.py # The Classic window chrome (left navigation, bottom items)
 │   │       ├── base_page.py      # Shared scrollable-page base class
 │   │       ├── setup_wizard.py   # First-run Welcome/Language/Theme/Performance wizard
 │   │       ├── theme_colors.py   # Centralized light/dark color tokens
 │   │       ├── language_manager.py # Qt-signal wrapper around core's language manager
-│   │       ├── components/       # Shared widgets (sliders, capture preview panel)
+│   │       ├── components/       # Shared widgets: glass cards/sliders, ui_kit (widget classes per style), floating_nav, status_pill, capture preview
 │   │       └── pages/            # One file per settings page
 │   │           ├── aim_page.py       # Mouse method, aim parameters, Humanization, Arduino/Xbox
 │   │           ├── capture_page.py   # Capture backend selection
@@ -456,7 +480,7 @@ Axiom/
 │       ├── key_utils.py          # Key code helpers
 │       └── vk_codes.py           # Virtual key code table
 ├── requirements-dev.txt          # Test / lint / type-check tools (not needed to run Axiom)
-├── tools/                        # Standalone dev tools (OBS filter inspector, UDP benchmark, Anchor benchmark, MAKCU debug REPLs)
+├── tools/                        # Standalone dev tools (offscreen UI render/stress tool, OBS filter inspector, UDP benchmark, Anchor benchmark, MAKCU debug REPLs)
 └── tests/                        # Pytest test suite (see CLAUDE.md for sandbox-testability notes)
     ├── conftest.py               # Adds src/ to sys.path
     ├── test_config.py
