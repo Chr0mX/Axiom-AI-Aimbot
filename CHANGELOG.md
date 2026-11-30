@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Everything merged since the 6.3 release. `src/version.py` still says 6.3; bump it to publish.
+## [6.4] – 2026-11-30
 
 - **Anchor FOV: crosshair-distance adaptive radius.** New **Radius Control** (Inference page → Anchor FOV: Radius; Web Control Inference tab): **Distance Adaptive** (default) sizes the FOV from the real target's distance to the crosshair — tight when near, widening through a smoothstep between **Shrink Start Distance** (10 %) and **Full Expansion Distance** (80 %), normalised by the configured FOV so shrinking can't re-expand it, with a small jitter deadband; the shared FOV Min Size, Shrink Duration and Recovery Duration set its limits and FPS-independent speed. **Fixed** is the previous behaviour (a config without the new fields behaves as Fixed). The Manual source measures the locked target, never the offset point; a lost target recovers to full size. New settings `afov_radius_mode`, `afov_shrink_start`, `afov_expand_end` (aim-preset eligible). See `docs/ANCHOR_FOV.md`.
 - **Web Control app shell for iOS Safari**: the page no longer scrolls as a document; one inner area scrolls, so Safari's translucent status bar and toolbar show a solid colour instead of content bleeding through. Studio's body now carries a solid background colour and the `theme-color` meta follows the active look. Asset version 28.
