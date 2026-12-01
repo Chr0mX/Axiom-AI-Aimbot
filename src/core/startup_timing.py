@@ -13,6 +13,13 @@ _T0 = time.perf_counter()
 _last = _T0
 _enabled = os.environ.get("AXIOM_STARTUP_TIMING", "1") != "0"
 _log = logging.getLogger("startup")
+_listener = None
+
+
+def set_listener(fn) -> None:
+    """Call ``fn(label)`` on every mark (used to drive the start-up splash text)."""
+    global _listener
+    _listener = fn
 
 
 def mark(label: str) -> float:
@@ -22,4 +29,9 @@ def mark(label: str) -> float:
     if _enabled:
         _log.info("[Startup] %-32s +%6.0f ms  (total %6.0f ms)", label, (now - _last) * 1000.0, (now - _T0) * 1000.0)
     _last = now
+    if _listener is not None:
+        try:
+            _listener(label)
+        except Exception:      # noqa: BLE001 - cosmetic
+            pass
     return (now - _T0) * 1000.0

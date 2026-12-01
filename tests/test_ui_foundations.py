@@ -265,3 +265,25 @@ class TestStatusPillLogic:
     def test_clear_name(self):
         from core import ui_status as s
         assert s.clear_name(["A", "B", "A"], "A") == ["", "B", "", "", ""]
+
+
+class TestSplash:
+    def test_stage_text_and_unknown_stage(self):
+        from gui import splash
+        assert splash.status_for("AxiomWindow built") == "Almost ready…"
+        assert splash.status_for("some other stage") == ""
+
+    def test_env_switch(self, monkeypatch):
+        from gui import splash
+        monkeypatch.setenv("AXIOM_NO_SPLASH", "1")
+        assert not splash.enabled()
+        monkeypatch.delenv("AXIOM_NO_SPLASH")
+        assert splash.enabled()
+
+    def test_timing_listener_receives_labels(self):
+        from core import startup_timing as st
+        seen = []
+        st.set_listener(seen.append)
+        st.mark("x")
+        st.set_listener(None)
+        assert seen == ["x"]

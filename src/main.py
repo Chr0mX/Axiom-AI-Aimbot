@@ -109,6 +109,22 @@ from version import __version__
 logger = setup_logging("INFO")
 from core import startup_timing as _st
 _st.mark("logging ready")
+
+# Show a splash as early as possible (Qt only; before onnxruntime and the first-party imports) so the user
+# sees the app is starting. AXIOM_NO_SPLASH=1 turns it off (e.g. if Qt-before-ORT DLL order ever matters).
+_splash = None
+try:
+    from gui import splash as _splash_mod
+    if _splash_mod.enabled():
+        from PyQt6.QtWidgets import QApplication as _QApp
+        from PyQt6.QtCore import Qt as _Qt
+        _QApp.setAttribute(_Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
+        _qt_app = _QApp(sys.argv)
+        _splash = _splash_mod.Splash(__version__, os.path.join(src_dir, "gui", "logo.png"))
+        _st.set_listener(lambda label: _splash.set_status(_splash_mod.status_for(label)))
+except Exception as _exc:          # the splash is cosmetic: never block start-up
+    _splash = None
+    print(f"[Startup] splash unavailable: {_exc}")
 logger.info(f"Axiom v{__version__} Starting...")
 
 # 獲取項目根目錄（src 的父目錄）
@@ -367,15 +383,18 @@ def main():
     from PyQt6.QtWidgets import QApplication
     from PyQt6.QtCore import Qt
 
-    # 必須在 QApplication 建立前設定屬性
-    QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
-
-    # 在主線程中創建 QApplication
-    app = QApplication(sys.argv)
+    # The splash path (module top) may already have created the QApplication.
+    app = QApplication.instance()
+    if app is None:
+        # 必須在 QApplication 建立前設定屬性
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
+        app = QApplication(sys.argv)
     _st.mark("QApplication created")
     
     # 檢查免責聲明同意狀態
     if not config.disclaimer_agreed:
+        if _splash is not None:
+            _splash.hide()
         disclaimer = DisclaimerDialog()
         if disclaimer.exec() == 1:  # 1 = Accepted
             config.disclaimer_agreed = True
@@ -386,6 +405,8 @@ def main():
     # ── 首次啟動設置精靈 ──────────────────────────────
     if not config.first_run_complete:
         from gui.fluent_app.setup_wizard import SetupWizard
+        if _splash is not None:
+            _splash.hide()
         wizard = SetupWizard(config)
         wizard.exec()
         # 無論完成或跳過，都套用主題並標記完成
@@ -459,6 +480,9 @@ def main():
     if settings_window:
         settings_window.show()
     _st.mark("settings window shown")
+    if _splash is not None:
+        _st.set_listener(None)
+        _splash.finish(settings_window)
 
     # 啟動 AI 偵測線程（使用配置中的模型路徑）
     # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the
