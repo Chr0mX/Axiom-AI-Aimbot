@@ -110,21 +110,6 @@ logger = setup_logging("INFO")
 from core import startup_timing as _st
 _st.mark("logging ready")
 
-# Show a splash as early as possible (Qt only; before onnxruntime and the first-party imports) so the user
-# sees the app is starting. AXIOM_NO_SPLASH=1 turns it off (e.g. if Qt-before-ORT DLL order ever matters).
-_splash = None
-try:
-    from gui import splash as _splash_mod
-    if _splash_mod.enabled():
-        from PyQt6.QtWidgets import QApplication as _QApp
-        from PyQt6.QtCore import Qt as _Qt
-        _QApp.setAttribute(_Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
-        _qt_app = _QApp(sys.argv)
-        _splash = _splash_mod.Splash(__version__, os.path.join(src_dir, "gui", "logo.png"))
-        _st.set_listener(lambda label: _splash.set_status(_splash_mod.status_for(label)))
-except Exception as _exc:          # the splash is cosmetic: never block start-up
-    _splash = None
-    print(f"[Startup] splash unavailable: {_exc}")
 logger.info(f"Axiom v{__version__} Starting...")
 
 # 獲取項目根目錄（src 的父目錄）
@@ -285,6 +270,23 @@ if sys.platform == "win32":
                 _maybe_add_dll_dir(candidate)
 
 _st.mark("nvidia DLL dirs registered")
+
+# Splash: Qt must come up AFTER onnxruntime and the CUDA/TensorRT DLL registration (loading Qt first made
+# onnxruntime's DLL initialisation fail on some machines), but before the first-party imports, config and
+# window construction. AXIOM_NO_SPLASH=1 turns it off.
+_splash = None
+try:
+    from gui import splash as _splash_mod
+    if _splash_mod.enabled():
+        from PyQt6.QtWidgets import QApplication as _QApp
+        from PyQt6.QtCore import Qt as _Qt
+        _QApp.setAttribute(_Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
+        _qt_app = _QApp(sys.argv)
+        _splash = _splash_mod.Splash(__version__, os.path.join(src_dir, "gui", "logo.png"))
+        _st.set_listener(lambda label: _splash.set_status(_splash_mod.status_for(label)))
+except Exception as _exc:          # the splash is cosmetic: never block start-up
+    _splash = None
+    print(f"[Startup] splash unavailable: {_exc}")
 # 從我們自己建立的模組中導入
 from core.config import Config, load_config, save_config
 from win_utils import check_and_request_admin, test_ddxoft_functions, ensure_ddxoft_ready
