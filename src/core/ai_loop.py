@@ -439,6 +439,7 @@ def ai_logic_loop(
     def _is_active() -> bool:
         return config.Running and _active_loop_token is loop_token
 
+    _ps.install_gc_hook()   # GC pauses show up as the 'gc' pipeline stage
     input_name = model.get_inputs()[0].name
     is_end2end = detect_end2end_output(model)
     logger.info("[AI Loop] Model output format: %s", "end-to-end [N, 6]" if is_end2end else "raw grid")
@@ -1039,8 +1040,12 @@ def ai_logic_loop(
                             iob.bind_cpu_input(input_name, input_tensor)
                             for out in model.get_outputs():
                                 iob.bind_output(out.name)
+                            _t_run0 = time.perf_counter()
                             model.run_with_iobinding(iob)
+                            _t_run1 = time.perf_counter()
                             outputs = iob.copy_outputs_to_cpu()
+                            _ps.add('infer_run', _t_run1 - _t_run0)
+                            _ps.add('infer_copy', time.perf_counter() - _t_run1)
                         except Exception:
                             _io_binding[0] = None
                             outputs = model.run(None, {input_name: input_tensor})

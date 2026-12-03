@@ -19,7 +19,9 @@ from array import array
 from typing import Dict, List, Optional
 
 STAGES = ("udp_assembly", "jpeg_decode", "grab", "preprocess", "queue_wait", "infer",
-          "postprocess", "nms", "aim", "loop_period", "frame_age")
+          "infer_run", "infer_copy", "postprocess", "nms", "aim", "gc", "loop_period", "frame_age")
+# Sub-stages / stall sources are not extra 'work' on top of their parent stage.
+_NOT_WORK = ("loop_period", "frame_age", "queue_wait", "infer_run", "infer_copy", "gc")
 RING_SIZE = 256
 STALE_AFTER_S = 3.0
 
@@ -95,7 +97,7 @@ def summarize_values(values_s: List[float]) -> dict:
             "p95": percentile(v, 0.95) * ms, "p99": percentile(v, 0.99) * ms, "max": v[-1] * ms}
 
 
-def slowest(summary: Dict[str, dict], skip=("loop_period", "frame_age", "queue_wait")) -> Optional[str]:
+def slowest(summary: Dict[str, dict], skip=_NOT_WORK) -> Optional[str]:
     """The stage with the largest p95 among the work stages (waiting/period/age are not 'work')."""
     best, best_v = None, -1.0
     for name, s in summary.items():
@@ -127,6 +129,25 @@ STATS = StageStats()
 
 def add(stage: str, seconds: float) -> None:
     STATS.add(stage, seconds)
+
+
+_gc_t0 = [0.0]
+
+
+def _gc_callback(phase: str, info: dict) -> None:
+    # Runs on whichever thread triggers the collection (a rare, lossy multi-writer: fine for a diagnostic).
+    if phase == "start":
+        _gc_t0[0] = now()
+    elif _gc_t0[0]:
+        STATS.add("gc", now() - _gc_t0[0])
+        _gc_t0[0] = 0.0
+
+
+def install_gc_hook() -> None:
+    """Record every garbage-collection pause as the ``gc`` stage (idempotent)."""
+    import gc
+    if _gc_callback not in gc.callbacks:
+        gc.callbacks.append(_gc_callback)
 
 
 def publish(config, force: bool = False) -> None:

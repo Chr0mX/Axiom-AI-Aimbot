@@ -101,3 +101,19 @@ def test_log_line_format(caplog):
     with caplog.at_level(logging.INFO, logger="pipeline"):
         ps._log_line({"infer": {"n": 5, "p50": 4.0, "p95": 6.5}, "nms": {"n": 0, "p50": 0, "p95": 0}})
     assert "[Pipeline]" in caplog.text and "infer 4.0/6.5" in caplog.text and "nms" not in caplog.text
+
+
+def test_gc_hook_records_pause_and_stages_ordered():
+    import gc
+    from core import pipeline_stats as ps
+    ps.STATS.reset()
+    ps.install_gc_hook()
+    ps.install_gc_hook()                       # idempotent
+    assert gc.callbacks.count(ps._gc_callback) == 1
+    gc.collect()
+    try:
+        assert ps.STATS.summarize()["gc"]["n"] >= 1
+    finally:
+        gc.callbacks.remove(ps._gc_callback)
+    assert ps.STAGES.index("infer_run") == ps.STAGES.index("infer") + 1
+    assert ps.slowest({"gc": {"p95": 99.0}, "infer_run": {"p95": 50.0}, "infer": {"p95": 5.0}}) == "infer"
