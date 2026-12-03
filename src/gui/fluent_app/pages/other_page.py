@@ -77,6 +77,21 @@ class OtherPage(BasePage):
         self.threadPriorityCard.hBoxLayout.addWidget(self.threadPriorityCombo, 0, Qt.AlignmentFlag.AlignRight)
         self.threadPriorityCard.hBoxLayout.addSpacing(16)
 
+        # Pipeline timing (core/pipeline_stats.py): live per-stage numbers + a copyable report to share.
+        self.pipelineCard = SettingCard(
+            FluentIcon.SPEED_HIGH,
+            t("pipeline_timing", "Pipeline Timing"),
+            t("pipeline_timing_desc", "Where each frame's time goes while detection runs."),
+            self.perfGroup
+        )
+        self.pipelineCopyBtn = PushButton(t("pipeline_copy", "Copy report"))
+        self.pipelineCard.hBoxLayout.addWidget(self.pipelineCopyBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.pipelineCard.hBoxLayout.addSpacing(16)
+        self.pipelineCopyBtn.clicked.connect(self._onCopyPipelineReport)
+        self._pipelineTimer = QTimer(self)
+        self._pipelineTimer.timeout.connect(self._refreshPipelineText)
+        self._pipelineTimer.start(1000)
+
         # === 程式控制 ===
         self.programGroup = SettingCardGroup(t("program_control"), self.scrollWidget)
 
@@ -284,6 +299,7 @@ class OtherPage(BasePage):
 
         # Performance
         self.perfGroup.addSettingCard(self.threadPriorityCard)
+        self.perfGroup.addSettingCard(self.pipelineCard)
         self.addContent(self.perfGroup)
 
         # 程式控制
@@ -812,6 +828,39 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         if os.path.exists(icon_path):
             self.discordOriginalBtn.setIcon(QIcon(icon_path))
 
+    def _pipelineSummary(self):
+        from core import pipeline_stats as _ps
+        cfg = getattr(self, "_config", None)
+        return _ps.fresh(cfg) if cfg is not None else {}
+
+    def _refreshPipelineText(self):
+        """1 s timer; only does work while this page is visible."""
+        if not self.isVisible():
+            return
+        from core import pipeline_stats as _ps
+        summ = self._pipelineSummary()
+        base = t("pipeline_timing_desc", "Where each frame's time goes while detection runs.")
+        if not summ:
+            self.pipelineCard.contentLabel.setText(base + "  " + t("pipeline_no_data", "No data yet."))
+            return
+        parts = [f"{k} {summ[k]['p50']:.1f}/{summ[k]['p95']:.1f}" for k in _ps.STAGES if k in summ and k not in ("loop_period", "frame_age")]
+        sl = _ps.slowest(summ)
+        self.pipelineCard.contentLabel.setText(base + " p50/p95 ms: " + ", ".join(parts) + (f". Slowest: {sl}" if sl else ""))
+
+    def _onCopyPipelineReport(self):
+        from core import pipeline_stats as _ps
+        cfg = getattr(self, "_config", None)
+        summ = self._pipelineSummary()
+        ctx = {}
+        if cfg is not None:
+            ctx = {"version": __version__, "capture": getattr(cfg, "screenshot_method", ""),
+                   "provider": getattr(cfg, "current_provider", ""), "model": os.path.basename(str(getattr(cfg, "model_path", ""))),
+                   "capture_fps_limit": round(1.0 / cfg.screenshot_interval) if getattr(cfg, "screenshot_interval", 0) else "",
+                   "fov_size": getattr(cfg, "fov_size", ""), "model_input": getattr(cfg, "model_input_size", "")}
+        QApplication.clipboard().setText(_ps.format_report(summ, ctx) if summ else "No pipeline data yet (detection must be running).")
+        from ..components.notify import notify
+        notify(self, "success", t("pipeline_timing", "Pipeline Timing"), t("pipeline_copied", "Report copied to the clipboard"))
+
     def retranslateUi(self):
         """刷新翻譯"""
         super().retranslateUi()
@@ -870,6 +919,8 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.dmlDllCard.titleLabel.setText(t("dml_dll_path", "DirectML DLL Path"))
         self.dmlEmbeddedPathCard.titleLabel.setText(t("dml_embedded_path", "Embedded ORT-DirectML Path"))
 
+        self.pipelineCard.titleLabel.setText(t("pipeline_timing", "Pipeline Timing"))
+        self.pipelineCopyBtn.setText(t("pipeline_copy", "Copy report"))
         self._checkTensorRT()
 
         # 關於內容

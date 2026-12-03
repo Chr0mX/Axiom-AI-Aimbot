@@ -20,6 +20,7 @@ from win_utils import is_key_pressed
 logger = logging.getLogger(__name__)
 
 from . import ai_aiming
+from . import pipeline_stats as _ps
 from .ai_aiming import process_aiming
 from .ai_loop_state import LoopState
 from .detection_semantics import filter_detections_by_target_class, sync_detection_class_names_from_backend
@@ -503,6 +504,7 @@ def ai_logic_loop(
     ema_post = 0.0
     last_stats_print = time.perf_counter()
     last_detection_run_time = 0.0
+    _last_detection_end = [0.0]          # end of the previous detection pass (pipeline_stats loop_period)
     capture_resume_t = 0.0  # perf_counter() when capture last resumed after a detection pause
 
     # Two independent locks to eliminate cross-contention:
@@ -637,6 +639,8 @@ def ai_logic_loop(
                     captured_t = last_capture_perf
                     captured_frame = capture_frame(_capture_backend[0], target_region)
                     captured_region = target_region
+                    if captured_frame is not None:
+                        _ps.add('grab', time.perf_counter() - captured_t)
 
                     if captured_frame is not None and _capture_backend_is_stale(
                         _capture_backend[0], _SOURCE_FRAME_MAX_AGE_S
@@ -739,9 +743,11 @@ def ai_logic_loop(
                     state.cam_drift_y = 0.0
 
                 _frame_is_square = frame.shape[0] == frame.shape[1]
+                _pp0 = time.perf_counter()
                 tensor, lb_scale, lb_pad_x, lb_pad_y = preprocess_image(
                     frame, config.model_input_size, fast_resize=_frame_is_square
                 )
+                _ps.add('preprocess', time.perf_counter() - _pp0)
                 put_latest(_tensor_queue, (tensor, lb_scale, lb_pad_x, lb_pad_y, region, frame_t), timeout=0.05)
             except Exception:
                 now_err = time.perf_counter()
@@ -1054,6 +1060,7 @@ def ai_logic_loop(
                         letterbox_pad_y=lb_pad_y,
                         is_end2end=is_end2end,
                     )
+                    _t_nms0 = time.perf_counter()
                     # class_ids must go through NMS with the boxes: NMS drops
                     # detections and reorders the survivors by confidence, so
                     # a separately-held class_ids list stops matching boxes
@@ -1062,6 +1069,10 @@ def ai_logic_loop(
                         boxes, confidences, class_ids=class_ids,
                     )
                     t4 = time.perf_counter()
+                    _ps.add('queue_wait', t1 - t0)
+                    _ps.add('infer', t3 - t2)             # bind + run + copy outputs to the CPU
+                    _ps.add('postprocess', _t_nms0 - t3)
+                    _ps.add('nms', t4 - _t_nms0)
                     config.last_detection_time = time.time()
                     config.detection_frame_count = int(getattr(config, 'detection_frame_count', 0)) + 1
                 except (RuntimeError, ValueError) as e:
@@ -1254,6 +1265,13 @@ def ai_logic_loop(
                         confidence_weight=getattr(config, 'target_priority_confidence_weight', 0.5),
                     )
 
+                _t_end = time.perf_counter()
+                _ps.add('aim', _t_end - t4)               # FOV filtering, target selection, aiming, overlay hand-off
+                _ps.add('frame_age', _t_end - state.frame_capture_t)
+                if _last_detection_end[0]:
+                    _ps.add('loop_period', _t_end - _last_detection_end[0])
+                _last_detection_end[0] = _t_end
+                _ps.publish(config)
                 update_queues(
                     overlay_boxes_queue,
                     overlay_confidences_queue,

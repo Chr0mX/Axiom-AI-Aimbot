@@ -2344,6 +2344,27 @@
   var advancedPending = false;
   var setAdvancedFromServer = null;
 
+  // Other tab: per-stage timing from /api/status (core/pipeline_stats.py); empty when detection is not running.
+  var PIPELINE_ORDER = ["udp_assembly", "jpeg_decode", "grab", "preprocess", "queue_wait", "infer", "postprocess", "nms", "aim", "loop_period", "frame_age"];
+  function pipelineText(p, slowest) {
+    if (!p) return "No data yet (detection must be running).";
+    var lines = ["stage            p50     p95     max"];
+    PIPELINE_ORDER.forEach(function (k) {
+      var v = p[k];
+      if (!v) return;
+      var pad = function (x, n) { x = String(x); while (x.length < n) x = " " + x; return x; };
+      lines.push((k + "                ").slice(0, 14) + pad(v.p50.toFixed(2), 8) + pad(v.p95.toFixed(2), 8) + pad(v.max.toFixed(2), 8));
+    });
+    if (slowest) lines.push("slowest work stage (p95): " + slowest);
+    return lines.join("\n");
+  }
+  function applyPipeline(s) {
+    var el = document.getElementById("other-pipeline-text");
+    if (!el) return;
+    var t = pipelineText(s.pipeline, s.pipeline_slowest);
+    if (el.textContent !== t) el.textContent = t;
+  }
+
   function applyStatus(s) {
     if (setAdvancedFromServer && typeof s.show_advanced_settings === "boolean" && !advancedPending) {
       setAdvancedFromServer(s.show_advanced_settings);
@@ -2362,6 +2383,7 @@
     document.getElementById("s-capfps").textContent = s.capture_fps != null ? s.capture_fps.toFixed(1) : "—";
     document.getElementById("s-inffps").textContent = s.inference_fps != null ? s.inference_fps.toFixed(1) : "—";
 
+    applyPipeline(s);
     var streamStat = document.getElementById("s-stream-fps-stat");
     var streamLabel = STREAM_FPS_LABELS[s.screenshot_method];
     if (streamLabel) {
@@ -2951,7 +2973,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "28") return;
+    if (cssVer !== "29") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
@@ -3304,6 +3326,17 @@
     }
     return next(0);
   }
+
+  (function () {
+    var btn = document.getElementById("other-pipeline-copy");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var text = (document.getElementById("other-pipeline-text") || {}).textContent || "";
+      var done = function () { notify("Pipeline timing copied", false); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { notify("Could not copy", true); });
+      else notify("Clipboard not available here (needs https or localhost)", true);
+    });
+  })();
 
   function initSpeedTest() {
     var btn = document.getElementById("other-speed-btn");

@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=28">
+  <link rel="stylesheet" href="styles.css?v=29">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -2737,6 +2737,14 @@
                 <button id="other-speed-stop" type="button" hidden>Stop</button>
               </div>
             </div>
+            <div class="field-card" id="other-pipeline-card">
+              <div class="field-info">
+                <div class="field-title">Pipeline Timing</div>
+                <div class="field-desc">Where each frame's time goes (ms): UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aiming. Updates while detection is running.</div>
+                <pre class="field-desc speed-result" id="other-pipeline-text">No data yet.</pre>
+              </div>
+              <div class="field-control"><button id="other-pipeline-copy" type="button">Copy</button></div>
+            </div>
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Clear Saved Token</div>
@@ -2763,6 +2771,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=28"></script>
+  <script src="app.js?v=29"></script>
 </body>
 </html>

@@ -606,5 +606,10 @@
   "ui_style": "Interface Style",
   "ui_style_desc": "Glass is the current look; Classic is the earlier one. Changing it restarts Axiom.",
   "ui_style_glass": "Glass",
-  "ui_style_classic": "Classic"
+  "ui_style_classic": "Classic",
+  "pipeline_timing": "Pipeline Timing",
+  "pipeline_timing_desc": "Where each frame's time goes while detection runs.",
+  "pipeline_no_data": "No data yet.",
+  "pipeline_copy": "Copy report",
+  "pipeline_copied": "Report copied to the clipboard"
 }

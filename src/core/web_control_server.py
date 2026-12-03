@@ -241,6 +241,15 @@ def _build_status(config) -> dict:
         stats = getattr(config, "udp_stats", None) or {}
         fresh = (time.perf_counter() - float(getattr(config, "udp_stats_t", 0.0) or 0.0)) <= 3.0
         status["udp_stats"] = stats if (stats and fresh) else {"active": False}
+    try:
+        from core import pipeline_stats as _ps
+        summ = _ps.fresh(config)
+        if summ:      # per-stage p50 / p95 / max in ms (core/pipeline_stats.py); absent when stale
+            status["pipeline"] = {k: {"p50": round(v["p50"], 2), "p95": round(v["p95"], 2), "max": round(v["max"], 2)}
+                                  for k, v in summ.items()}
+            status["pipeline_slowest"] = _ps.slowest(summ)
+    except Exception:
+        logger.debug("[WebControl] pipeline stats unavailable", exc_info=True)
     return status
 
 
