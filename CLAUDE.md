@@ -35,6 +35,9 @@ Don't write `except Exception: pass` where the failure can change behaviour (aim
 
 `src/version.py` (`__version__`) is the single source of truth for the app version — read by `src/core/updater.py` (GitHub release check) and the About/version label in `other_page.py`; don't hardcode version strings elsewhere.
 
+### Start-up (splash)
+`main.py` creates Qt and the splash **only after** `import onnxruntime` and the CUDA/TensorRT DLL registration (Qt imported first made onnxruntime's DLL initialisation fail on some machines). `core/startup_timing.py` has two feeds: `mark(label)` (timing log, drives the splash task line/progress via `gui/splash.py` `status_for()`/`progress_for()`) and `detail(name, info, ms)` (a short curated item list, e.g. "ONNX Runtime 1.20 (TensorRT, CUDA)"; **not** a log mirror). `detail()` buffers up to 64 items and `set_detail_listener()` replays them, so steps that ran before the splash existed still show. `Splash` is a frameless widget (task line, last 7 items, progress bar); `AXIOM_NO_SPLASH=1` disables it, `AXIOM_STARTUP_TIMING=0` silences the timing log. `AxiomWindow.apply_initial_geometry()`/`ensure_initial_geometry()` (size from `core.ui_layout.initial_window_size()`) re-apply the intended size once after the splash closes and 300 ms after the first show.
+
 ### Inference Pipeline (three threads)
 The main loop (`src/core/ai_loop.py`, `ai_logic_loop()`) runs three concurrent workers:
 

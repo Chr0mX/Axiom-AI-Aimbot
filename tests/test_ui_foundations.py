@@ -287,3 +287,54 @@ class TestSplash:
         st.mark("x")
         st.set_listener(None)
         assert seen == ["x"]
+
+
+class TestInitialWindowSize:
+    def test_large_screen_gets_preferred_size(self):
+        from core.ui_layout import initial_window_size
+        assert initial_window_size(2560, 1400) == (1280, 820)
+
+    def test_small_screen_is_90_percent(self):
+        from core.ui_layout import initial_window_size
+        assert initial_window_size(1366, 728) == (1229, 655)
+
+    def test_never_below_minimum(self):
+        from core.ui_layout import initial_window_size
+        assert initial_window_size(800, 500) == (900, 600)
+
+
+class TestStartupDetails:
+    def test_details_are_replayed_to_a_late_listener(self):
+        from core import startup_timing as st
+        st._details.clear()
+        st.set_detail_listener(None)
+        st.detail("pywin32 DLLs", "pywintypes311.dll")
+        st.detail("ONNX Runtime", "1.20", 120.0)
+        got = []
+        st.set_detail_listener(lambda *a: got.append(a))
+        assert got == [("pywin32 DLLs", "pywintypes311.dll", None), ("ONNX Runtime", "1.20", 120.0)]
+        st.detail("Overlay", "ready")
+        assert got[-1] == ("Overlay", "ready", None)
+        st.set_detail_listener(None)
+        st._details.clear()
+
+    def test_buffer_is_bounded(self):
+        from core import startup_timing as st
+        st._details.clear()
+        for i in range(st._MAX_DETAILS + 10):
+            st.detail(f"x{i}")
+        assert len(st._details) == st._MAX_DETAILS
+        st._details.clear()
+
+
+class TestSplashFormatting:
+    def test_format_item_hides_quiet_times(self):
+        from gui.splash import format_item
+        assert format_item("Overlay", "ready", 12.0) == "Overlay  ready"
+        assert format_item("ONNX Runtime", "1.20", 180.4) == "ONNX Runtime  1.20  (180 ms)"
+
+    def test_progress_for_is_monotonic(self):
+        from gui.splash import _PROGRESS_STAGES, progress_for
+        vals = [progress_for(s) for s in _PROGRESS_STAGES]
+        assert vals == sorted(vals) and vals[-1] == 1.0
+        assert progress_for("admin check") is None

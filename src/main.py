@@ -77,6 +77,9 @@ if win32_dir not in sys.path:
 if win32_lib_dir not in sys.path:
     sys.path.insert(0, win32_lib_dir)
 
+# Curated start-up items for the splash; flushed into core.startup_timing once that module is importable.
+_pending_details: list = []
+
 # Ensure DLLs in dependencies directory can be found (e.g., pythoncom311.dll)
 if sys.platform == "win32":
     os.environ["PATH"] = f"{dependencies_dir};{os.environ.get('PATH', '')}"
@@ -86,6 +89,7 @@ if sys.platform == "win32":
         pass
     
     # Try to manually preload pywin32 DLLs to resolve ImportError
+    _detail_names = []
     import ctypes
     import glob
     try:
@@ -93,13 +97,16 @@ if sys.platform == "win32":
         pywintypes_dlls = glob.glob(os.path.join(dependencies_dir, "pywintypes*.dll"))
         if pywintypes_dlls:
             ctypes.WinDLL(pywintypes_dlls[0])
+            _detail_names.append(os.path.basename(pywintypes_dlls[0]))
             
         # Find and load pythoncomXXX.dll
         pythoncom_dlls = glob.glob(os.path.join(dependencies_dir, "pythoncom*.dll"))
         if pythoncom_dlls:
             ctypes.WinDLL(pythoncom_dlls[0])
+            _detail_names.append(os.path.basename(pythoncom_dlls[0]))
     except Exception as e:
         print(f"Warning: Failed to preload pywin32 DLLs: {e}")
+    _pending_details.append(("pywin32 DLLs", ", ".join(_detail_names) or "not found"))
 
 # 初始化統一的 logging 設定
 from core.logging_config import setup_logging
@@ -108,6 +115,8 @@ from core.logging_config import setup_logging
 from version import __version__
 logger = setup_logging("INFO")
 from core import startup_timing as _st
+for _d in _pending_details:
+    _st.detail(*_d)
 _st.mark("logging ready")
 
 logger.info(f"Axiom v{__version__} Starting...")
@@ -156,6 +165,13 @@ if _early_backend != "directml":
 import pywintypes  # noqa: F401  (side effect: must load before any other pywin32 module)
 import onnxruntime as ort
 _st.mark("onnxruntime imported")
+try:
+    _pretty = {"Tensorrt": "TensorRT", "Cuda": "CUDA", "Dml": "DirectML", "CPU": "CPU"}
+    _providers = [_pretty.get(p.replace("ExecutionProvider", ""), p.replace("ExecutionProvider", ""))
+                  for p in ort.get_available_providers()]
+    _st.detail("ONNX Runtime", f"{ort.__version__}  ({', '.join(_providers)})")
+except Exception:  # noqa: BLE001 - cosmetic
+    _st.detail("ONNX Runtime", "loaded")
 
 # ── CUDA / cuDNN DLL pre-registration ────────────────────────────────────────
 # MUST happen immediately after `import onnxruntime` and before ANY ort call
@@ -224,6 +240,10 @@ def _register_nvidia_dll_dirs() -> None:
                     pass
                 registered.append(trt_libs)
 
+        _cuda_dirs = [d for d in registered if "tensorrt_libs" not in d]
+        _trt_dirs = [d for d in registered if "tensorrt_libs" in d]
+        _st.detail("CUDA / cuDNN libraries", f"{len(_cuda_dirs)} folders" if _cuda_dirs else "not installed")
+        _st.detail("TensorRT libraries", "found" if _trt_dirs else "not installed")
         if registered:
             logger.info("[CUDA] Registered %d nvidia/TRT DLL dirs from site-packages", len(registered))
         else:
@@ -283,7 +303,13 @@ try:
         _QApp.setAttribute(_Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
         _qt_app = _QApp(sys.argv)
         _splash = _splash_mod.Splash(__version__, os.path.join(src_dir, "gui", "logo.png"))
-        _st.set_listener(lambda label: _splash.set_status(_splash_mod.status_for(label)))
+        def _on_mark(label: str) -> None:
+            _splash.set_status(_splash_mod.status_for(label))
+            frac = _splash_mod.progress_for(label)
+            if frac is not None:
+                _splash.set_progress(frac)
+        _st.set_listener(_on_mark)
+        _st.set_detail_listener(_splash.add_item)       # replays pywin32 / ONNX Runtime / CUDA items logged earlier
 except Exception as _exc:          # the splash is cosmetic: never block start-up
     _splash = None
     print(f"[Startup] splash unavailable: {_exc}")
@@ -350,6 +376,7 @@ def main():
         try:
             if ensure_ddxoft_ready():
                 test_ddxoft_functions()
+                _st.detail("ddxoft driver", "ready")
             else:
                 logger.warning("ddxoft 初始化失敗，已改用 mouse_event 以降低崩潰風險")
                 config.mouse_move_method = 'mouse_event'
@@ -421,6 +448,7 @@ def main():
     main_overlay = PyQtOverlay(overlay_boxes_queue, overlay_confidences_queue, config)
     main_overlay.show()
     _st.mark("overlay shown")
+    _st.detail("Overlay", "ready")
 
     # Web ESP overlay — stream detection state to a browser Canvas renderer (LAN)
     if getattr(config, 'web_esp_enabled', False):
@@ -440,6 +468,7 @@ def main():
         def _start_web_control() -> None:
             try:
                 from core import web_control_server
+                _st.detail("Web Control server", f"port {getattr(config, 'web_control_port', '')}")
                 web_control_server.start(
                     config,
                     overlay_boxes_queue=overlay_boxes_queue,
@@ -473,18 +502,24 @@ def main():
     _st.mark("window module imported")
     settings_window = AxiomWindow()
     _st.mark("AxiomWindow built")
+    _st.detail("Settings pages", "10 pages built")
+    _st.detail("Inference backend", str(getattr(config, "inference_backend", "auto")))
     
     # 注入配置實例給 GUI
     settings_window.setConfig(config)
     settings_window.setConfigManager(ConfigManager())  # aim-only Preset manager (presets/)
     settings_window.setFullConfigManager(ConfigManager(aim_only=False))
     
-    if settings_window:
-        settings_window.show()
-    _st.mark("settings window shown")
     if _splash is not None:
         _st.set_listener(None)
-        _splash.finish(settings_window)
+        _st.set_detail_listener(None)
+        _splash.finish(settings_window)        # close the splash first, then show the real window at its own size
+    if settings_window:
+        settings_window.show()
+        settings_window.raise_()
+        settings_window.activateWindow()
+        settings_window.ensure_initial_geometry()
+    _st.mark("settings window shown")
 
     # 啟動 AI 偵測線程（使用配置中的模型路徑）
     # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the

@@ -14,6 +14,35 @@ _last = _T0
 _enabled = os.environ.get("AXIOM_STARTUP_TIMING", "1") != "0"
 _log = logging.getLogger("startup")
 _listener = None
+_detail_listener = None
+_details: list = []          # (name, info, ms) of the curated start-up items, replayed to a late listener
+_MAX_DETAILS = 64
+
+
+def set_detail_listener(fn) -> None:
+    """Call ``fn(name, info, ms)`` for every curated start-up item; items recorded before the listener existed
+    (the splash is created after onnxruntime) are replayed first."""
+    global _detail_listener
+    _detail_listener = fn
+    if fn is not None:
+        for item in list(_details):
+            try:
+                fn(*item)
+            except Exception:  # noqa: BLE001 - cosmetic
+                pass
+
+
+def detail(name: str, info: str = "", ms: float | None = None) -> None:
+    """Record one short, human-readable start-up item ("CUDA libraries", "11 dirs"). Not a log mirror."""
+    if len(_details) >= _MAX_DETAILS:
+        del _details[0]
+    item = (name, info, ms)
+    _details.append(item)
+    if _detail_listener is not None:
+        try:
+            _detail_listener(*item)
+        except Exception:      # noqa: BLE001 - cosmetic
+            pass
 
 
 def set_listener(fn) -> None:

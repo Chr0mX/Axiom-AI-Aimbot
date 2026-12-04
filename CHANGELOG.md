@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **Start-up splash** now lists the main steps as they finish (pywin32/ONNX Runtime/CUDA/TensorRT libraries, settings, overlay, pages) with a progress bar, and the settings window is shown at its intended size once the splash closes. Set `AXIOM_NO_SPLASH=1` to disable it.
+
 ## [6.4] – 2026-11-30
 
 - **Anchor FOV: crosshair-distance adaptive radius.** New **Radius Control** (Inference page → Anchor FOV: Radius; Web Control Inference tab): **Distance Adaptive** (default) sizes the FOV from the real target's distance to the crosshair — tight when near, widening through a smoothstep between **Shrink Start Distance** (10 %) and **Full Expansion Distance** (80 %), normalised by the configured FOV so shrinking can't re-expand it, with a small jitter deadband; the shared FOV Min Size, Shrink Duration and Recovery Duration set its limits and FPS-independent speed. **Fixed** is the previous behaviour (a config without the new fields behaves as Fixed). The Manual source measures the locked target, never the offset point; a lost target recovers to full size. New settings `afov_radius_mode`, `afov_shrink_start`, `afov_expand_end` (aim-preset eligible). See `docs/ANCHOR_FOV.md`.
