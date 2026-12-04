@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### New Features
+- **GIL Switch Interval** (Other page, Web Control Inference tab): Default 5 ms / 2 / 1 / 0.5 ms, applied immediately; smooths latency spikes on some systems (compare Pipeline Timing p99).
+- **GPU Preprocessing** (Other page, Web Control Inference tab, off by default): colour swap, scaling and upload of each frame on the GPU for CUDA/TensorRT, with automatic CPU fallback. No model or TensorRT engine rebuild needed.
 - **Pipeline Timing** (Other page, Qt and Web Control): per-stage latency (UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aim, frame age) with p50/p95/p99/max and a Copy report button; `AXIOM_PIPELINE_LOG=1` logs it every 10 s; extra diagnostic rows (inference run/copy split, GC pauses, GIL/OS stall `gil_lag`, Qt main-thread lag and paint time); `AXIOM_SWITCH_INTERVAL_MS` experiment knob. `tools/bench_udp.py` gained `jpeg-bench` and `preprocess-bench`.
 
 ### Changed

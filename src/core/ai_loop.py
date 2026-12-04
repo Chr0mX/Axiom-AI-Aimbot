@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 from . import ai_aiming
 from . import pipeline_stats as _ps
+from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
 from .ai_aiming import process_aiming
 from .ai_loop_state import LoopState
 from .detection_semantics import filter_detections_by_target_class, sync_detection_class_names_from_backend
@@ -50,6 +51,7 @@ from .inference import (
     non_max_suppression,
     postprocess_outputs,
     preprocess_image,
+    prepare_frame_u8,
 )
 from .session_utils import inference_controller
 from .target_tracking import (
@@ -169,6 +171,10 @@ def _probe_model_input_size(session, abs_model_path: str) -> int:
     except Exception:
         logger.warning("[AI] Could not probe the model input size from %s", abs_model_path, exc_info=True)
     return 0
+
+
+def _gpu_pre_create(model):
+    return create_preprocessor(model)
 
 
 _hot_swap_skip_logged: tuple | None = None
@@ -700,6 +706,8 @@ def ai_logic_loop(
             if _capture_backend[0] is not None:
                 _cleanup_capture(_capture_backend[0])
 
+    _gpu_pre: dict = {'pre': None, 'model_id': None, 'failed': False}
+
     def _preprocess_worker() -> None:
         _set_thread_priority(getattr(config, 'thread_priority', 'high'))
         last_frame_seq: int = -1
@@ -746,9 +754,24 @@ def ai_logic_loop(
 
                 _frame_is_square = frame.shape[0] == frame.shape[1]
                 _pp0 = time.perf_counter()
-                tensor, lb_scale, lb_pad_x, lb_pad_y = preprocess_image(
-                    frame, config.model_input_size, fast_resize=_frame_is_square
-                )
+                tensor = None
+                if gpu_pre_decide(config, _io_binding[0] is not None, _gpu_pre):
+                    if _gpu_pre['pre'] is None or _gpu_pre['model_id'] != id(model):
+                        _gpu_pre['pre'] = _gpu_pre_create(model)
+                        _gpu_pre['model_id'] = id(model)
+                        _gpu_pre['failed'] = _gpu_pre['pre'] is None
+                        logger.info("[AI] GPU preprocessing %s",
+                                    "active" if _gpu_pre['pre'] is not None else "unavailable, using CPU preprocessing")
+                    if _gpu_pre['pre'] is not None:
+                        _u8, lb_scale, lb_pad_x, lb_pad_y = prepare_frame_u8(
+                            frame, config.model_input_size, fast_resize=_frame_is_square)
+                        tensor = _gpu_pre['pre'].run(_u8)
+                        if tensor is None:                       # runtime failure: CPU path from now on
+                            _gpu_pre['failed'] = True
+                if tensor is None:
+                    tensor, lb_scale, lb_pad_x, lb_pad_y = preprocess_image(
+                        frame, config.model_input_size, fast_resize=_frame_is_square
+                    )
                 _ps.add('preprocess', time.perf_counter() - _pp0)
                 put_latest(_tensor_queue, (tensor, lb_scale, lb_pad_x, lb_pad_y, region, frame_t), timeout=0.05)
             except Exception:
@@ -1028,7 +1051,7 @@ def ai_logic_loop(
                 input_tensor, lb_scale, lb_pad_x, lb_pad_y, latest_region, state.frame_capture_t = _pre_result
                 if state.frame_capture_t < capture_resume_t:
                     continue  # preprocessed before a detection pause; too old to aim at
-                if input_tensor.shape[2] != config.model_input_size:
+                if tensor_spatial_size(input_tensor) != config.model_input_size:
                     continue  # stale tensor from a size transition; discard silently
                 t1 = time.perf_counter()
                 t2 = t3 = t4 = None
@@ -1038,7 +1061,10 @@ def ai_logic_loop(
                     iob = _io_binding[0]
                     if iob is not None:
                         try:
-                            iob.bind_cpu_input(input_name, input_tensor)
+                            if isinstance(input_tensor, np.ndarray):
+                                iob.bind_cpu_input(input_name, input_tensor)
+                            else:                                    # device tensor from GPU preprocessing
+                                iob.bind_ortvalue_input(input_name, input_tensor)
                             for out in model.get_outputs():
                                 iob.bind_output(out.name)
                             _t_run0 = time.perf_counter()
@@ -1049,8 +1075,12 @@ def ai_logic_loop(
                             _ps.add('infer_copy', time.perf_counter() - _t_run1)
                         except Exception:
                             _io_binding[0] = None
+                            if not isinstance(input_tensor, np.ndarray):
+                                continue                             # device tensor can't feed model.run(); next frame is CPU
                             outputs = model.run(None, {input_name: input_tensor})
                     else:
+                        if not isinstance(input_tensor, np.ndarray):
+                            continue
                         outputs = model.run(None, {input_name: input_tensor})
                     t3 = time.perf_counter()
                     boxes, confidences, class_ids = postprocess_outputs(

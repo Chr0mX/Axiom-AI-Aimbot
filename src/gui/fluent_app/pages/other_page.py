@@ -90,6 +90,14 @@ class OtherPage(BasePage):
         self.switchIntervalCard.hBoxLayout.addWidget(self.switchIntervalCombo, 0, Qt.AlignmentFlag.AlignRight)
         self.switchIntervalCard.hBoxLayout.addSpacing(16)
 
+        # GPU preprocessing (core/gpu_preprocess.py): CUDA / TensorRT only, automatic CPU fallback.
+        self.gpuPreprocessCard = SwitchSettingCard(
+            FluentIcon.SPEED_HIGH,
+            t("gpu_preprocess", "GPU Preprocessing"),
+            t("gpu_preprocess_desc", "Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only, falls back automatically). Compare the Preprocess row in Pipeline Timing."),
+            parent=self.perfGroup
+        )
+
         # Pipeline timing (core/pipeline_stats.py): live per-stage numbers + a copyable report to share.
         self.pipelineCard = SettingCard(
             FluentIcon.SPEED_HIGH,
@@ -313,6 +321,7 @@ class OtherPage(BasePage):
         # Performance
         self.perfGroup.addSettingCard(self.threadPriorityCard)
         self.perfGroup.addSettingCard(self.switchIntervalCard)
+        self.perfGroup.addSettingCard(self.gpuPreprocessCard)
         self.perfGroup.addSettingCard(self.pipelineCard)
         self.addContent(self.perfGroup)
 
@@ -398,6 +407,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         # Performance
         self.threadPriorityCombo.currentTextChanged.connect(self._onThreadPriorityChanged)
         self.switchIntervalCombo.currentIndexChanged.connect(self._onSwitchIntervalChanged)
+        self.gpuPreprocessCard.checkedChanged.connect(self._onGpuPreprocessChanged)
 
         # 程式控制
         self.showConsoleCard.checkedChanged.connect(self._onShowConsoleChanged)
@@ -448,6 +458,9 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.switchIntervalCombo.setCurrentIndex(
             SWITCH_INTERVAL_CHOICES_MS.index(normalize_switch_interval_ms(getattr(self._config, 'switch_interval_ms', 0))))
         self.switchIntervalCombo.blockSignals(False)
+        self.gpuPreprocessCard.blockSignals(True)
+        self.gpuPreprocessCard.setChecked(bool(getattr(self._config, 'gpu_preprocess_enabled', False)))
+        self.gpuPreprocessCard.blockSignals(False)
 
         web_control_on = bool(getattr(self._config, 'web_control_enabled', False))
         self.webControlEnableCard.setChecked(web_control_on)
@@ -486,6 +499,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         from core import perf_tuning
         self._config.switch_interval_ms = perf_tuning.SWITCH_INTERVAL_CHOICES_MS[index]
         perf_tuning.apply_switch_interval(self._config)          # takes effect immediately
+
+    def _onGpuPreprocessChanged(self, checked):
+        if self._config:
+            self._config.gpu_preprocess_enabled = bool(checked)         # the preprocess worker re-reads it per frame
 
     def _onThreadPriorityChanged(self, text):
         if not self._config:
@@ -914,6 +931,9 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.switchIntervalCard.titleLabel.setText(t("switch_interval", "GIL Switch Interval"))
         self.switchIntervalCard.contentLabel.setText(
             t("switch_interval_desc", "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately."))
+        self.gpuPreprocessCard.titleLabel.setText(t("gpu_preprocess", "GPU Preprocessing"))
+        self.gpuPreprocessCard.contentLabel.setText(
+            t("gpu_preprocess_desc", "Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only, falls back automatically). Compare the Preprocess row in Pipeline Timing."))
         _si = self.switchIntervalCombo.currentIndex()
         self.switchIntervalCombo.blockSignals(True)
         self.switchIntervalCombo.setItemText(0, t("switch_interval_default", "Default (5 ms)"))
