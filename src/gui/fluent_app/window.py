@@ -76,11 +76,8 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         # which the slider cards (flexible slider + fixed-width value box)
         # still have room for their controls.
         self.setMinimumSize(900, 600)
-        avail = QGuiApplication.primaryScreen().availableGeometry() if QGuiApplication.primaryScreen() else None
-        if avail is not None:
-            self.resize(max(900, min(1280, int(avail.width() * 0.9))), max(600, min(820, int(avail.height() * 0.9))))
-        else:
-            self.resize(1280, 820)
+        self._geometryEnsured = False
+        self.apply_initial_geometry()
 
         # Track current theme state
         # Respect the global qfluentwidgets theme (which may have been set by the wizard)
@@ -415,6 +412,33 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 self._pendingAcrylicApply = False
                 QTimer.singleShot(0, self._applyAcrylicEffect)
 
+    def apply_initial_geometry(self, center: bool = False) -> None:
+        """Resize to the preferred settings-window size (see core.ui_layout.initial_window_size)."""
+        from core.ui_layout import initial_window_size
+        scr = QGuiApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else None
+        if avail is None:
+            self.resize(*initial_window_size(10 ** 6, 10 ** 6))
+            return
+        w, h = initial_window_size(avail.width(), avail.height())
+        self.resize(w, h)
+        if center:
+            self.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
+
+    def ensure_initial_geometry(self) -> None:
+        """After the start-up splash closes the window can come up at a small size; re-apply the intended one
+        once (never after the user has had the window: a size already at/above the target is left alone)."""
+        if self._geometryEnsured:
+            return
+        self._geometryEnsured = True
+        from core.ui_layout import initial_window_size
+        scr = QGuiApplication.primaryScreen()
+        if scr is None:
+            return
+        tw, th = initial_window_size(scr.availableGeometry().width(), scr.availableGeometry().height())
+        if self.width() < tw or self.height() < th:
+            self.apply_initial_geometry(center=True)
+
     def showEvent(self, event):
         """視窗顯示時重新套用標題列顏色和 Acrylic 效果"""
         super().showEvent(event)
@@ -424,6 +448,15 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         QTimer.singleShot(100, self._applyAcrylicEffect)
         # 延遲重新套用圓角
         QTimer.singleShot(100, self._applyWindowRoundedCorners)
+        if not getattr(self, '_firstShowHandled', False):
+            self._firstShowHandled = True
+            # The native window can settle at a smaller size right after the first show (start-up splash,
+            # DPI/screen change); check once more shortly after.
+            QTimer.singleShot(300, self._recheckSizeAfterShow)
+
+    def _recheckSizeAfterShow(self) -> None:
+        self._geometryEnsured = False
+        self.ensure_initial_geometry()
 
     def setConfig(self, config):
         """設定 Config 實例並傳遞給所有頁面"""
