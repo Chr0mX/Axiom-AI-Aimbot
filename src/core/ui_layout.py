@@ -50,3 +50,14 @@ def split_bands(kinds: Sequence[str]) -> List[List[int]]:
         else:
             bands.append([i])
     return bands
+
+
+MIN_WINDOW = (900, 600)
+PREFERRED_WINDOW = (1280, 820)
+
+
+def initial_window_size(avail_w: int, avail_h: int) -> tuple[int, int]:
+    """Preferred settings-window size, never above ~90 % of the screen's usable area and never below the minimum."""
+    w = max(MIN_WINDOW[0], min(PREFERRED_WINDOW[0], int(avail_w * 0.9)))
+    h = max(MIN_WINDOW[1], min(PREFERRED_WINDOW[1], int(avail_h * 0.9)))
+    return w, h

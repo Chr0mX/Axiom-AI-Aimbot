@@ -77,6 +77,9 @@ if win32_dir not in sys.path:
 if win32_lib_dir not in sys.path:
     sys.path.insert(0, win32_lib_dir)
 
+# Curated start-up items for the splash; flushed into core.startup_timing once that module is importable.
+_pending_details: list = []
+
 # Ensure DLLs in dependencies directory can be found (e.g., pythoncom311.dll)
 if sys.platform == "win32":
     os.environ["PATH"] = f"{dependencies_dir};{os.environ.get('PATH', '')}"
@@ -86,6 +89,7 @@ if sys.platform == "win32":
         pass
     
     # Try to manually preload pywin32 DLLs to resolve ImportError
+    _detail_names = []
     import ctypes
     import glob
     try:
@@ -93,13 +97,16 @@ if sys.platform == "win32":
         pywintypes_dlls = glob.glob(os.path.join(dependencies_dir, "pywintypes*.dll"))
         if pywintypes_dlls:
             ctypes.WinDLL(pywintypes_dlls[0])
+            _detail_names.append(os.path.basename(pywintypes_dlls[0]))
             
         # Find and load pythoncomXXX.dll
         pythoncom_dlls = glob.glob(os.path.join(dependencies_dir, "pythoncom*.dll"))
         if pythoncom_dlls:
             ctypes.WinDLL(pythoncom_dlls[0])
+            _detail_names.append(os.path.basename(pythoncom_dlls[0]))
     except Exception as e:
         print(f"Warning: Failed to preload pywin32 DLLs: {e}")
+    _pending_details.append(("pywin32 DLLs", ", ".join(_detail_names) or "not found"))
 
 # 初始化統一的 logging 設定
 from core.logging_config import setup_logging
@@ -107,6 +114,11 @@ from core.logging_config import setup_logging
 
 from version import __version__
 logger = setup_logging("INFO")
+from core import startup_timing as _st
+for _d in _pending_details:
+    _st.detail(*_d)
+_st.mark("logging ready")
+
 logger.info(f"Axiom v{__version__} Starting...")
 
 # 獲取項目根目錄（src 的父目錄）
@@ -152,6 +164,14 @@ if _early_backend != "directml":
 # 初始化 pywin32 - 必須先導入 pywintypes
 import pywintypes  # noqa: F401  (side effect: must load before any other pywin32 module)
 import onnxruntime as ort
+_st.mark("onnxruntime imported")
+try:
+    _pretty = {"Tensorrt": "TensorRT", "Cuda": "CUDA", "Dml": "DirectML", "CPU": "CPU"}
+    _providers = [_pretty.get(p.replace("ExecutionProvider", ""), p.replace("ExecutionProvider", ""))
+                  for p in ort.get_available_providers()]
+    _st.detail("ONNX Runtime", f"{ort.__version__}  ({', '.join(_providers)})")
+except Exception:  # noqa: BLE001 - cosmetic
+    _st.detail("ONNX Runtime", "loaded")
 
 # ── CUDA / cuDNN DLL pre-registration ────────────────────────────────────────
 # MUST happen immediately after `import onnxruntime` and before ANY ort call
@@ -220,6 +240,10 @@ def _register_nvidia_dll_dirs() -> None:
                     pass
                 registered.append(trt_libs)
 
+        _cuda_dirs = [d for d in registered if "tensorrt_libs" not in d]
+        _trt_dirs = [d for d in registered if "tensorrt_libs" in d]
+        _st.detail("CUDA / cuDNN libraries", f"{len(_cuda_dirs)} folders" if _cuda_dirs else "not installed")
+        _st.detail("TensorRT libraries", "found" if _trt_dirs else "not installed")
         if registered:
             logger.info("[CUDA] Registered %d nvidia/TRT DLL dirs from site-packages", len(registered))
         else:
@@ -265,6 +289,30 @@ if sys.platform == "win32":
             if os.path.isdir(candidate):
                 _maybe_add_dll_dir(candidate)
 
+_st.mark("nvidia DLL dirs registered")
+
+# Splash: Qt must come up AFTER onnxruntime and the CUDA/TensorRT DLL registration (loading Qt first made
+# onnxruntime's DLL initialisation fail on some machines), but before the first-party imports, config and
+# window construction. AXIOM_NO_SPLASH=1 turns it off.
+_splash = None
+try:
+    from gui import splash as _splash_mod
+    if _splash_mod.enabled():
+        from PyQt6.QtWidgets import QApplication as _QApp
+        from PyQt6.QtCore import Qt as _Qt
+        _QApp.setAttribute(_Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
+        _qt_app = _QApp(sys.argv)
+        _splash = _splash_mod.Splash(__version__, os.path.join(src_dir, "gui", "logo.png"))
+        def _on_mark(label: str) -> None:
+            _splash.set_status(_splash_mod.status_for(label))
+            frac = _splash_mod.progress_for(label)
+            if frac is not None:
+                _splash.set_progress(frac)
+        _st.set_listener(_on_mark)
+        _st.set_detail_listener(_splash.add_item)       # replays pywin32 / ONNX Runtime / CUDA items logged earlier
+except Exception as _exc:          # the splash is cosmetic: never block start-up
+    _splash = None
+    print(f"[Startup] splash unavailable: {_exc}")
 # 從我們自己建立的模組中導入
 from core.config import Config, load_config, save_config
 from win_utils import check_and_request_admin, test_ddxoft_functions, ensure_ddxoft_ready
@@ -287,10 +335,14 @@ from core.app_controller import (
 )
 
 
+_st.mark("first-party imports")
+
+
 def main():
     """主程式入口"""
     # 檢查管理員權限
     check_and_request_admin()
+    _st.mark("admin check")
 
     config = Config()
     load_config(config)
@@ -300,16 +352,21 @@ def main():
     from core import ui_style
     ui_style.set_style(getattr(config, 'ui_style', ui_style.DEFAULT_STYLE))
 
-    try:
-        available_providers = ort.get_available_providers()
-    except Exception as e:
-        available_providers = ["CPUExecutionProvider"]
-        logger.warning("取得可用 ONNX providers 失敗，預設為 CPUExecutionProvider：%s", e)
+    _st.mark("config loaded")
 
-    selected_backend = getattr(config, "inference_backend", "auto")
-    logger.info("ONNX 可用 providers: %s", available_providers)
-    logger.info("設定選擇推理後端: %s", selected_backend)
-    logger.info("最終啟用 ONNX provider: 尚未載入模型")
+    # The provider list is only logged here (the session builds its own list later), so it is queried
+    # off the start-up path: the first ORT provider probe can take a noticeable moment.
+    def _log_providers() -> None:
+        try:
+            available_providers = ort.get_available_providers()
+        except Exception as e:
+            available_providers = ["CPUExecutionProvider"]
+            logger.warning("取得可用 ONNX providers 失敗，預設為 CPUExecutionProvider：%s", e)
+        logger.info("ONNX 可用 providers: %s", available_providers)
+        logger.info("設定選擇推理後端: %s", getattr(config, "inference_backend", "auto"))
+        logger.info("最終啟用 ONNX provider: 尚未載入模型")
+
+    threading.Thread(target=_log_providers, name="ort-providers", daemon=True).start()
     
     # 調試：顯示載入的滑鼠移動方式
     logger.info("配置載入：滑鼠移動方式 %s", config.mouse_move_method)
@@ -319,6 +376,7 @@ def main():
         try:
             if ensure_ddxoft_ready():
                 test_ddxoft_functions()
+                _st.detail("ddxoft driver", "ready")
             else:
                 logger.warning("ddxoft 初始化失敗，已改用 mouse_event 以降低崩潰風險")
                 config.mouse_move_method = 'mouse_event'
@@ -354,14 +412,18 @@ def main():
     from PyQt6.QtWidgets import QApplication
     from PyQt6.QtCore import Qt
 
-    # 必須在 QApplication 建立前設定屬性
-    QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
-
-    # 在主線程中創建 QApplication
-    app = QApplication(sys.argv)
+    # The splash path (module top) may already have created the QApplication.
+    app = QApplication.instance()
+    if app is None:
+        # 必須在 QApplication 建立前設定屬性
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
+        app = QApplication(sys.argv)
+    _st.mark("QApplication created")
     
     # 檢查免責聲明同意狀態
     if not config.disclaimer_agreed:
+        if _splash is not None:
+            _splash.hide()
         disclaimer = DisclaimerDialog()
         if disclaimer.exec() == 1:  # 1 = Accepted
             config.disclaimer_agreed = True
@@ -372,6 +434,8 @@ def main():
     # ── 首次啟動設置精靈 ──────────────────────────────
     if not config.first_run_complete:
         from gui.fluent_app.setup_wizard import SetupWizard
+        if _splash is not None:
+            _splash.hide()
         wizard = SetupWizard(config)
         wizard.exec()
         # 無論完成或跳過，都套用主題並標記完成
@@ -383,6 +447,8 @@ def main():
     # 建立並顯示主要的繪圖覆蓋層 (人物框, FOV)
     main_overlay = PyQtOverlay(overlay_boxes_queue, overlay_confidences_queue, config)
     main_overlay.show()
+    _st.mark("overlay shown")
+    _st.detail("Overlay", "ready")
 
     # Web ESP overlay — stream detection state to a browser Canvas renderer (LAN)
     if getattr(config, 'web_esp_enabled', False):
@@ -398,17 +464,22 @@ def main():
     # flag and fails the same soft way if fastapi/uvicorn aren't vendored in
     # yet — one subsystem missing must never block the rest of the app.
     if getattr(config, 'web_control_enabled', False):
-        try:
-            from core import web_control_server
-            web_control_server.start(
-                config,
-                overlay_boxes_queue=overlay_boxes_queue,
-                overlay_confidences_queue=overlay_confidences_queue,
-                auto_fire_boxes_queue=auto_fire_boxes_queue,
-            )
-        except Exception as exc:
-            import logging as _logging
-            _logging.getLogger(__name__).error("[WebControl] failed to start: %s", exc)
+        # Started on its own thread: importing fastapi/uvicorn/pydantic would otherwise delay the window.
+        def _start_web_control() -> None:
+            try:
+                from core import web_control_server
+                _st.detail("Web Control server", f"port {getattr(config, 'web_control_port', '')}")
+                web_control_server.start(
+                    config,
+                    overlay_boxes_queue=overlay_boxes_queue,
+                    overlay_confidences_queue=overlay_confidences_queue,
+                    auto_fire_boxes_queue=auto_fire_boxes_queue,
+                )
+            except Exception as exc:
+                import logging as _logging
+                _logging.getLogger(__name__).error("[WebControl] failed to start: %s", exc)
+
+        threading.Thread(target=_start_web_control, name="web-control-start", daemon=True).start()
 
     # 建立並顯示新的狀態面板（根據配置決定是否顯示）
     status_panel = StatusPanel(config)
@@ -428,20 +499,42 @@ def main():
     from gui.fluent_app.window import AxiomWindow
     from core.config_manager import ConfigManager
     
+    _st.mark("window module imported")
     settings_window = AxiomWindow()
+    _st.mark("AxiomWindow built")
+    _st.detail("Settings pages", "10 pages built")
+    _st.detail("Inference backend", str(getattr(config, "inference_backend", "auto")))
     
     # 注入配置實例給 GUI
     settings_window.setConfig(config)
     settings_window.setConfigManager(ConfigManager())  # aim-only Preset manager (presets/)
     settings_window.setFullConfigManager(ConfigManager(aim_only=False))
     
+    if _splash is not None:
+        _st.set_listener(None)
+        _st.set_detail_listener(None)
+        _splash.finish(settings_window)        # close the splash first, then show the real window at its own size
     if settings_window:
         settings_window.show()
-    
+        settings_window.raise_()
+        settings_window.activateWindow()
+        settings_window.ensure_initial_geometry()
+    _st.mark("settings window shown")
+
     # 啟動 AI 偵測線程（使用配置中的模型路徑）
+    # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the
+    # GUI thread before the event loop ran, so the window sat unpainted. start_ai_threads() is already
+    # called from Web Control's worker threads and guards itself with a lock, so it runs on its own thread.
     if config.model_path:
-        if not start_threads_callback(config.model_path):
-            logger.warning("AI 偵測線程啟動失敗，請檢查模型路徑")
+        def _start_ai_in_background() -> None:
+            try:
+                if not start_threads_callback(config.model_path):
+                    logger.warning("AI 偵測線程啟動失敗，請檢查模型路徑")
+            except Exception:
+                logger.exception("AI start-up failed")
+            _st.mark("AI threads started (background)")
+
+        threading.Thread(target=_start_ai_in_background, name="ai-start", daemon=True).start()
 
     def _shutdown() -> None:
         """Release everything the OS won't clean up for us, before exit.
@@ -487,6 +580,7 @@ def main():
     # are still usable here — unlike code after app.exec() returns, which
     # would run too late to stop anything cleanly.
     app.aboutToQuit.connect(_shutdown)
+    _st.mark("event loop starting")
 
     # 啟動 PyQt 應用程式事件循環，這會管理所有 PyQt 視窗
     sys.exit(app.exec())
