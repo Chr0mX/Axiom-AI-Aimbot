@@ -338,3 +338,32 @@ class TestSplashFormatting:
         vals = [progress_for(s) for s in _PROGRESS_STAGES]
         assert vals == sorted(vals) and vals[-1] == 1.0
         assert progress_for("admin check") is None
+
+
+class TestContentCap:
+    def test_cap_depends_on_columns(self):
+        assert ui_layout.content_cap(False) == ui_layout.MAX_CONTENT_SINGLE
+        assert ui_layout.content_cap(True) == ui_layout.MAX_CONTENT_MULTI
+        assert ui_layout.MAX_CONTENT_SINGLE < ui_layout.MAX_CONTENT_MULTI
+
+    def test_single_cap_still_allows_a_single_column_but_not_two(self):
+        # a one-column page capped at MAX_CONTENT_SINGLE must not be wide enough to become two columns by itself
+        assert ui_layout.columns_for_width(ui_layout.MAX_CONTENT_SINGLE) == 1
+        assert ui_layout.columns_for_width(ui_layout.MAX_CONTENT_MULTI) == 2
+
+    def test_margins_unchanged_when_it_fits(self):
+        assert ui_layout.side_margins(900, 28, 28, 880) == (28, 28)
+        assert ui_layout.side_margins(100, 28, 28, 880) == (28, 28)
+
+    def test_margins_centre_the_body(self):
+        left, right = ui_layout.side_margins(1280, 28, 28, 880)
+        assert (1280 - left - right) == 880
+        assert abs(left - right) <= 1
+        assert left >= 28 and right >= 28
+
+    def test_odd_extra_pixel_goes_right_and_total_is_exact(self):
+        left, right = ui_layout.side_margins(1281, 28, 28, 880)
+        assert 1281 - left - right == 880 and right == left + 1
+
+    def test_no_cap_means_unchanged(self):
+        assert ui_layout.side_margins(3000, 28, 28, 0) == (28, 28)

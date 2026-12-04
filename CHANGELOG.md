@@ -8,6 +8,8 @@
 - **Pipeline Timing** (Other page, Qt and Web Control): per-stage latency (UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aim, frame age) with p50/p95/p99/max and a Copy report button; `AXIOM_PIPELINE_LOG=1` logs it every 10 s; extra diagnostic rows (inference run/copy split, GC pauses, GIL/OS stall `gil_lag`, Qt main-thread lag and paint time); `AXIOM_SWITCH_INTERVAL_MS` experiment knob. `tools/bench_udp.py` gained `jpeg-bench` and `preprocess-bench`.
 
 ### Changed
+- **Status Panel opens after the pages are built**, so pressing it during start-up no longer hangs it.
+- **Settings pages no longer stretch on wide windows**: the page body is centred and capped (880 px for one-column pages, 1500 px for two-column ones), so titles and their controls stay close together.
 - **Start-up splash** now lists the main steps as they finish (pywin32/ONNX Runtime/CUDA/TensorRT libraries, settings, overlay, pages) with a progress bar, and the settings window is shown at its intended size once the splash closes. Set `AXIOM_NO_SPLASH=1` to disable it.
 
 ## [6.4] – 2026-11-30

@@ -418,7 +418,7 @@ def main():
     toggle_thread.start()
 
     from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtCore import Qt
+    from PyQt6.QtCore import Qt, QTimer
 
     # The splash path (module top) may already have created the QApplication.
     app = QApplication.instance()
@@ -489,13 +489,6 @@ def main():
 
         threading.Thread(target=_start_web_control, name="web-control-start", daemon=True).start()
 
-    # 建立並顯示新的狀態面板（根據配置決定是否顯示）
-    status_panel = StatusPanel(config)
-    if config.show_status_panel:
-        status_panel.show()
-    else:
-        status_panel.hide()
-    
     # 根據配置控制終端視窗的顯示
     from win_utils import show_console, hide_console
     if config.show_console:
@@ -528,6 +521,25 @@ def main():
         settings_window.activateWindow()
         settings_window.ensure_initial_geometry()
     _st.mark("settings window shown")
+
+    # The Status Panel (always on top, draggable) is created only now, after the pages are built and the
+    # window is up: while AxiomWindow was being constructed the GUI thread was busy, so pressing the panel
+    # in that window hung it. singleShot(0) lets the window paint first; the reference is kept alive.
+    status_panel_holder: list = []
+
+    def _create_status_panel() -> None:
+        try:
+            panel = StatusPanel(config)
+            status_panel_holder.append(panel)
+            if config.show_status_panel:
+                panel.show()
+            else:
+                panel.hide()
+            _st.mark("status panel ready")
+        except Exception:
+            logger.exception("Status panel failed to start")
+
+    QTimer.singleShot(0, _create_status_panel)
 
     # 啟動 AI 偵測線程（使用配置中的模型路徑）
     # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the
