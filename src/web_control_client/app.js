@@ -2345,7 +2345,7 @@
   var setAdvancedFromServer = null;
 
   // Other tab: per-stage timing from /api/status (core/pipeline_stats.py); empty when detection is not running.
-  var PIPELINE_ORDER = ["udp_assembly", "jpeg_decode", "grab", "preprocess", "queue_wait", "infer", "infer_run", "infer_copy", "postprocess", "nms", "aim", "gc", "loop_period", "frame_age"];
+  var PIPELINE_ORDER = ["udp_assembly", "jpeg_decode", "grab", "preprocess", "queue_wait", "infer", "infer_run", "infer_copy", "postprocess", "nms", "aim", "gil_lag", "qt_lag", "qt_paint", "gc", "loop_period", "frame_age"];
   function pipelineText(p, slowest) {
     if (!p) return "No data yet (detection must be running).";
     var lines = ["stage            p50     p95     max"];
@@ -2973,7 +2973,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "30") return;
+    if (cssVer !== "31") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

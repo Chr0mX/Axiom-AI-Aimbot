@@ -117,3 +117,33 @@ def test_gc_hook_records_pause_and_stages_ordered():
         gc.callbacks.remove(ps._gc_callback)
     assert ps.STAGES.index("infer_run") == ps.STAGES.index("infer") + 1
     assert ps.slowest({"gc": {"p95": 99.0}, "infer_run": {"p95": 50.0}, "infer": {"p95": 5.0}}) == "infer"
+
+
+def test_watchdog_records_oversleep_with_fake_clock():
+    from core import pipeline_stats as ps
+    ps.STATS.reset()
+    ticks = iter([0.0, 0.0035, 0.0035, 0.0045])      # 1st sleep returns 3.5 ms late-ish, 2nd on time-ish
+    calls = {"n": 0}
+
+    def clock():
+        return next(ticks)
+
+    def stop():
+        calls["n"] += 1
+        return calls["n"] > 2
+
+    ps._watchdog_loop(sleep=lambda s: None, clock=clock, stop=stop)
+    s = ps.STATS.summarize()["gil_lag"]
+    assert s["n"] == 2 and abs(s["max"] - 2.5) < 1e-6          # (3.5 ms - 1 ms) = 2.5 ms
+
+
+def test_switch_interval_env_parsing():
+    from core.pipeline_stats import switch_interval_from_env as f
+    assert f("1") == 0.001 and f("0.5") == 0.0005
+    assert f(None) is None and f("abc") is None and f("0") is None and f("100") is None
+
+
+def test_new_stages_are_not_counted_as_work():
+    from core import pipeline_stats as ps
+    assert ps.slowest({"gil_lag": {"p95": 99.0}, "qt_lag": {"p95": 80.0}, "qt_paint": {"p95": 70.0},
+                       "postprocess": {"p95": 1.0}}) == "postprocess"

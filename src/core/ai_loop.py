@@ -440,6 +440,7 @@ def ai_logic_loop(
         return config.Running and _active_loop_token is loop_token
 
     _ps.install_gc_hook()   # GC pauses show up as the 'gc' pipeline stage
+    _ps.start_watchdog()    # 1 ms sleeper: oversleep = 'gil_lag' (GIL / OS stall)
     input_name = model.get_inputs()[0].name
     is_end2end = detect_end2end_output(model)
     logger.info("[AI Loop] Model output format: %s", "end-to-end [N, 6]" if is_end2end else "raw grid")

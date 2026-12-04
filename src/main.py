@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import os
+import time
 
 # Cap OpenMP / MKL / OpenBLAS thread pools to 1 before any DLL is loaded.
 # PaddleOCR's cpu_threads=1 only limits Paddle's predictor; the underlying
@@ -118,6 +119,11 @@ from core import startup_timing as _st
 for _d in _pending_details:
     _st.detail(*_d)
 _st.mark("logging ready")
+from core import pipeline_stats as _ps_boot
+_sw = _ps_boot.switch_interval_from_env(os.environ.get("AXIOM_SWITCH_INTERVAL_MS"))
+if _sw is not None:                    # experiment knob: shorter GIL hand-over interval (default 5 ms)
+    sys.setswitchinterval(_sw)
+    logger.info("[Startup] sys.setswitchinterval(%.2f ms) from AXIOM_SWITCH_INTERVAL_MS", _sw * 1000.0)
 
 logger.info(f"Axiom v{__version__} Starting...")
 
@@ -580,6 +586,20 @@ def main():
     # are still usable here — unlike code after app.exec() returns, which
     # would run too late to stop anything cleanly.
     app.aboutToQuit.connect(_shutdown)
+    # 'qt_lag': how late an 8 ms timer fires on the Qt main thread (GUI/GIL busy-ness), shown in Pipeline Timing.
+    from PyQt6.QtCore import QTimer as _QtLagTimer, Qt as _QtLagQt
+    _qt_lag_state = [0.0]
+
+    def _qt_lag_tick() -> None:
+        t = time.perf_counter()
+        if _qt_lag_state[0]:
+            _ps_boot.add("qt_lag", max(0.0, t - _qt_lag_state[0] - 0.008))
+        _qt_lag_state[0] = t
+
+    _qt_lag_timer = _QtLagTimer()
+    _qt_lag_timer.setTimerType(_QtLagQt.TimerType.PreciseTimer)
+    _qt_lag_timer.timeout.connect(_qt_lag_tick)
+    _qt_lag_timer.start(8)
     _st.mark("event loop starting")
 
     # 啟動 PyQt 應用程式事件循環，這會管理所有 PyQt 視窗

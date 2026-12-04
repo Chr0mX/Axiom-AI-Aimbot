@@ -19,9 +19,10 @@ from array import array
 from typing import Dict, List, Optional
 
 STAGES = ("udp_assembly", "jpeg_decode", "grab", "preprocess", "queue_wait", "infer",
-          "infer_run", "infer_copy", "postprocess", "nms", "aim", "gc", "loop_period", "frame_age")
+          "infer_run", "infer_copy", "postprocess", "nms", "aim", "gil_lag", "qt_lag", "qt_paint", "gc", "loop_period", "frame_age")
 # Sub-stages / stall sources are not extra 'work' on top of their parent stage.
-_NOT_WORK = ("loop_period", "frame_age", "queue_wait", "infer_run", "infer_copy", "gc")
+_NOT_WORK = ("loop_period", "frame_age", "queue_wait", "infer_run", "infer_copy", "gc",
+             "gil_lag", "qt_lag", "qt_paint")
 RING_SIZE = 256
 STALE_AFTER_S = 3.0
 
@@ -148,6 +149,40 @@ def install_gc_hook() -> None:
     import gc
     if _gc_callback not in gc.callbacks:
         gc.callbacks.append(_gc_callback)
+
+
+_WATCHDOG_SLEEP_S = 0.001
+_watchdog_started = [False]
+
+
+def _watchdog_loop(sleep=time.sleep, clock=None, stop=None) -> None:
+    """Record how late a 1 ms sleep returns (``gil_lag``): a calm process gives ~0.1 ms, a stalled one (GIL held
+    by another thread, descheduled, timer tick) gives the stall length. ``stop`` is only for tests."""
+    clock = clock or now
+    while stop is None or not stop():
+        t0 = clock()
+        sleep(_WATCHDOG_SLEEP_S)
+        STATS.add("gil_lag", max(0.0, (clock() - t0) - _WATCHDOG_SLEEP_S))
+
+
+def start_watchdog() -> None:
+    """Start the ``gil_lag`` watchdog thread once (daemon; costs ~one wake-up per millisecond)."""
+    if _watchdog_started[0]:
+        return
+    _watchdog_started[0] = True
+    import threading
+    threading.Thread(target=_watchdog_loop, name="pipeline-gil-watchdog", daemon=True).start()
+
+
+def switch_interval_from_env(value) -> "float | None":
+    """``AXIOM_SWITCH_INTERVAL_MS`` -> seconds (0.05-20 ms), or None when unset/invalid."""
+    try:
+        ms = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not (0.05 <= ms <= 20.0):
+        return None
+    return ms / 1000.0
 
 
 def publish(config, force: bool = False) -> None:
