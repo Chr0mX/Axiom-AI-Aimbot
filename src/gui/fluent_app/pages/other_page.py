@@ -77,6 +77,19 @@ class OtherPage(BasePage):
         self.threadPriorityCard.hBoxLayout.addWidget(self.threadPriorityCombo, 0, Qt.AlignmentFlag.AlignRight)
         self.threadPriorityCard.hBoxLayout.addSpacing(16)
 
+        # GIL switch interval (core/perf_tuning.py): applied live; the same as launching with AXIOM_SWITCH_INTERVAL_MS.
+        self.switchIntervalCombo = ComboBox()
+        self.switchIntervalCombo.addItems(self._switchIntervalLabels())
+        self.switchIntervalCombo.setMinimumWidth(150)
+        self.switchIntervalCard = SettingCard(
+            FluentIcon.SPEED_OFF,
+            t("switch_interval", "GIL Switch Interval"),
+            t("switch_interval_desc", "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately."),
+            self.perfGroup
+        )
+        self.switchIntervalCard.hBoxLayout.addWidget(self.switchIntervalCombo, 0, Qt.AlignmentFlag.AlignRight)
+        self.switchIntervalCard.hBoxLayout.addSpacing(16)
+
         # Pipeline timing (core/pipeline_stats.py): live per-stage numbers + a copyable report to share.
         self.pipelineCard = SettingCard(
             FluentIcon.SPEED_HIGH,
@@ -299,6 +312,7 @@ class OtherPage(BasePage):
 
         # Performance
         self.perfGroup.addSettingCard(self.threadPriorityCard)
+        self.perfGroup.addSettingCard(self.switchIntervalCard)
         self.perfGroup.addSettingCard(self.pipelineCard)
         self.addContent(self.perfGroup)
 
@@ -383,6 +397,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
 
         # Performance
         self.threadPriorityCombo.currentTextChanged.connect(self._onThreadPriorityChanged)
+        self.switchIntervalCombo.currentIndexChanged.connect(self._onSwitchIntervalChanged)
 
         # 程式控制
         self.showConsoleCard.checkedChanged.connect(self._onShowConsoleChanged)
@@ -428,6 +443,12 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             _prio_rev.get(getattr(self._config, 'thread_priority', 'high'), "High"))
         self.threadPriorityCombo.blockSignals(False)
 
+        from core.perf_tuning import SWITCH_INTERVAL_CHOICES_MS, normalize_switch_interval_ms
+        self.switchIntervalCombo.blockSignals(True)
+        self.switchIntervalCombo.setCurrentIndex(
+            SWITCH_INTERVAL_CHOICES_MS.index(normalize_switch_interval_ms(getattr(self._config, 'switch_interval_ms', 0))))
+        self.switchIntervalCombo.blockSignals(False)
+
         web_control_on = bool(getattr(self._config, 'web_control_enabled', False))
         self.webControlEnableCard.setChecked(web_control_on)
         self.webControlPortSpin.blockSignals(True)
@@ -454,6 +475,17 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             dlg.exec()
         except Exception as e:
             print(f"[Language] Failed to open language dialog: {e}")
+
+    @staticmethod
+    def _switchIntervalLabels():
+        return [t("switch_interval_default", "Default (5 ms)"), "2 ms", "1 ms", "0.5 ms"]
+
+    def _onSwitchIntervalChanged(self, index):
+        if not self._config or index < 0:
+            return
+        from core import perf_tuning
+        self._config.switch_interval_ms = perf_tuning.SWITCH_INTERVAL_CHOICES_MS[index]
+        perf_tuning.apply_switch_interval(self._config)          # takes effect immediately
 
     def _onThreadPriorityChanged(self, text):
         if not self._config:
@@ -879,6 +911,14 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.threadPriorityCard.titleLabel.setText(t("thread_priority", "Thread Priority"))
         self.threadPriorityCard.contentLabel.setText(
             t("thread_priority_desc", "CPU priority for inference, capture and preprocess threads. Takes effect on next inference start."))
+        self.switchIntervalCard.titleLabel.setText(t("switch_interval", "GIL Switch Interval"))
+        self.switchIntervalCard.contentLabel.setText(
+            t("switch_interval_desc", "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately."))
+        _si = self.switchIntervalCombo.currentIndex()
+        self.switchIntervalCombo.blockSignals(True)
+        self.switchIntervalCombo.setItemText(0, t("switch_interval_default", "Default (5 ms)"))
+        self.switchIntervalCombo.setCurrentIndex(_si)
+        self.switchIntervalCombo.blockSignals(False)
 
         # 程式控制
         self.showConsoleCard.titleLabel.setText(t("show_console"))

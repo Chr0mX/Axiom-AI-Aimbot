@@ -611,5 +611,8 @@
   "pipeline_timing_desc": "Where each frame's time goes while detection runs.",
   "pipeline_no_data": "No data yet.",
   "pipeline_copy": "Copy report",
-  "pipeline_copied": "Report copied to the clipboard"
+  "pipeline_copied": "Report copied to the clipboard",
+  "switch_interval": "GIL Switch Interval",
+  "switch_interval_desc": "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately.",
+  "switch_interval_default": "Default (5 ms)"
 }

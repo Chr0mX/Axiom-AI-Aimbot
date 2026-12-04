@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=31">
+  <link rel="stylesheet" href="styles.css?v=32">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -931,6 +931,38 @@
               <div class="field-control">
                 <label class="switch">
                   <input type="checkbox" id="inf-single_target_mode" data-key="single_target_mode" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module">
+          <div class="field-group-title">Performance</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">GIL Switch Interval</div>
+                <div class="field-desc">How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately.</div>
+              </div>
+              <div class="field-control">
+                <select id="inf-switch_interval_ms" data-key="switch_interval_ms" data-type="choice">
+                  <option value="0">Default (5 ms)</option>
+                  <option value="2">2 ms</option>
+                  <option value="1">1 ms</option>
+                  <option value="0.5">0.5 ms</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-gpu-preprocess-card">
+              <div class="field-info">
+                <div class="field-title">GPU Preprocessing</div>
+                <div class="field-desc">Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only; falls back automatically). Compare the Preprocess row in Pipeline Timing.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="inf-gpu_preprocess_enabled" data-key="gpu_preprocess_enabled" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -2771,6 +2803,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=31"></script>
+  <script src="app.js?v=32"></script>
 </body>
 </html>

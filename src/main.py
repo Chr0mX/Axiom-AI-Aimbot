@@ -352,6 +352,8 @@ def main():
 
     config = Config()
     load_config(config)
+    from core import perf_tuning
+    perf_tuning.apply_switch_interval(config)      # saved GIL switch interval (AXIOM_SWITCH_INTERVAL_MS still wins)
 
     # Interface look ('glass' default / 'classic'): chosen once, before any GUI widget class is bound
     # (components/ui_kit locks it on first import); changing it in Visuals -> Appearance restarts Axiom.
