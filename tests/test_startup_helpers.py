@@ -91,3 +91,41 @@ def test_span_does_not_fire_the_mark_listener():
         st.set_listener(None)
     assert seen == []
     assert ms >= 0.0
+
+
+# ── core.startup_profile ────────────────────────────────────────────────────────
+from core import startup_profile as sp  # noqa: E402
+
+
+def test_profile_is_a_no_op_when_disabled(monkeypatch, tmp_path):
+    monkeypatch.delenv("AXIOM_PROFILE_STARTUP", raising=False)
+    monkeypatch.setenv("AXIOM_USER_DIR", str(tmp_path))
+    ran = []
+    with sp.profile("noop"):
+        ran.append(1)
+    assert ran == [1]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_profile_writes_report_and_stats_when_enabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("AXIOM_PROFILE_STARTUP", "1")
+    monkeypatch.setenv("AXIOM_USER_DIR", str(tmp_path))
+
+    def busy():
+        return sum(i * i for i in range(20000))
+
+    with sp.profile("unit test/phase"):          # label is sanitised for the file name
+        busy()
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == ["startup_profile_unit_test_phase.prof", "startup_profile_unit_test_phase.txt"]
+    text = (tmp_path / "startup_profile_unit_test_phase.txt").read_text(encoding="utf-8")
+    assert "top 40 by cumulative time" in text and "busy" in text
+
+
+def test_profile_does_not_swallow_the_body_exception(monkeypatch, tmp_path):
+    monkeypatch.setenv("AXIOM_PROFILE_STARTUP", "1")
+    monkeypatch.setenv("AXIOM_USER_DIR", str(tmp_path))
+    with pytest.raises(ValueError):
+        with sp.profile("boom"):
+            raise ValueError("x")
+    assert (tmp_path / "startup_profile_boom.txt").exists()      # the report is still written

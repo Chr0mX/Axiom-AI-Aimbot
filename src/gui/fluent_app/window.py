@@ -49,7 +49,10 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
     _glass = ui_style.is_glass()
 
     def __init__(self):
+        _w0 = _stt.now()
         super().__init__()
+        _stt.span("AxiomWindow: FluentWindow base init", _w0)
+        _w0 = _stt.now()
         if self._glass:
             install_tooltip_style()      # once, before the pages exist (an app-level QSS change re-polishes every widget)
 
@@ -144,6 +147,8 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             if self._glass:
                 self.titleBar.hBoxLayout.setContentsMargins(16, 0, 6, 0)
 
+        _stt.span("AxiomWindow: init before pages", _w0)
+
         # Setup Pages - using new tab key names
 
         # Each constructor is timed (startup log only) to show which pages dominate AxiomWindow construction.
@@ -181,11 +186,14 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         self.convertInterface.setObjectName("convertInterface")
         self.otherInterface.setObjectName("otherInterface")
 
+        _w0 = _stt.now()
         self.initNavigation()
+        _w0 = self._spanPage("AxiomWindow: initNavigation", _w0)
         if self._glass:
             self.initChrome()
         else:
             self.initClassicChrome()
+        _w0 = self._spanPage("AxiomWindow: initChrome", _w0)
 
         # Re-sync a page's widgets from the live Config every time the user
         # navigates to it (zero-lag — doesn't wait for the timer below) and
@@ -254,6 +262,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
 
         # Automatically check for updates
         QTimer.singleShot(2000, self.check_for_updates)
+        _stt.span("AxiomWindow: init tail (timers, preview panel)", _w0)
 
     def check_for_updates(self):
         """Starts a background thread to check for updates"""
@@ -483,6 +492,12 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         _timed = not getattr(self, "_setConfigTimed", False)
         self._setConfigTimed = True
         _t = _stt.now()
+
+        def _lap(label):
+            nonlocal _t
+            if _timed:
+                _t = self._spanPage(label, _t)
+
         self._config = config
         pages = [
             self.displayInterface, self.modelInterface, self.captureInterface,
@@ -493,9 +508,9 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         for page in pages:
             if hasattr(page, 'setConfig'):
                 page.setConfig(config)
-            if _timed:
-                _t = self._spanPage(f"{type(page).__name__}.setConfig", _t)
+            _lap(f"{type(page).__name__}.setConfig")
         self.applyAdvancedSettings()
+        _lap("setConfig: applyAdvancedSettings")
         
         # 從配置還原主題設定（無條件強制套用，避免狀態不一致）
         saved_dark = getattr(config, 'dark_mode', False)
@@ -507,29 +522,39 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             setTheme(Theme.LIGHT)
             qconfig.set(qconfig.themeMode, Theme.LIGHT, save=False)
             self._isDarkTheme = False
+        _lap("setConfig: setTheme + qconfig")
         if self._glass:
             self._updateThemeButton()
+            _lap("setConfig: _updateThemeButton")
             ui_motion.set_animations_enabled(bool(getattr(config, 'ui_animations', True)))
             refresh_motion(self)
+            _lap("setConfig: refresh_motion")
             ui_accent.set_accent(getattr(config, 'accent_color', ui_accent.DEFAULT_ACCENT))
+            _lap("setConfig: ui_accent.set_accent")
         else:
             self.themeButton.setIcon(FluentIcon.BRIGHTNESS if self._isDarkTheme else FluentIcon.QUIET_HOURS)
         setThemeColor(QColor(ThemeColors.ACCENT.get()))
+        _lap("setConfig: setThemeColor")
         self._forceWindowsTitleBarColor(isDark=self._isDarkTheme)
         self.updateLogo()
+        _lap("setConfig: titlebar color + logo")
         if self._glass:
             self._navDock = 'left' if getattr(config, 'nav_dock', 'top') == 'left' else 'top'
             self.layoutChrome()
         else:
             self.updateIcons()
+        _lap("setConfig: layoutChrome / updateIcons")
 
         # 更新頁面內的主題相關圖標（如 Discord 按鈕）
         if hasattr(self, 'otherInterface') and hasattr(self.otherInterface, '_updateDiscordIcon'):
             self.otherInterface._updateDiscordIcon()
+        _lap("setConfig: discord icon")
 
         # 重新套用 Acrylic 效果和主題樣式（使用 config 中的 alpha 值）
         self._applyAcrylicEffect()
+        _lap("setConfig: _applyAcrylicEffect")
         self._applyThemeStyles()
+        _lap("setConfig: _applyThemeStyles")
         if self._glass:
             self._backdropKey = None
             self.update()
@@ -537,14 +562,14 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         # 確保參數管理頁的左右面板在配置更新後立即重繪磨砂樣式
         if hasattr(self, 'configInterface'):
             self.configInterface._applyPanelStyles()
+        _lap("setConfig: configInterface._applyPanelStyles")
 
         if hasattr(self, 'previewPanel'):
             self.previewPanel.setConfig(config)
         # (The Visuals page is not hidden for UVC/NDI/UDP: its detection-box settings are also drawn
         # by screen_capture._draw_detection_overlay() into the preview.)
         self.updatePreviewPanelVisibility()
-        if _timed:
-            _stt.span("AxiomWindow.setConfig (theme/chrome)", _t)   # everything after the page loop
+        _lap("setConfig: previewPanel")
 
     def updatePreviewPanelVisibility(self) -> None:
         """Show/hide preview panel based on screenshot method and uvc_show_window toggle."""

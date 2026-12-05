@@ -503,15 +503,22 @@ def main():
     from core.config_manager import ConfigManager
     
     _st.mark("window module imported")
-    settings_window = AxiomWindow()
+    from core import startup_profile as _sprof     # AXIOM_PROFILE_STARTUP=1 profiles these two phases; else no-op
+    with _sprof.profile("window-build"):
+        settings_window = AxiomWindow()
     _st.mark("AxiomWindow built")
     _st.detail("Settings pages", "10 pages built")
     _st.detail("Inference backend", str(getattr(config, "inference_backend", "auto")))
     
     # 注入配置實例給 GUI
-    settings_window.setConfig(config)
-    settings_window.setConfigManager(ConfigManager())  # aim-only Preset manager (presets/)
-    settings_window.setFullConfigManager(ConfigManager(aim_only=False))
+    with _sprof.profile("window-setconfig"):
+        _t_cfg = _st.now()
+        settings_window.setConfig(config)
+        _t_cfg = _st.span("setConfig (whole call)", _t_cfg)
+        settings_window.setConfigManager(ConfigManager())  # aim-only Preset manager (presets/)
+        _t_cfg = _st.span("setConfigManager (aim-only)", _t_cfg)
+        settings_window.setFullConfigManager(ConfigManager(aim_only=False))
+        _st.span("setFullConfigManager", _t_cfg)
     
     if _splash is not None:
         _st.set_listener(None)
