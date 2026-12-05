@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 from . import ai_aiming
 from . import pipeline_stats as _ps
+from . import startup_timing as _startup_timing
 from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
 from .ai_aiming import process_aiming
 from .ai_loop_state import LoopState
@@ -1083,6 +1084,7 @@ def ai_logic_loop(
                             continue
                         outputs = model.run(None, {input_name: input_tensor})
                     t3 = time.perf_counter()
+                    _startup_timing.mark_once("AI first inference completed")   # first successful model run
                     boxes, confidences, class_ids = postprocess_outputs(
                         outputs,
                         latest_region['width'],

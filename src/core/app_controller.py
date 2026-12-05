@@ -58,6 +58,8 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from . import startup_timing as _startup_timing   # light (logging/os/threading/time); marks fire once per process
+
 if TYPE_CHECKING:
     from .config import Config
 
@@ -314,6 +316,7 @@ def start_ai_threads(
             else:
                 model = ort.InferenceSession(model_path, providers=providers)
 
+            _startup_timing.mark_once("AI session created")
             actual_providers = model.get_providers()
             if actual_providers:
                 config.current_provider = actual_providers[0]
@@ -353,6 +356,7 @@ def start_ai_threads(
 
         ai_thread.start()
         auto_fire_thread.start()
+        _startup_timing.mark_once("AI threads started")
         return True
 
 

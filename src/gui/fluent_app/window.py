@@ -31,6 +31,7 @@ from .components.caption_buttons import CaptionIconButton, style_caption_buttons
 from .components.motion import Tween, fade_in, DUR, DUR_SLOW
 from .components.notify import notify
 from core import ui_accent, ui_motion, ui_status, ui_style
+from core import startup_timing as _stt
 from .window_classic import ClassicWindowMixin
 try:                                   # CPU % for the status pill; the pill hides the cell without it
     import psutil as _psutil
@@ -145,16 +146,28 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
 
         # Setup Pages - using new tab key names
 
+        # Each constructor is timed (startup log only) to show which pages dominate AxiomWindow construction.
+        _t = _stt.now()
         self.displayInterface = VisualsPage(self)  # tab_display
+        _t = self._spanPage("VisualsPage ctor", _t)
         self.modelInterface = ModelPage(self)       # tab_model
+        _t = self._spanPage("ModelPage ctor", _t)
         self.captureInterface = CapturePage(self)   # tab_capture
+        _t = self._spanPage("CapturePage ctor", _t)
         self.inferenceInterface = InferencePage(self)  # tab_inference
+        _t = self._spanPage("InferencePage ctor", _t)
         self.aimInterface = AimPage(self)           # tab_aim_control
+        _t = self._spanPage("AimPage ctor", _t)
         self.triggerInterface = TriggerPage(self)   # tab_auto_features
+        _t = self._spanPage("TriggerPage ctor", _t)
         self.keysInterface = KeysPage(self)         # tab_keys
+        _t = self._spanPage("KeysPage ctor", _t)
         self.configInterface = ConfigsPage(self)    # tab_config_management
+        _t = self._spanPage("ConfigsPage ctor", _t)
         self.convertInterface = ConvertPage(self)   # tab_convert
+        _t = self._spanPage("ConvertPage ctor", _t)
         self.otherInterface = OtherPage(self)       # tab_program_control
+        _t = self._spanPage("OtherPage ctor", _t)
 
 
         self.displayInterface.setObjectName("displayInterface")
@@ -458,8 +471,18 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         self._geometryEnsured = False
         self.ensure_initial_geometry()
 
+    @staticmethod
+    def _spanPage(label, t0):
+        """Log ``label``'s duration to the startup log and return a fresh start time for the next step."""
+        _stt.span(label, t0)
+        return _stt.now()
+
     def setConfig(self, config):
         """設定 Config 實例並傳遞給所有頁面"""
+        # Timed on the first call only (start-up); later calls (preset loads) stay quiet in the log.
+        _timed = not getattr(self, "_setConfigTimed", False)
+        self._setConfigTimed = True
+        _t = _stt.now()
         self._config = config
         pages = [
             self.displayInterface, self.modelInterface, self.captureInterface,
@@ -470,6 +493,8 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         for page in pages:
             if hasattr(page, 'setConfig'):
                 page.setConfig(config)
+            if _timed:
+                _t = self._spanPage(f"{type(page).__name__}.setConfig", _t)
         self.applyAdvancedSettings()
         
         # 從配置還原主題設定（無條件強制套用，避免狀態不一致）
@@ -518,6 +543,8 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         # (The Visuals page is not hidden for UVC/NDI/UDP: its detection-box settings are also drawn
         # by screen_capture._draw_detection_overlay() into the preview.)
         self.updatePreviewPanelVisibility()
+        if _timed:
+            _stt.span("AxiomWindow.setConfig (theme/chrome)", _t)   # everything after the page loop
 
     def updatePreviewPanelVisibility(self) -> None:
         """Show/hide preview panel based on screenshot method and uvc_show_window toggle."""

@@ -169,15 +169,11 @@ if _early_backend != "directml":
 
 # 初始化 pywin32 - 必須先導入 pywintypes
 import pywintypes  # noqa: F401  (side effect: must load before any other pywin32 module)
+_st.mark("onnxruntime import start")
 import onnxruntime as ort
 _st.mark("onnxruntime imported")
-try:
-    _pretty = {"Tensorrt": "TensorRT", "Cuda": "CUDA", "Dml": "DirectML", "CPU": "CPU"}
-    _providers = [_pretty.get(p.replace("ExecutionProvider", ""), p.replace("ExecutionProvider", ""))
-                  for p in ort.get_available_providers()]
-    _st.detail("ONNX Runtime", f"{ort.__version__}  ({', '.join(_providers)})")
-except Exception:  # noqa: BLE001 - cosmetic
-    _st.detail("ONNX Runtime", "loaded")
+# The provider list (a cosmetic splash item) is queried further down, after the CUDA/TensorRT DLL directories
+# are registered: the comment below requires that no ORT call precedes that registration.
 
 # ── CUDA / cuDNN DLL pre-registration ────────────────────────────────────────
 # MUST happen immediately after `import onnxruntime` and before ANY ort call
@@ -190,6 +186,9 @@ except Exception:  # noqa: BLE001 - cosmetic
 #   <site-packages>/nvidia/cublas/bin/        – cublas64_12.dll, cublasLt64_12.dll
 #   <site-packages>/nvidia/cudnn/bin/         – cudnn*.dll
 # ---------------------------------------------------------------------------
+from core import dll_registry as _dll_registry   # shared with core/session_utils.py: each dir registered once
+
+
 def _register_nvidia_dll_dirs() -> None:
     """Add every nvidia sub-package bin/ dir to the Windows DLL search path."""
     if sys.platform != "win32":
@@ -226,12 +225,8 @@ def _register_nvidia_dll_dirs() -> None:
                 bin_dir = os.path.join(sp, "nvidia", sub, "bin")
                 if not os.path.isdir(bin_dir):
                     continue
-                # Both PATH and add_dll_directory are needed on Win 10+
-                os.environ["PATH"] = f"{bin_dir};{os.environ.get('PATH', '')}"
-                try:
-                    os.add_dll_directory(bin_dir)
-                except (AttributeError, OSError):
-                    pass
+                # Both PATH and add_dll_directory are needed on Win 10+ (done once per directory, handle kept)
+                _dll_registry.add_dll_dir(bin_dir)
                 registered.append(bin_dir)
 
             # TensorRT DLLs — tensorrt-cu12-libs wheel puts nvinfer_10.dll and
@@ -239,11 +234,7 @@ def _register_nvidia_dll_dirs() -> None:
             # under nvidia/).  ORT's TensorRT EP probes for these at load time.
             trt_libs = os.path.join(sp, "tensorrt_libs")
             if os.path.isdir(trt_libs):
-                os.environ["PATH"] = f"{trt_libs};{os.environ.get('PATH', '')}"
-                try:
-                    os.add_dll_directory(trt_libs)
-                except (AttributeError, OSError):
-                    pass
+                _dll_registry.add_dll_dir(trt_libs)
                 registered.append(trt_libs)
 
         _cuda_dirs = [d for d in registered if "tensorrt_libs" not in d]
@@ -296,6 +287,17 @@ if sys.platform == "win32":
                 _maybe_add_dll_dir(candidate)
 
 _st.mark("nvidia DLL dirs registered")
+
+# First ORT provider query: only now, after every DLL directory above is registered (see the pre-registration
+# comment). Cosmetic: it only feeds the splash item.
+try:
+    _pretty = {"Tensorrt": "TensorRT", "Cuda": "CUDA", "Dml": "DirectML", "CPU": "CPU"}
+    _providers = [_pretty.get(p.replace("ExecutionProvider", ""), p.replace("ExecutionProvider", ""))
+                  for p in ort.get_available_providers()]
+    _st.detail("ONNX Runtime", f"{ort.__version__}  ({', '.join(_providers)})")
+except Exception:  # noqa: BLE001 - cosmetic
+    _st.detail("ONNX Runtime", "loaded")
+_st.mark("onnxruntime providers queried")
 
 # Splash: Qt must come up AFTER onnxruntime and the CUDA/TensorRT DLL registration (loading Qt first made
 # onnxruntime's DLL initialisation fail on some machines), but before the first-party imports, config and
@@ -552,7 +554,7 @@ def main():
                     logger.warning("AI 偵測線程啟動失敗，請檢查模型路徑")
             except Exception:
                 logger.exception("AI start-up failed")
-            _st.mark("AI threads started (background)")
+            _st.mark("AI start returned (background)")
 
         threading.Thread(target=_start_ai_in_background, name="ai-start", daemon=True).start()
 

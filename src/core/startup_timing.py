@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 
 _T0 = time.perf_counter()
@@ -49,6 +50,33 @@ def set_listener(fn) -> None:
     """Call ``fn(label)`` on every mark (used to drive the start-up splash text)."""
     global _listener
     _listener = fn
+
+
+_marked_once: set = set()
+_once_lock = threading.Lock()
+
+
+def mark_once(label: str) -> None:
+    """``mark(label)`` the first time only (thread-safe). For events that can repeat, such as an AI restart."""
+    with _once_lock:
+        if label in _marked_once:
+            return
+        _marked_once.add(label)
+    mark(label)
+
+
+def now() -> float:
+    """Start time for ``span()``."""
+    return time.perf_counter()
+
+
+def span(label: str, t0: float) -> float:
+    """Log how long ``label`` took since ``t0`` (from ``now()``) without touching the mark sequence or the
+    splash listener. Returns the elapsed milliseconds."""
+    ms = (time.perf_counter() - t0) * 1000.0
+    if _enabled:
+        _log.info("[Startup] %-32s took %6.1f ms", label, ms)
+    return ms
 
 
 def mark(label: str) -> float:
