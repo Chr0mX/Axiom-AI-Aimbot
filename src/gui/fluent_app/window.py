@@ -535,10 +535,14 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             self.keysInterface, self.configInterface, self.convertInterface,
             self.otherInterface
         ]
-        for page in pages:
-            if hasattr(page, 'setConfig'):
-                page.setConfig(config)
-            _lap(f"{type(page).__name__}.setConfig")
+        self._deferThemeStyles = True      # pages may trigger whole-window restyles; one pass runs below
+        try:
+            for page in pages:
+                if hasattr(page, 'setConfig'):
+                    page.setConfig(config)
+                _lap(f"{type(page).__name__}.setConfig")
+        finally:
+            self._deferThemeStyles = False
         self.applyAdvancedSettings()
         _lap("setConfig: applyAdvancedSettings")
         
@@ -1120,6 +1124,10 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         """
         if not self._glass:
             return self._classicApplyThemeStyles()
+        if getattr(self, '_deferThemeStyles', False):
+            # setConfig() is loading pages (a page's checkbox handler may ask for a restyle); it runs one
+            # full pass at the end that covers everything, so skip the intermediate whole-window passes.
+            return
         from PyQt6.QtGui import QPainter
         from PyQt6.QtWidgets import QAbstractScrollArea
         from qfluentwidgets import SegmentedWidget as _SW
@@ -1133,10 +1141,15 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                        "NavigationPanel { background-color: transparent; }"
                        "NavigationTreeWidget { background-color: transparent; }")
             setCustomStyleSheet(self.navigationInterface, nav_qss, nav_qss)
+            _sa_qss = "background-color: transparent; border: none;"
+            _vp_qss = "background-color: transparent;"
             for sa in self.findChildren(QAbstractScrollArea):
-                sa.setStyleSheet("background-color: transparent; border: none;")
-                if sa.viewport():
-                    sa.viewport().setStyleSheet("background-color: transparent;")
+                # setStyleSheet re-polishes all descendants even for an identical string, so skip no-ops
+                if sa.styleSheet() != _sa_qss:
+                    sa.setStyleSheet(_sa_qss)
+                vp = sa.viewport()
+                if vp and vp.styleSheet() != _vp_qss:
+                    vp.setStyleSheet(_vp_qss)
 
         if hasattr(self, 'titleBar'):       # transparent title bar, larger title text
             text_color = '#FFFFFF' if self._isDarkTheme else '#1A1A1A'
