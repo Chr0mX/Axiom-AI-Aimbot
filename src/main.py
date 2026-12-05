@@ -499,12 +499,17 @@ def main():
         hide_console()
     
     # 在主線程中創建設置 GUI（不使用線程）
-    from gui.fluent_app.window import AxiomWindow
+    from gui.fluent_app.window import AxiomWindow, preapply_appearance
     from core.config_manager import ConfigManager
     
     _st.mark("window module imported")
     from core import startup_profile as _sprof     # AXIOM_PROFILE_STARTUP=1 profiles these two phases; else no-op
     with _sprof.profile("window-build"):
+        # Activate the configured theme/accent while no widgets exist yet, so setConfig() does not
+        # have to re-style all pages again (setTheme/setThemeColor touch every registered widget).
+        _t_pre = _st.now()
+        preapply_appearance(config)
+        _st.span("preapply theme/accent", _t_pre)
         settings_window = AxiomWindow()
     _st.mark("AxiomWindow built")
     _st.detail("Settings pages", "10 pages built")
@@ -514,9 +519,11 @@ def main():
     with _sprof.profile("window-setconfig"):
         _t_cfg = _st.now()
         settings_window.setConfig(config)
-        _t_cfg = _st.span("setConfig (whole call)", _t_cfg)
+        _st.span("setConfig (whole call)", _t_cfg)       # span() returns elapsed ms, not a new start time
+        _t_cfg = _st.now()
         settings_window.setConfigManager(ConfigManager())  # aim-only Preset manager (presets/)
-        _t_cfg = _st.span("setConfigManager (aim-only)", _t_cfg)
+        _st.span("setConfigManager (aim-only)", _t_cfg)
+        _t_cfg = _st.now()
         settings_window.setFullConfigManager(ConfigManager(aim_only=False))
         _st.span("setFullConfigManager", _t_cfg)
     

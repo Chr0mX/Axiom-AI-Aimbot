@@ -42,6 +42,37 @@ from version import __version__
 
 
 
+def _set_theme_if_changed(theme) -> bool:
+    """``setTheme`` re-styles every registered widget even when the theme is unchanged, so only
+    call it when the mode really differs. Returns True if it applied the theme."""
+    if qconfig.theme == theme and qconfig.get(qconfig.themeMode) == theme:
+        return False
+    qconfig.set(qconfig.themeMode, theme, save=False)
+    setTheme(theme)
+    return True
+
+
+def _set_theme_color_if_changed(color: QColor) -> bool:
+    """Same idea for ``setThemeColor``: skip the full re-style when the colour is already current."""
+    if qconfig.get(qconfig.themeColor) == color:
+        return False
+    setThemeColor(color)
+    return True
+
+
+def preapply_appearance(config) -> None:
+    """Make the configured theme and accent current BEFORE ``AxiomWindow`` builds its pages.
+
+    ``setConfig`` used to switch theme/accent after all pages existed, which re-styled every
+    widget twice (setTheme + setThemeColor). With the right values already active those calls
+    become no-ops. No widgets are registered yet at this point, so this is cheap."""
+    theme = Theme.DARK if getattr(config, 'dark_mode', False) else Theme.LIGHT
+    if ui_style.is_glass():
+        ui_accent.set_accent(getattr(config, 'accent_color', ui_accent.DEFAULT_ACCENT))
+    _set_theme_if_changed(theme)
+    _set_theme_color_if_changed(QColor(ThemeColors.ACCENT.get()))
+
+
 class AxiomWindow(ClassicWindowMixin, FluentWindow):
     # The interface look, fixed for the whole run (main.py chooses it before this module is imported).
     # Glass: floating pill nav, status pill, backdrop, accent/animation/dock settings.
@@ -91,10 +122,9 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
 
         # Disable automatic following of system theme, force fixed theme
         _forced_theme = Theme.DARK if _currently_dark else Theme.LIGHT
-        qconfig.set(qconfig.themeMode, _forced_theme, save=False)
-        setTheme(_forced_theme)
+        _set_theme_if_changed(_forced_theme)
         # Propagate the app's own accent to all Fluent widgets
-        setThemeColor(QColor(ThemeColors.ACCENT.get()))
+        _set_theme_color_if_changed(QColor(ThemeColors.ACCENT.get()))
 
         # Force set Windows title bar color, unaffected by system theme
         self._forceWindowsTitleBarColor(isDark=_currently_dark)
@@ -514,14 +544,8 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         
         # 從配置還原主題設定（無條件強制套用，避免狀態不一致）
         saved_dark = getattr(config, 'dark_mode', False)
-        if saved_dark:
-            setTheme(Theme.DARK)
-            qconfig.set(qconfig.themeMode, Theme.DARK, save=False)
-            self._isDarkTheme = True
-        else:
-            setTheme(Theme.LIGHT)
-            qconfig.set(qconfig.themeMode, Theme.LIGHT, save=False)
-            self._isDarkTheme = False
+        _set_theme_if_changed(Theme.DARK if saved_dark else Theme.LIGHT)
+        self._isDarkTheme = bool(saved_dark)
         _lap("setConfig: setTheme + qconfig")
         if self._glass:
             self._updateThemeButton()
@@ -533,7 +557,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             _lap("setConfig: ui_accent.set_accent")
         else:
             self.themeButton.setIcon(FluentIcon.BRIGHTNESS if self._isDarkTheme else FluentIcon.QUIET_HOURS)
-        setThemeColor(QColor(ThemeColors.ACCENT.get()))
+        _set_theme_color_if_changed(QColor(ThemeColors.ACCENT.get()))
         _lap("setConfig: setThemeColor")
         self._forceWindowsTitleBarColor(isDark=self._isDarkTheme)
         self.updateLogo()
