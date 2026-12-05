@@ -119,6 +119,68 @@ def decode_bench(width: int, height: int, quality: int, duration: float,
           f"(single-threaded, this CPU)")
 
 
+def jpeg_bench(width: int, height: int, quality: int, duration: float, image_path: "str | None" = None) -> None:
+    """cv2.imdecode vs optional TurboJPEG on the same JPEG (CPU only, single thread). cv2 may already be built
+    with libjpeg-turbo, so a TurboJPEG speed-up is NOT assumed: this measures it. Skips TurboJPEG when the
+    `turbojpeg` package is not installed (it is not a dependency of Axiom)."""
+    import importlib.util
+    import cv2
+    import numpy as np
+
+    data = _make_test_jpeg(width, height, quality, image_path)
+    arr = np.frombuffer(data, dtype=np.uint8)
+    print(f"[jpeg-bench] {width}x{height} q={quality} -> {len(data)} bytes/frame")
+
+    def run(label, fn):
+        fn()                                    # warm-up
+        n, t0 = 0, time.perf_counter()
+        while time.perf_counter() - t0 < duration:
+            fn()
+            n += 1
+        el = time.perf_counter() - t0
+        print(f"[jpeg-bench] {label:<12} {n / el:8.1f} fps  ({el / n * 1000:.3f} ms/frame)")
+
+    run("cv2.imdecode", lambda: cv2.imdecode(arr, cv2.IMREAD_COLOR))
+    if importlib.util.find_spec("turbojpeg") is None:
+        print("[jpeg-bench] TurboJPEG not installed (pip install PyTurboJPEG + libjpeg-turbo) -- skipped")
+        return
+    try:
+        from turbojpeg import TurboJPEG, TJPF_BGR
+        tj = TurboJPEG()
+        run("TurboJPEG", lambda: tj.decode(data, pixel_format=TJPF_BGR))
+        a = cv2.imdecode(arr, cv2.IMREAD_COLOR).astype(np.int16)
+        b = tj.decode(data, pixel_format=TJPF_BGR).astype(np.int16)
+        print(f"[jpeg-bench] max abs pixel difference cv2 vs TurboJPEG: {int(np.abs(a - b).max())} (IDCT rounding)")
+    except Exception as exc:               # noqa: BLE001 - benchmark tool: report, don't crash
+        print(f"[jpeg-bench] TurboJPEG failed: {exc}")
+
+
+def preprocess_bench(size: int, duration: float) -> None:
+    """CPU-only microbenchmark of the current float32 blob vs a uint8->float16 variant (H2D copy excluded; this
+    does not include GPU preprocessing, which needs the real machine). Frame is square, i.e. Axiom's fast path."""
+    import cv2
+    import numpy as np
+
+    frame = np.random.randint(0, 255, (size, size, 3), dtype=np.uint8)
+    print(f"[preprocess-bench] {size}x{size} BGR frame")
+
+    def run(label, fn, nbytes):
+        fn()
+        n, t0 = 0, time.perf_counter()
+        while time.perf_counter() - t0 < duration:
+            fn()
+            n += 1
+        el = time.perf_counter() - t0
+        print(f"[preprocess-bench] {label:<26} {el / n * 1000:7.3f} ms/frame  ({nbytes / 1048576:.2f} MiB tensor)")
+
+    run("blobFromImage float32", lambda: cv2.dnn.blobFromImage(frame, 1 / 255.0, (size, size), swapRB=True, crop=False),
+        3 * size * size * 4)
+    run("transpose uint8 (no scale)", lambda: np.ascontiguousarray(frame[:, :, ::-1].transpose(2, 0, 1)[None]),
+        3 * size * size)
+    run("uint8 -> float16 NCHW", lambda: (frame[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float16) * np.float16(1 / 255.0)),
+        3 * size * size * 2)
+
+
 def _contender_worker(stop_evt: threading.Event) -> None:
     """Mimics real ai_loop capture/preprocess/inference threads: cv2/numpy
     calls that release the GIL during their C implementation (unlike a
@@ -215,6 +277,17 @@ def main() -> None:
                                 "(most accurate — random noise or even synthetic gradients don't "
                                 "match real game footage compressibility)")
 
+    p_jpeg = sub.add_parser("jpeg-bench", help="cv2.imdecode vs optional TurboJPEG (no networking)")
+    p_jpeg.add_argument("--width", type=int, default=640)
+    p_jpeg.add_argument("--height", type=int, default=640)
+    p_jpeg.add_argument("--quality", type=int, default=80)
+    p_jpeg.add_argument("--duration", type=float, default=3.0)
+    p_jpeg.add_argument("--image", type=str, default=None)
+
+    p_pre = sub.add_parser("preprocess-bench", help="CPU preprocessing variants (float32 blob vs uint8/float16)")
+    p_pre.add_argument("--size", type=int, default=640)
+    p_pre.add_argument("--duration", type=float, default=2.0)
+
     p_loop = sub.add_parser("loopback-bench", help="Measure UDP assembly fps ceiling over 127.0.0.1")
     p_loop.add_argument("--width", type=int, default=640)
     p_loop.add_argument("--height", type=int, default=640)
@@ -234,6 +307,10 @@ def main() -> None:
 
     if args.mode == "decode-bench":
         decode_bench(args.width, args.height, args.quality, args.duration, args.image)
+    elif args.mode == "jpeg-bench":
+        jpeg_bench(args.width, args.height, args.quality, args.duration, args.image)
+    elif args.mode == "preprocess-bench":
+        preprocess_bench(args.size, args.duration)
     elif args.mode == "loopback-bench":
         loopback_bench(args.width, args.height, args.quality, args.fps, args.duration, args.port,
                         args.image, args.contenders)

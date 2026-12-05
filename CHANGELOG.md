@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### New Features
+- **GIL Switch Interval** (Other page, Web Control Inference tab): Default 5 ms / 2 / 1 / 0.5 ms, applied immediately; smooths latency spikes on some systems (compare Pipeline Timing p99).
+- **GPU Preprocessing** (Other page, Web Control Inference tab, off by default): colour swap, scaling and upload of each frame on the GPU for CUDA/TensorRT, with automatic CPU fallback. No model or TensorRT engine rebuild needed.
+- **Pipeline Timing** (Other page, Qt and Web Control): per-stage latency (UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aim, frame age) with p50/p95/p99/max and a Copy report button; `AXIOM_PIPELINE_LOG=1` logs it every 10 s; extra diagnostic rows (inference run/copy split, GC pauses, GIL/OS stall `gil_lag`, Qt main-thread lag and paint time); `AXIOM_SWITCH_INTERVAL_MS` experiment knob. `tools/bench_udp.py` gained `jpeg-bench` and `preprocess-bench`.
+
+### Changed
+- **Status Panel opens after the pages are built**, so pressing it during start-up no longer hangs it.
+- **Settings pages no longer stretch on wide windows**: the page body is centred and capped (880 px for one-column pages, 1500 px for two-column ones), so titles and their controls stay close together.
+- **Start-up splash** now lists the main steps as they finish (pywin32/ONNX Runtime/CUDA/TensorRT libraries, settings, overlay, pages) with a progress bar, and the settings window is shown at its intended size once the splash closes. Set `AXIOM_NO_SPLASH=1` to disable it.
+
 ## [6.4] – 2026-11-30
 
 - **Anchor FOV: crosshair-distance adaptive radius.** New **Radius Control** (Inference page → Anchor FOV: Radius; Web Control Inference tab): **Distance Adaptive** (default) sizes the FOV from the real target's distance to the crosshair — tight when near, widening through a smoothstep between **Shrink Start Distance** (10 %) and **Full Expansion Distance** (80 %), normalised by the configured FOV so shrinking can't re-expand it, with a small jitter deadband; the shared FOV Min Size, Shrink Duration and Recovery Duration set its limits and FPS-independent speed. **Fixed** is the previous behaviour (a config without the new fields behaves as Fixed). The Manual source measures the locked target, never the offset point; a lost target recovers to full size. New settings `afov_radius_mode`, `afov_shrink_start`, `afov_expand_end` (aim-preset eligible). See `docs/ANCHOR_FOV.md`.

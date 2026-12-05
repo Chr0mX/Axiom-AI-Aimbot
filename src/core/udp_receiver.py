@@ -23,6 +23,8 @@ import struct
 import threading
 import time
 
+from . import pipeline_stats as _pipeline_stats
+
 HEADER_FORMAT = ">IIHHH"
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)  # 14 bytes
 
@@ -249,9 +251,9 @@ class UdpJpegReceiver:
             gap = (frame_id - last - 1) & 0xFFFFFFFF
             if gap < _MAX_PLAUSIBLE_GAP:        # a huge jump is a sender restart, not loss
                 lost = gap
-        self._frame_log.append((time.perf_counter() if now is None else now,
-                                max(0.0, (time.time() - first_seen) * 1000.0),
-                                lost, not is_newer))
+        assembly_ms = max(0.0, (time.time() - first_seen) * 1000.0)
+        self._frame_log.append((time.perf_counter() if now is None else now, assembly_ms, lost, not is_newer))
+        _pipeline_stats.add('udp_assembly', assembly_ms / 1000.0)
 
     def snapshot_stats(self, now=None):
         """Quality of the UDP video stream over the last ~120 frames, in ms / percent.

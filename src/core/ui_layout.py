@@ -50,3 +50,36 @@ def split_bands(kinds: Sequence[str]) -> List[List[int]]:
         else:
             bands.append([i])
     return bands
+
+
+MAX_CONTENT_SINGLE = 880     # one-column pages: rows wider than this leave title and control far apart
+MAX_CONTENT_MULTI = 1500     # pages with two columns: still capped so a maximised 4K window is not a wall of cards
+
+
+def content_cap(multi_column: bool) -> int:
+    """Widest the page body (inside the page margins) may get."""
+    return MAX_CONTENT_MULTI if multi_column else MAX_CONTENT_SINGLE
+
+
+def side_margins(viewport_w: int, base_left: int, base_right: int, cap: int) -> tuple[int, int]:
+    """Left/right page margins that keep the body at most ``cap`` px wide, centred in the viewport.
+
+    Never smaller than the base margins; unchanged when the body already fits.
+    """
+    inner = int(viewport_w) - int(base_left) - int(base_right)
+    if cap <= 0 or inner <= cap:
+        return int(base_left), int(base_right)
+    extra = inner - int(cap)
+    left = int(base_left) + extra // 2
+    return left, int(base_right) + extra - extra // 2
+
+
+MIN_WINDOW = (900, 600)
+PREFERRED_WINDOW = (1280, 820)
+
+
+def initial_window_size(avail_w: int, avail_h: int) -> tuple[int, int]:
+    """Preferred settings-window size, never above ~90 % of the screen's usable area and never below the minimum."""
+    w = max(MIN_WINDOW[0], min(PREFERRED_WINDOW[0], int(avail_w * 0.9)))
+    h = max(MIN_WINDOW[1], min(PREFERRED_WINDOW[1], int(avail_h * 0.9)))
+    return w, h

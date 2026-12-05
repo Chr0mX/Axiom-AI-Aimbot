@@ -606,5 +606,15 @@
   "ui_style": "Interface Style",
   "ui_style_desc": "Glass is the current look; Classic is the earlier one. Changing it restarts Axiom.",
   "ui_style_glass": "Glass",
-  "ui_style_classic": "Classic"
+  "ui_style_classic": "Classic",
+  "pipeline_timing": "Pipeline Timing",
+  "pipeline_timing_desc": "Where each frame's time goes while detection runs.",
+  "pipeline_no_data": "No data yet.",
+  "pipeline_copy": "Copy report",
+  "pipeline_copied": "Report copied to the clipboard",
+  "switch_interval": "GIL Switch Interval",
+  "switch_interval_desc": "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately.",
+  "switch_interval_default": "Default (5 ms)",
+  "gpu_preprocess": "GPU Preprocessing",
+  "gpu_preprocess_desc": "Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only, falls back automatically). Compare the Preprocess row in Pipeline Timing."
 }

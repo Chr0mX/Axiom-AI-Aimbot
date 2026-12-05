@@ -210,6 +210,37 @@ def preprocess_image(
     return np.ascontiguousarray(blob, dtype=np.float32), scale, pad_x, pad_y
 
 
+def prepare_frame_u8(
+    image: npt.NDArray[np.uint8],
+    model_input_size: int,
+    fast_resize: bool = False,
+) -> Tuple[npt.NDArray[np.uint8], float, int, int]:
+    """Geometry half of ``preprocess_image`` for the GPU path: same crop/resize/letterbox decisions and the same
+    ``(scale, pad_x, pad_y)``, but the result stays a uint8 HxWxC frame (BGR or BGRA, no float conversion, no
+    channel swap) that ``core.gpu_preprocess`` normalises on the GPU. An exact-size square frame is returned as is.
+    """
+    h, w = image.shape[:2]
+    if h == model_input_size and w == model_input_size:
+        return image, 1.0, 0, 0
+    if fast_resize:
+        return (cv2.resize(image, (model_input_size, model_input_size), interpolation=cv2.INTER_NEAREST),
+                model_input_size / h, 0, 0)
+    if image.ndim == 3 and image.shape[2] == 4:
+        image = cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
+    scale = min(model_input_size / w, model_input_size / h)
+    new_w = int(w * scale)
+    new_h = int(h * scale)
+    resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    pad_x = (model_input_size - new_w) // 2
+    pad_y = (model_input_size - new_h) // 2
+    if model_input_size not in _canvas_cache:
+        _canvas_cache[model_input_size] = np.full((model_input_size, model_input_size, 3), 114, dtype=np.uint8)
+    canvas = _canvas_cache[model_input_size]
+    canvas[:] = 114
+    canvas[pad_y:pad_y + new_h, pad_x:pad_x + new_w] = resized
+    return canvas, scale, pad_x, pad_y
+
+
 # Ultralytics' default max_det. Used only as the shape-heuristic fallback in
 # detect_end2end_output() when a model carries no "end2end" metadata key.
 _END2END_MAX_ROWS = 300

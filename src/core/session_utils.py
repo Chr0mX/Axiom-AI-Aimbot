@@ -57,12 +57,7 @@ def _register_trt_dll_dirs() -> None:
             "cufft", "curand", "cusolver", "cusparse",
         )
 
-        def _add(path: str) -> None:
-            os.environ["PATH"] = f"{path};{os.environ.get('PATH', '')}"
-            try:
-                os.add_dll_directory(path)
-            except (AttributeError, OSError):
-                pass
+        from .dll_registry import add_dll_dir as _add   # no-op for dirs main.py already registered
 
         for sp in site_dirs:
             trt_libs = os.path.join(sp, "tensorrt_libs")

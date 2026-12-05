@@ -145,6 +145,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "keep_detecting": {"type": "bool"},
         "idle_detect_enabled": {"type": "bool"},
         "single_target_mode": {"type": "bool"},
+        # Performance group (Qt: Other page). Values mirror core/perf_tuning.SWITCH_INTERVAL_CHOICES_MS.
+        "switch_interval_ms": {"type": "choice", "choices": [0, 2, 1, 0.5]},
+        "gpu_preprocess_enabled": {"type": "bool"},
         # The GUI's own slider ticks in raw ints 5-100 internally but labels
         # itself "v/10" (a SliderLabelCard quirk) — expose the human value
         # (0.5-10.0) directly here instead of replicating that internal
@@ -719,6 +722,10 @@ def _post_apply(config, written: dict) -> None:
         migrate_anchor_settings(config)
     if written.get("afov_position") == "custom":
         config.afov_position = "center"
+    if "switch_interval_ms" in written:
+        from . import perf_tuning
+        config.switch_interval_ms = perf_tuning.normalize_switch_interval_ms(config.switch_interval_ms)
+        perf_tuning.apply_switch_interval(config)
 
 
 def gpu_monitor_status(config) -> str:
