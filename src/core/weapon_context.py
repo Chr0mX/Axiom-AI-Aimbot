@@ -21,6 +21,7 @@ import re
 from typing import Dict, Optional
 
 PROFILE_FILE = "weapon_profiles.json"
+EXAMPLE_FILE = "weapon_profiles.example.json"   # shipped at the project root, copied to user/ on first use
 CONFIRM_READINGS = 3                 # identical readings in a row before the context switches
 _ZOOM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*x", re.IGNORECASE)
 
@@ -111,6 +112,29 @@ def load_book(path: Optional[str] = None) -> ProfileBook:
         return ProfileBook()
 
 
+def ensure_profile_file(dest: Optional[str] = None, src: Optional[str] = None) -> bool:
+    """Create ``user/weapon_profiles.json`` from the shipped starter template if it does not exist.
+
+    Never overwrites; returns True only when a file was created (any I/O problem -> False)."""
+    try:
+        if dest is None:
+            from .paths import user_path
+            dest = user_path(PROFILE_FILE)
+        if src is None:
+            from .paths import project_root
+            src = os.path.join(project_root(), EXAMPLE_FILE)
+        if os.path.exists(dest) or not os.path.isfile(src):
+            return False
+        os.makedirs(os.path.dirname(dest) or '.', exist_ok=True)
+        with open(src, 'r', encoding='utf-8') as f:
+            text = f.read()
+        with open(dest, 'x', encoding='utf-8') as f:     # 'x': never clobber a file that appeared meanwhile
+            f.write(text)
+        return True
+    except OSError:
+        return False
+
+
 def refresh_context(tracker: "ContextTracker", config, now: float, last_t: float, status_getter,
                     interval_s: float = 0.5, book_interval_s: float = 5.0, book_loader=None):
     """Throttled update used by the inference loop. Returns the new ``last_t``.
@@ -125,6 +149,9 @@ def refresh_context(tracker: "ContextTracker", config, now: float, last_t: float
         return last_t
     if now - last_t < interval_s:
         return last_t
+    if book_loader is None and not getattr(tracker, '_seeded', False):
+        tracker._seeded = True                      # once per tracker: create the editable profile file
+        ensure_profile_file()
     loader = book_loader or load_book
     if now - getattr(tracker, '_book_t', -1e9) >= book_interval_s:
         tracker.book = loader()

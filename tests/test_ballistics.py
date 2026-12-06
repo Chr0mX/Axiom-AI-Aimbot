@@ -238,3 +238,53 @@ def test_web_calibrate_without_a_locked_target_refuses_and_changes_nothing():
     c = cfg(ballistics_ref_box_px=12.0, display_locked_box=None, ballistics_context=None)
     assert calibrate_ballistics(c) == {"ok": False, "reason": "no_target"}
     assert c.ballistics_ref_box_px == 12.0
+
+
+# ── starter template (weapon_profiles.example.json) ──────────────────────────
+def _template_path():
+    from core import paths
+    import os
+    return os.path.join(paths.project_root(), wc.EXAMPLE_FILE)
+
+
+def test_starter_template_covers_every_detector_name_and_ships_no_numbers():
+    from core import hud_categories as hc
+    data = json.loads(open(_template_path(), encoding="utf-8").read())
+    book = wc.book_from_dict(data)
+    for name in hc._WEAPON_NAMES:
+        assert wc.normalise(name) in book.weapons, name
+        c = book.resolve(name, None)
+        assert c.speed is None and c.gravity is None, name        # a fresh file never changes the manual values
+    optic_names = [n for n, cat in hc._BASE_NAME_CATEGORY.items() if cat == "optic"]
+    assert optic_names
+    for name in optic_names:
+        assert book.optics[wc.normalise(name)] == wc.parse_zoom(name), name
+
+
+def test_ensure_profile_file_copies_once_and_never_overwrites(tmp_path):
+    src = tmp_path / "example.json"
+    src.write_text('{"weapons": {}}', encoding="utf-8")
+    dest = tmp_path / "user" / "weapon_profiles.json"
+    assert wc.ensure_profile_file(str(dest), str(src)) is True
+    assert dest.read_text(encoding="utf-8") == '{"weapons": {}}'
+    dest.write_text('{"weapons": {"kraber": {"projectile_speed_mps": 900}}}', encoding="utf-8")
+    assert wc.ensure_profile_file(str(dest), str(src)) is False       # the user's edits stay
+    assert "900" in dest.read_text(encoding="utf-8")
+    assert wc.ensure_profile_file(str(tmp_path / "x.json"), str(tmp_path / "missing.json")) is False
+
+
+def test_refresh_context_creates_the_profile_file_once_when_auto_profile_is_on(tmp_path):
+    from core import paths
+    import os
+    dest = paths.user_path(wc.PROFILE_FILE)
+    assert not os.path.exists(dest)
+    c = SimpleNamespace(ballistics_enabled=True, ballistics_auto_profile=True, ballistics_context=None)
+    t = wc.ContextTracker()
+    wc.refresh_context(t, c, 1.0, -10.0, lambda: None)
+    assert os.path.isfile(dest)
+    os.remove(dest)
+    wc.refresh_context(t, c, 5.0, 1.0, lambda: None)                 # same tracker: not re-seeded
+    assert not os.path.exists(dest)
+    off = SimpleNamespace(ballistics_enabled=True, ballistics_auto_profile=False, ballistics_context=None)
+    wc.refresh_context(wc.ContextTracker(), off, 1.0, -10.0, lambda: None)
+    assert not os.path.exists(dest)                                   # feature off: nothing created

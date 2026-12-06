@@ -1,0 +1,210 @@
+{
+  "_readme": "Starter template for Auto Weapon Profile (Aim page > Projectile Lead). Axiom copies it to user/weapon_profiles.json the first time Auto Weapon Profile is on; edit that copy. Set projectile_speed_mps (metres per second) and optionally gravity_mps2 per weapon; null = unknown, the manual Projectile Speed / Gravity settings are used instead. Names are matched ignoring case and punctuation. 'optics' maps an optic to its zoom; variable optics default to their highest zoom, so override it there if you scope in less.",
+  "weapons": {
+    "30-30 Repeater": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Alternator SMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Bocek Compound Bow": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "C.A.R. SMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Charge Rifle": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Devotion LMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "EVA-8 Auto": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "G7 Scout": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Havoc Rifle": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Hemlok Burst AR": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Kraber": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "L-STAR EMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Longbow DMR": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "M600 Spitfire": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Mastiff Shotgun": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Mozambique": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Mozambique Akimbo": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Nemesis Burst AR": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "P2020": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "P2020 Akimbo": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Peacekeeper": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Prowler Burst PDW": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "R-301 Carbine": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "R-99 SMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "RE-45": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Rampage LMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Sentinel": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Triple Take": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "VK-47 Flatline": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Volt SMG": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Wingman": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "_short_names_used_by_the_smaller_HUD_models": "Same guns again under the shorter names the 25-class HUD models emit; fill in both.",
+    "Alternator": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Car": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Devotion": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Flatline": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "G7": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Havoc": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Hemlock": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "L-star": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Nemesis": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Prowler": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "R301": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "R99": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Rampage": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Re-45": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Spitfire": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "Volt": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    },
+    "p2020": {
+      "projectile_speed_mps": null,
+      "gravity_mps2": null
+    }
+  },
+  "optics": {
+    "1x Digital Threat": 1,
+    "1x HCOG Classic": 1,
+    "1x Holo": 1,
+    "1x-2x Variable Holo": 2,
+    "2x HCOG Bruiser": 2,
+    "2x-4x Variable AOG": 4,
+    "3x HCOG Ranger": 3,
+    "4x-10x Digital Sniper Threat": 10,
+    "4x-8x Variable Sniper": 8,
+    "6x Sniper": 6
+  }
+}

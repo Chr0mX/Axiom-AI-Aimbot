@@ -28,7 +28,11 @@ Aim Lead History 5-6.
   rarely use 9.81.
 - **Per-weapon speed**: with **Auto Weapon Profile** the weapon and optic read by the HUD detector (Weapon
   Detection = ONNX) select `{projectile_speed_mps, gravity_mps2}` / zoom from `user/weapon_profiles.json`
-  (`{"weapons": {name: {...}}, "optics": {name: zoom}}`). No per-weapon numbers ship: add your own. A reading must
+  (`{"weapons": {name: {...}}, "optics": {name: zoom}}`). No per-weapon numbers ship: add your own. The starter
+  template `weapon_profiles.example.json` (project root) lists every weapon and optic name the HUD detector can
+  emit, with `null` speeds; it is copied to `user/weapon_profiles.json` the first time Auto Weapon Profile is on
+  (never overwriting your file). Fill in `projectile_speed_mps` (and optionally `gravity_mps2`) per gun; the
+  short names (`R301`, `Hemlock`...) are what the smaller HUD models emit, so fill in the ones your model uses. A reading must
   repeat 3 times before it is trusted; an unknown weapon keeps the manual values. The optic zoom is also parsed
   from names like `4x`.
 
