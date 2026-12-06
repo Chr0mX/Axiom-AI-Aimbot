@@ -55,7 +55,9 @@ When OCR is requested (`analyze` without `--no-ocr`, `build-templates --auto-wea
 - `--install-ocr`: run the installer without asking;
 - `--no-auto-install`: never offer.
 
-The installer runs at most once per process, Windows only. If it fails, is declined or is unavailable the run continues template-only (a warning is printed if there are no weapon templates either). After a successful install the same run continues; no restart is needed.
+The installer runs at most once per process, Windows only.
+
+**Run the detector with Axiom's own Python on Windows** (`src\python\python.exe tools\apex_detector.py ...`). The AppData folder holds packages built for that interpreter (3.11) and is shared with Axiom's start-up; the detector only *appends* it to `sys.path` and refuses it (with a message) when its compiled packages were built for a different Python version. `install_paddleocr_local.py` re-launches itself under the embedded Python if started by another one, and removes wrong-version packages left by an earlier run; a system-Python run used to put `numpy` for the wrong ABI there and Axiom then failed at start-up with `No module named 'numpy._core._multiarray_umath'`. If it fails, is declined or is unavailable the run continues template-only (a warning is printed if there are no weapon templates either). After a successful install the same run continues; no restart is needed.
 
 ## Configuration
 

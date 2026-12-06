@@ -1,4 +1,4 @@
-"""Install PaddleOCR and PaddlePaddle 3.x (GPU) into the shared AxiomAI packages dir.
+"""Install PaddleOCR and PaddlePaddle 3.x (CPU) into the shared AxiomAI packages dir.
 
 Packages are written to:
     %LOCALAPPDATA%\\AxiomAI\\site-packages
@@ -7,14 +7,14 @@ This location survives app reinstalls and is isolated from other Python
 environments on the machine.  Axiom picks the packages up at startup via
 sys.path injection in session_utils.py.
 
-Usage (from project root, any Python >= 3.10):
-    python src\\install_paddleocr_local.py
-    -- or --
+Usage (from project root): run 'Install PaddleOCR.bat', or
     src\\python\\python.exe src\\install_paddleocr_local.py
 
-Default: CUDA 13.0 + paddlepaddle-gpu 3.3.0
-To change CUDA version, edit PADDLE_CUDA_TAG and PADDLE_PACKAGE below.
-CPU fallback: set PADDLE_PACKAGE = 'paddlepaddle' and PADDLE_INDEX = ''.
+It must run under Axiom's embedded Python (src\\python\\python.exe): that folder
+is put FIRST on sys.path by main.py, so every compiled package written there
+(numpy, paddle, ...) has to match the embedded interpreter's ABI (cp311). If the
+script is started with another Python it re-launches itself under the embedded
+one, and packages left behind by a wrong-ABI run are removed before installing.
 """
 
 from __future__ import annotations
@@ -22,9 +22,12 @@ from __future__ import annotations
 __version__ = "1.0"
 
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, Optional
 
 # ── Install target ────────────────────────────────────────────────────────────
 _LOCALAPPDATA = os.environ.get("LOCALAPPDATA", "")
@@ -74,6 +77,108 @@ def fail(msg: str, code: int = 1) -> None:
     sys.exit(code)
 
 
+# ── Interpreter / ABI guard ───────────────────────────────────────────────────
+# Axiom's main.py puts PACKAGES_DIR FIRST on sys.path. Packages installed there by
+# a different Python (3.12/3.13 instead of the embedded 3.11) shadow the vendored
+# ones and crash start-up ("No module named numpy._core._multiarray_umath").
+
+_RELAUNCH_ENV = "AXIOM_PADDLE_RELAUNCHED"
+_ABI_RE = re.compile(r"\.(?:cpython-|cp)(\d{2,3})-")
+
+
+def python_tag(version_info=None) -> str:
+    vi = version_info or sys.version_info
+    return f"cp{vi[0]}{vi[1]}"
+
+
+def embedded_python() -> Optional[Path]:
+    """<Axiom>/src/python/python.exe if it exists (this file lives in <Axiom>/src)."""
+    p = Path(__file__).resolve().parent / "python" / "python.exe"
+    return p if p.is_file() else None
+
+
+def _same_exe(a: str, b: Path) -> bool:
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(b.resolve()))
+    except OSError:
+        return False
+
+
+def relaunch_under_embedded(runner: Callable = subprocess.run, argv=None,
+                            current: Optional[str] = None) -> Optional[int]:
+    """Re-run this script with the embedded Python when started by another interpreter.
+
+    Returns the child's exit code, or None when no relaunch is needed/possible."""
+    emb = embedded_python()
+    if emb is None or os.environ.get(_RELAUNCH_ENV) == "1":
+        return None
+    if _same_exe(current or sys.executable, emb):
+        return None
+    warn(f"Started with {current or sys.executable}, not Axiom's embedded Python.")
+    warn(f"Re-running under {emb} so the packages match Axiom's Python version.")
+    env = dict(os.environ, **{_RELAUNCH_ENV: "1"})
+    res = runner([str(emb), str(Path(__file__).resolve()), *(sys.argv[1:] if argv is None else argv)], env=env)
+    return int(getattr(res, "returncode", 1))
+
+
+def _file_tag(name: str) -> Optional[str]:
+    m = _ABI_RE.search(name)
+    return f"cp{m.group(1)}" if m else None
+
+
+def find_foreign_abi_packages(packages_dir: Path, tag: str) -> list:
+    """Top-level entries of packages_dir (plus their .libs / .dist-info) holding compiled files built for
+    another Python version than ``tag``. Pure-Python packages are never reported."""
+    packages_dir = Path(packages_dir)
+    if not packages_dir.is_dir():
+        return []
+    foreign: dict = {}                                         # top-level import name -> path
+    for entry in sorted(packages_dir.iterdir()):
+        if entry.name.endswith((".dist-info", ".libs", ".egg-info")) or entry.name == "__pycache__":
+            continue
+        if entry.is_file():
+            t = _file_tag(entry.name)
+            if t and t != tag:
+                foreign[entry.name] = entry
+            continue
+        for _root, _dirs, files in os.walk(entry):
+            if any((_file_tag(f) or tag) != tag for f in files):
+                foreign[entry.name] = entry
+                break
+    if not foreign:
+        return []
+    out = list(foreign.values())
+    for name in list(foreign):
+        libs = packages_dir / f"{name}.libs"
+        if libs.is_dir():
+            out.append(libs)
+    for info in sorted(packages_dir.glob("*.dist-info")):
+        try:
+            record = (info / "RECORD").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        tops = {line.split(",", 1)[0].replace("\\", "/").split("/", 1)[0] for line in record.splitlines() if line}
+        if tops & set(foreign):
+            out.append(info)
+    return out
+
+
+def remove_foreign_abi_packages(packages_dir: Path, tag: str) -> list:
+    """Delete what find_foreign_abi_packages() reports. Returns the paths removed."""
+    removed = []
+    for p in find_foreign_abi_packages(packages_dir, tag):
+        try:
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+            removed.append(p)
+            warn(f"Removed {p.name} (built for another Python version than {tag})")
+        except OSError as exc:
+            warn(f"Could not remove {p}: {exc}")
+    return removed
+
+
 # ── Subprocess helpers ────────────────────────────────────────────────────────
 
 def run(cmd: list) -> None:
@@ -100,6 +205,11 @@ def _run_check(snippet: str) -> str:
 def is_paddleocr_importable() -> bool:
     out = _run_check("import paddleocr; print(paddleocr.__version__)")
     return bool(out)
+
+
+def is_axiom_runtime_importable() -> bool:
+    """numpy and cv2 must still import with PACKAGES_DIR first on sys.path (as main.py does)."""
+    return bool(_run_check("import numpy, cv2; print(numpy.__version__)"))
 
 
 def is_paddle_importable() -> bool:
@@ -138,6 +248,7 @@ def install_paddleocr() -> None:
 def verify_installation() -> None:
     log("Verifying installation...")
     checks = [
+        ("numpy + cv2 import (Axiom start-up)", is_axiom_runtime_importable, True),
         ("paddle importable",    is_paddle_importable,    True),
         ("paddleocr importable", is_paddleocr_importable, True),
     ]
@@ -155,6 +266,8 @@ def verify_installation() -> None:
         warn("One or more required components are missing. Common causes:")
         warn("  1. Network error downloading packages")
         warn("  2. Axiom has not been restarted since installation")
+        warn("  3. A package was built for another Python version than Axiom's (cp311).")
+        warn(f"     Delete the affected folders in {PACKAGES_DIR} and run 'Install PaddleOCR.bat'.")
     else:
         log("PaddleOCR installation complete.")
 
@@ -180,9 +293,14 @@ def ensure_packages_dir() -> None:
 
 
 def main() -> None:
+    rc = relaunch_under_embedded()
+    if rc is not None:
+        sys.exit(rc)
     ensure_packages_dir()
     log(f"Python          : {sys.executable}")
     log("")
+    # A previous run under a different Python leaves packages Axiom cannot load; clear them first.
+    remove_foreign_abi_packages(PACKAGES_DIR, python_tag())
 
     paddle_ver = _run_check("import paddle; print(paddle.__version__)")
     ocr_ver    = _run_check("import paddleocr; print(paddleocr.__version__)")

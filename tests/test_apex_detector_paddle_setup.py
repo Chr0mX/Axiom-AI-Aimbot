@@ -34,10 +34,27 @@ class TestPath:
         monkeypatch.delenv("LOCALAPPDATA")
         assert ps.packages_dir() is None
 
-    def test_on_path_once(self, tmp_path):
+    def test_appended_once_never_shadows(self, tmp_path):
         d = make_pkg(tmp_path)
+        first = sys.path[0]
         assert ps.ensure_packages_on_path() and ps.ensure_packages_on_path()
-        assert sys.path.count(str(d)) == 1 and sys.path[0] == str(d)
+        assert sys.path.count(str(d)) == 1 and sys.path[-1] == str(d) and sys.path[0] == first
+
+    def test_foreign_abi_folder_is_not_added(self, tmp_path):
+        d = make_pkg(tmp_path)
+        n = d / "numpy" / "_core"
+        n.mkdir(parents=True)
+        (n / "_multiarray_umath.cp399-win_amd64.pyd").write_text("")
+        assert ps.abi_mismatch() == "cp399"
+        assert ps.ensure_packages_on_path() is False and str(d) not in sys.path
+        assert not ps.paddleocr_available()
+
+    def test_matching_abi_is_fine(self, tmp_path):
+        d = make_pkg(tmp_path)
+        n = d / "numpy" / "_core"
+        n.mkdir(parents=True)
+        (n / f"_multiarray_umath.{ps.python_tag()}-win_amd64.pyd").write_text("")
+        assert ps.abi_mismatch() is None and ps.ensure_packages_on_path()
 
     def test_missing_dir_not_added(self):
         assert ps.ensure_packages_on_path() is False
@@ -70,6 +87,15 @@ class TestEnsure:
         self.fake_win(monkeypatch)
         calls = []
         assert not self.run(ps.NEVER, calls) and not calls
+
+    def test_abi_mismatch_explains_and_never_installs(self, tmp_path, monkeypatch):
+        self.fake_win(monkeypatch)
+        d = make_pkg(tmp_path)
+        (d / "paddle").mkdir()
+        (d / "paddle" / "core.cp399-win_amd64.pyd").write_text("")
+        said, calls = [], []
+        ok = ps.ensure_paddleocr(ps.ALWAYS, installer=lambda: calls.append(1) or True, say=said.append)
+        assert not ok and not calls and "cp399" in said[0] and "python.exe" in said[0]
 
     def test_not_windows(self, monkeypatch):
         monkeypatch.setattr(ps, "is_windows", lambda: False)

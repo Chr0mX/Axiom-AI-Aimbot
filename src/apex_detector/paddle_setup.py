@@ -6,6 +6,11 @@ requested and the package is missing - can launch the installer itself. The inst
 rights (it self-elevates through UAC), network access and several minutes, so it is never started silently
 from a non-interactive run: the default asks first, ``--install-ocr`` opts in, ``--no-auto-install`` opts out.
 Windows only, and at most one attempt per process.
+
+That folder is shared with Axiom's own start-up (and the TensorRT installer) and holds packages built for
+Axiom's embedded Python (3.11). It is therefore only *appended* to ``sys.path`` (the running interpreter's own
+numpy/cv2 always win) and only when its compiled packages match this interpreter's ABI; run the detector with
+``src\\python\\python.exe`` on Windows.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ import importlib
 import importlib.util
 import logging
 import os
+import re
 import subprocess
 import sys
 from typing import Callable, Optional
@@ -40,13 +46,44 @@ def packages_dir() -> Optional[str]:
     return os.path.join(base, "AxiomAI", "site-packages") if base else None
 
 
+_ABI_RE = re.compile(r"\.(?:cpython-|cp)(\d{2,3})-")
+_PROBE_PACKAGES = ("numpy", "paddle", "cv2")
+
+
+def python_tag() -> str:
+    return f"cp{sys.version_info[0]}{sys.version_info[1]}"
+
+
+def abi_mismatch(pkg_dir: Optional[str] = None, tag: Optional[str] = None) -> Optional[str]:
+    """The foreign ABI tag (e.g. 'cp311') of compiled files in the packages dir, or None when they match,
+    or there are none to judge by. Only a few big packages are probed (first compiled file each)."""
+    pkg_dir = pkg_dir or packages_dir()
+    tag = tag or python_tag()
+    if not pkg_dir or not os.path.isdir(pkg_dir):
+        return None
+    for name in _PROBE_PACKAGES:
+        top = os.path.join(pkg_dir, name)
+        for _root, _dirs, files in os.walk(top):
+            for f in files:
+                m = _ABI_RE.search(f)
+                if m:
+                    found = f"cp{m.group(1)}"
+                    if found != tag:
+                        return found
+                    break
+            else:
+                continue
+            break
+    return None
+
+
 def ensure_packages_on_path() -> bool:
-    """Put the AppData packages dir on ``sys.path`` (idempotent). True when it exists and is on the path."""
+    """Append the AppData packages dir to ``sys.path`` (idempotent) when it exists and matches this Python's ABI."""
     d = packages_dir()
-    if not d or not os.path.isdir(d):
+    if not d or not os.path.isdir(d) or abi_mismatch(d):
         return False
     if d not in sys.path:
-        sys.path.insert(0, d)
+        sys.path.append(d)
     importlib.invalidate_caches()
     return True
 
@@ -101,6 +138,11 @@ def ensure_paddleocr(mode: str = ASK, confirm: Callable[[str], bool] = _ask,
     global _attempted
     if paddleocr_available():
         return True
+    foreign = abi_mismatch()
+    if foreign:
+        say(f"The packages in {packages_dir()} are built for {foreign}, but this is {python_tag()}. "
+            "Run the detector with Axiom's own Python: src\\python\\python.exe tools\\apex_detector.py ...")
+        return False
     if mode == NEVER:
         say("PaddleOCR is not installed (auto-install disabled).")
         return False
