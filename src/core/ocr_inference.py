@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 # Absolute pixel coords within the game/capture frame (1080p reference)
 _OCR_ROI: dict[str, int] = {"left": 1515, "top": 1031, "width": 314, "height": 29}
 _IDLE_TEARDOWN_S = 5.0  # seconds before releasing an idle child process
+_OCR_RETRY_S = 30.0     # wait between PaddleOCR (re)load attempts after a failure
+_OCR_MISSING_MSG = "OCR unavailable: PaddleOCR is not installed - run 'Install PaddleOCR.bat', then restart Axiom"
 
 # ── Parent-side shared state ──────────────────────────────────────────────────
 _results_lock = threading.Lock()
@@ -253,6 +255,18 @@ def _parse_ocr_result(result) -> list[str]:
     return lines
 
 
+def _publish_lines(result_q, lines: list[str]) -> None:
+    """Put ``lines`` on the result queue, dropping the oldest entry if it is full."""
+    try:
+        result_q.put_nowait(lines)
+    except queue.Full:
+        try:
+            result_q.get_nowait()
+            result_q.put_nowait(lines)
+        except Exception:
+            pass
+
+
 def _build_ocr():
     """Construct a PaddleOCR instance with OneDNN disabled (child process only).
 
@@ -343,6 +357,7 @@ def _child_main(frame_q, result_q, proc_stop) -> None:
             pass
 
     ocr = None
+    ocr_retry_at = 0.0
     logged_raw = False
     while not proc_stop.is_set():
         try:
@@ -352,8 +367,15 @@ def _child_main(frame_q, result_q, proc_stop) -> None:
         if roi is None:                      # sentinel → shutdown
             break
         if ocr is None:
+            # A missing/broken install used to be retried (and logged) on every frame.
+            # Retry at most every _OCR_RETRY_S and tell the GUI why there is no text.
+            now = time.monotonic()
+            if now < ocr_retry_at:
+                continue
             ocr = _build_ocr()
             if ocr is None:
+                ocr_retry_at = now + _OCR_RETRY_S
+                _publish_lines(result_q, [_OCR_MISSING_MSG])
                 continue
         try:
             img_rgb = _to_rgb(roi)
@@ -367,16 +389,7 @@ def _child_main(frame_q, result_q, proc_stop) -> None:
                     print(f"[OCR child] first result: {repr(result)[:300]}")
                 logged_raw = True
 
-            lines = _parse_ocr_result(result)
-            try:
-                result_q.put_nowait(lines)
-            except queue.Full:
-                # drop the oldest, keep the newest
-                try:
-                    result_q.get_nowait()
-                    result_q.put_nowait(lines)
-                except Exception:
-                    pass
+            _publish_lines(result_q, _parse_ocr_result(result))
         except Exception as exc:
             print(f"[OCR child] frame error: {exc}")
 
