@@ -14,6 +14,7 @@ from .kalman_filter import KalmanFilter2D
 from .aim_paths import adaptive_lead_s, ema_step
 from .target_predictor import VelocityPredictor
 from .target_relations import apply_proximity, effective_strength
+from .ballistics import lead_plan
 from .target_tracking import box_iou, edge_ratio, lost_timeout_s, select_target
 
 if TYPE_CHECKING:
@@ -40,6 +41,9 @@ def _get_predictor(config: Config) -> VelocityPredictor:
     """Return (and lazily create/reconfigure) the module-level VelocityPredictor."""
     global _predictor
     history_len = int(getattr(config, 'prediction_history_len', 3))
+    _accel = max(0.0, min(1.0, float(getattr(config, 'prediction_accel_comp', 0) or 0) / 100.0))
+    if _accel > 0.0:
+        history_len = max(history_len, 6)          # the acceleration fit needs more samples than the default 3
     max_vel = float(getattr(config, 'prediction_max_velocity', 1200.0))
     if _predictor is None:
         _predictor = VelocityPredictor(history_len=history_len, max_velocity_px_per_s=max_vel)
@@ -49,6 +53,7 @@ def _get_predictor(config: Config) -> VelocityPredictor:
             _predictor._history, maxlen=history_len
         )
     _predictor.lsq_fit = bool(getattr(config, 'prediction_lsq_fit', False))
+    _predictor.accel_comp = _accel
     _predictor.velocity_deadzone = float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)
     return _predictor
 
@@ -327,6 +332,13 @@ def process_aiming(
         # lock-acquisition jump itself.
         _in_acquisition = (current_time - state.lock_acquired_t) < _ACQUISITION_GUARD_S
 
+        # --- Projectile lead (optional, core/ballistics.py): flight time + bullet drop from the target's range ---
+        _base_horizon_s = float(getattr(config, 'prediction_horizon_ms', 10.0)) / 1000.0
+        if getattr(config, 'prediction_adaptive_lead', False):
+            _base_horizon_s = adaptive_lead_s(_base_horizon_s, float(getattr(state, 'last_mouse_speed_px_s', 0.0)))
+        _plan = lead_plan(config, max(0.0, float(selected_box[3] - selected_box[1])), _base_horizon_s,
+                          getattr(config, 'ballistics_context', None))
+
         # --- Velocity prediction (optional) ---
         # Extrapolates the aim point forward by prediction_horizon_ms to
         # compensate for capture->inference->move pipeline latency — this is
@@ -341,16 +353,14 @@ def process_aiming(
         if getattr(config, 'prediction_enabled', False):
             if _in_acquisition:
                 _get_predictor(config).reset()
-            horizon_s = float(getattr(config, 'prediction_horizon_ms', 10.0)) / 1000.0
-            if getattr(config, 'prediction_adaptive_lead', False):
-                horizon_s = adaptive_lead_s(horizon_s, float(getattr(state, 'last_mouse_speed_px_s', 0.0)))
+            horizon_s = _plan.horizon_s       # == the base horizon (incl. adaptive lead) unless the projectile lead is on
             # Optionally time each sample by when its frame was captured, so
             # a slow inference doesn't look like the target slowing down.
             if getattr(config, 'prediction_capture_timestamps', False) and state.frame_capture_t > 0.0:
                 now_t = state.frame_capture_t
             else:
                 now_t = time.perf_counter()
-            pred_x, pred_y = _get_predictor(config).update(pred_x, pred_y, now_t, horizon_s)
+            pred_x, pred_y = _get_predictor(config).update(pred_x, pred_y, now_t, horizon_s, _plan.zoom_scale)
         elif _predictor is not None:
             _predictor.reset()
 
@@ -368,6 +378,8 @@ def process_aiming(
             target_x, target_y = pred_x + state.cam_drift_x, pred_y + state.cam_drift_y
         else:
             target_x, target_y = pred_x, pred_y
+        if _plan.drop_px:
+            target_y -= _plan.drop_px          # aim above a distant target: the bullet drops this much on the way
 
         # --- Publish the post-prediction point for overlay.py ---
         # overlay.py's own per-box aim marker is always the raw,

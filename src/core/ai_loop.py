@@ -25,6 +25,7 @@ from . import startup_timing as _startup_timing
 from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
 from .ai_aiming import process_aiming
 from .target_relations import TargetRelations, link_endpoints
+from .weapon_context import ContextTracker, load_book, refresh_context
 from .ai_loop_state import LoopState
 from .detection_semantics import filter_detections_by_target_class, sync_detection_class_names_from_backend
 from .anchor_fov import anchor_fov_active, clear_anchor_fov, update_anchor_fov
@@ -428,6 +429,13 @@ _CMC_SIZE = 128
 # Detection interval while not aiming in the "Reduced speed" When-Not-Aiming mode. It used to be a slider
 # (5-500 ms, default 50); nothing needed another value.
 IDLE_DETECT_INTERVAL_S = 0.05
+
+
+def _hud_weapon_status():
+    """The HUD detector's current weapon / optic readings (``parse_hud_status`` of its result lines)."""
+    from .hud_categories import parse_hud_status
+    from .hud_inference import get_hud_results
+    return parse_hud_status(get_hud_results())
 
 
 def ai_logic_loop(
@@ -1216,6 +1224,13 @@ def ai_logic_loop(
                 # New inference result: lets the Web ESP broadcaster send immediately instead of polling.
                 config.detection_seq = (int(getattr(config, 'detection_seq', 0)) + 1) & 0x7FFFFFFF
                 config.latest_all_confidences = all_confidences
+
+                # Projectile lead: which weapon/optic is in use (HUD detector), throttled; off = cleared.
+                if getattr(config, 'ballistics_enabled', False) or getattr(config, 'ballistics_context', None) is not None:
+                    if state.weapon_ctx is None:
+                        state.weapon_ctx = ContextTracker(load_book())
+                    state.weapon_ctx_t = refresh_context(
+                        state.weapon_ctx, config, current_time, state.weapon_ctx_t, _hud_weapon_status)
 
                 # aim_start_delay_ms: detection keeps running, but no mouse
                 # movement is sent until the delay since aim engaged has passed.

@@ -179,6 +179,16 @@ _FIELD_MAP = {
     'prediction_max_velocity':    'tracking.prediction.max_velocity',
     'prediction_history_len':     'tracking.prediction.history_len',
     'prediction_adaptive_lead':   'tracking.prediction.adaptive_lead',
+    'prediction_accel_comp':      'tracking.prediction.accel_comp',
+    'ballistics_enabled':         'tracking.ballistics.enabled',
+    'ballistics_projectile_speed_mps': 'tracking.ballistics.projectile_speed_mps',
+    'ballistics_gravity':         'tracking.ballistics.gravity',
+    'ballistics_drop_enabled':    'tracking.ballistics.drop_enabled',
+    'ballistics_zoom':            'tracking.ballistics.zoom',
+    'ballistics_ref_box_px':      'tracking.ballistics.ref_box_px',
+    'ballistics_ref_range_m':     'tracking.ballistics.ref_range_m',
+    'ballistics_target_height_m': 'tracking.ballistics.target_height_m',
+    'ballistics_auto_profile':    'tracking.ballistics.auto_profile',
     'prediction_capture_timestamps': 'tracking.prediction.capture_timestamps',
     'prediction_lsq_fit':         'tracking.prediction.lsq_fit',
     'prediction_velocity_deadzone_px_s': 'tracking.prediction.velocity_deadzone_px_s',
@@ -918,6 +928,20 @@ class Config:
         self.prediction_max_velocity: float = 1200.0  # 最大有效速度 (px/s)
         self.prediction_history_len: int = 3         # 歷史點數量
         self.prediction_adaptive_lead: bool = False
+        # Quadratic-fit acceleration term of the lead (noise-gated; core/target_predictor.py), 0 = off.
+        self.prediction_accel_comp: int = 0
+        # Projectile lead for scoped weapons (core/ballistics.py): travel time + bullet drop, off by default.
+        self.ballistics_enabled: bool = False
+        self.ballistics_projectile_speed_mps: float = 0.0   # 0 = unknown -> no flight-time lead
+        self.ballistics_gravity: float = 9.81               # m/s^2 used for the drop
+        self.ballistics_drop_enabled: bool = True
+        self.ballistics_zoom: float = 1.0                   # optic magnification (manual; auto profile can override)
+        self.ballistics_ref_box_px: float = 0.0             # target box height (px) at ref range, zoom 1x; 0 = uncalibrated
+        self.ballistics_ref_range_m: float = 50.0
+        self.ballistics_target_height_m: float = 1.8
+        self.ballistics_auto_profile: bool = False          # pick speed/gravity/zoom from the HUD weapon + optic
+        # Runtime-only: the detected weapon context (dict from core/weapon_context.py) or None.
+        self.ballistics_context = None
         # Velocity-estimate refinements — all off by default so existing
         # configs keep their current prediction feel until opted in.
         self.prediction_capture_timestamps: bool = False  # time samples by frame capture, not processing
@@ -1546,6 +1570,15 @@ def _validate_aim_math(config: Config) -> None:
     config.aim_ema_smoothing = max(0.01, min(1.0, float(getattr(config, 'aim_ema_smoothing', 0.5) or 0.5)))
     config.prediction_velocity_deadzone_px_s = max(
         0.0, min(500.0, float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
+    config.prediction_accel_comp = int(max(0, min(100, _finite(getattr(config, 'prediction_accel_comp', 0), 0))))
+    config.ballistics_enabled = bool(getattr(config, 'ballistics_enabled', False))
+    config.ballistics_drop_enabled = bool(getattr(config, 'ballistics_drop_enabled', True))
+    config.ballistics_auto_profile = bool(getattr(config, 'ballistics_auto_profile', False))
+    for _name, _default, _lo, _hi in (
+            ('ballistics_projectile_speed_mps', 0.0, 0.0, 5000.0), ('ballistics_gravity', 9.81, 0.0, 100.0),
+            ('ballistics_zoom', 1.0, 0.1, 50.0), ('ballistics_ref_box_px', 0.0, 0.0, 5000.0),
+            ('ballistics_ref_range_m', 50.0, 1.0, 2000.0), ('ballistics_target_height_m', 1.8, 0.5, 5.0)):
+        setattr(config, _name, float(max(_lo, min(_hi, _finite(getattr(config, _name, _default), _default)))))
 
 
 def migrate_anchor_settings(config) -> None:

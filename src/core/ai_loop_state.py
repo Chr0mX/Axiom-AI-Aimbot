@@ -74,6 +74,9 @@ class LoopState:
     # Target relationship analysis (core/target_relations.py), created lazily, only used while
     # proximity_enabled.
     relations: Any = None
+    # Weapon/optic context for the projectile lead (core/weapon_context.py): tracker + last poll time.
+    weapon_ctx: Any = None
+    weapon_ctx_t: float = 0.0
 
     # Y-reduce velocity gate — track target Y position across frames to estimate vy.
     aim_y_last_target_y: float = 0.0

@@ -212,7 +212,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "proximity_dwell_ms": {"type": "int", "min": 40, "max": 500},
         "prediction_enabled": {"type": "bool"},
         "prediction_horizon_ms": {"type": "float", "min": 5, "max": 50},
-        "prediction_max_velocity": {"type": "float", "min": 300, "max": 3000},
+        "prediction_max_velocity": {"type": "float", "min": 300, "max": 8000},
         "prediction_history_len": {"type": "int", "min": 2, "max": 6},
         # Anchor Estimator (aim_page.py): used by the Inference tab's Box Prediction (FOV layer).
         # "disabled" and "linear" are retired (the master switch / Acceleration 0 cover them); they are
@@ -227,6 +227,16 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "prediction_adaptive_lead": {"type": "bool"},
         "prediction_capture_timestamps": {"type": "bool"},
         "prediction_lsq_fit": {"type": "bool"},
+        "prediction_accel_comp": {"type": "int", "min": 0, "max": 100},
+        # Projectile lead (aim_page.py's Projectile Lead group; core/ballistics.py)
+        "ballistics_enabled": {"type": "bool"},
+        "ballistics_projectile_speed_mps": {"type": "float", "min": 0, "max": 2000},
+        "ballistics_zoom": {"type": "float", "scale": 1.0, "min": 1, "max": 50},
+        "ballistics_drop_enabled": {"type": "bool"},
+        "ballistics_gravity": {"type": "float", "min": 0, "max": 30},
+        "ballistics_ref_range_m": {"type": "float", "min": 5, "max": 500},
+        "ballistics_target_height_m": {"type": "float", "min": 0.5, "max": 4},
+        "ballistics_auto_profile": {"type": "bool"},
         "prediction_velocity_deadzone_px_s": {"type": "float", "min": 0, "max": 300},
         "aim_ema_smoothing_enabled": {"type": "bool"},
         "aim_ema_smoothing": {"type": "float", "scale": 100.0, "min": 1.0, "max": 100.0},
@@ -1028,6 +1038,25 @@ def get_serial_ports() -> dict:
     except Exception:
         ports = []
     return {"ok": True, "ports": ports}
+
+
+def calibrate_ballistics(config) -> dict:
+    """Store the locked target's box height (at the effective Scope Zoom) as the projectile-lead range
+    reference, mirroring aim_page.py's _onBallisticsCalibrate()."""
+    from core.ballistics import calibrated_ref_box, effective_params
+    box = getattr(config, "display_locked_box", None)
+    if not box:
+        return {"ok": False, "reason": "no_target"}
+    try:
+        height = float(box[3]) - float(box[1])
+    except (TypeError, ValueError, IndexError):
+        return {"ok": False, "reason": "no_target"}
+    _speed, _gravity, zoom = effective_params(config, getattr(config, "ballistics_context", None))
+    ref = calibrated_ref_box(height, zoom)
+    if ref <= 0.0:
+        return {"ok": False, "reason": "no_target"}
+    config.ballistics_ref_box_px = ref
+    return {"ok": True, "ref_box_px": round(ref, 1), "box_height_px": round(height, 1), "zoom": zoom}
 
 
 def reset_humanization(config) -> dict:

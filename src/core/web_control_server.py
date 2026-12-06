@@ -595,6 +595,11 @@ def start(
         from .web_control_settings import get_serial_ports
         return get_serial_ports()
 
+    @app.post("/api/control/ballistics_calibrate", dependencies=[Depends(_check_token)])
+    def post_ballistics_calibrate_route():
+        from .web_control_settings import calibrate_ballistics
+        return calibrate_ballistics(config)
+
     @app.post("/api/control/humanization_reset", dependencies=[Depends(_check_token)])
     def post_humanization_reset_route():
         from .web_control_settings import reset_humanization
