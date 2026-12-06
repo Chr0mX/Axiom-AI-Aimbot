@@ -31,6 +31,7 @@ from .components.caption_buttons import CaptionIconButton, style_caption_buttons
 from .components.motion import Tween, fade_in, DUR, DUR_SLOW
 from .components.notify import notify
 from core import ui_accent, ui_motion, ui_status, ui_style
+from core import startup_timing as _stt
 from .window_classic import ClassicWindowMixin
 try:                                   # CPU % for the status pill; the pill hides the cell without it
     import psutil as _psutil
@@ -41,6 +42,37 @@ from version import __version__
 
 
 
+def _set_theme_if_changed(theme) -> bool:
+    """``setTheme`` re-styles every registered widget even when the theme is unchanged, so only
+    call it when the mode really differs. Returns True if it applied the theme."""
+    if qconfig.theme == theme and qconfig.get(qconfig.themeMode) == theme:
+        return False
+    qconfig.set(qconfig.themeMode, theme, save=False)
+    setTheme(theme)
+    return True
+
+
+def _set_theme_color_if_changed(color: QColor) -> bool:
+    """Same idea for ``setThemeColor``: skip the full re-style when the colour is already current."""
+    if qconfig.get(qconfig.themeColor) == color:
+        return False
+    setThemeColor(color)
+    return True
+
+
+def preapply_appearance(config) -> None:
+    """Make the configured theme and accent current BEFORE ``AxiomWindow`` builds its pages.
+
+    ``setConfig`` used to switch theme/accent after all pages existed, which re-styled every
+    widget twice (setTheme + setThemeColor). With the right values already active those calls
+    become no-ops. No widgets are registered yet at this point, so this is cheap."""
+    theme = Theme.DARK if getattr(config, 'dark_mode', False) else Theme.LIGHT
+    if ui_style.is_glass():
+        ui_accent.set_accent(getattr(config, 'accent_color', ui_accent.DEFAULT_ACCENT))
+    _set_theme_if_changed(theme)
+    _set_theme_color_if_changed(QColor(ThemeColors.ACCENT.get()))
+
+
 class AxiomWindow(ClassicWindowMixin, FluentWindow):
     # The interface look, fixed for the whole run (main.py chooses it before this module is imported).
     # Glass: floating pill nav, status pill, backdrop, accent/animation/dock settings.
@@ -48,7 +80,10 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
     _glass = ui_style.is_glass()
 
     def __init__(self):
+        _w0 = _stt.now()
         super().__init__()
+        _stt.span("AxiomWindow: FluentWindow base init", _w0)
+        _w0 = _stt.now()
         if self._glass:
             install_tooltip_style()      # once, before the pages exist (an app-level QSS change re-polishes every widget)
 
@@ -76,11 +111,8 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         # which the slider cards (flexible slider + fixed-width value box)
         # still have room for their controls.
         self.setMinimumSize(900, 600)
-        avail = QGuiApplication.primaryScreen().availableGeometry() if QGuiApplication.primaryScreen() else None
-        if avail is not None:
-            self.resize(max(900, min(1280, int(avail.width() * 0.9))), max(600, min(820, int(avail.height() * 0.9))))
-        else:
-            self.resize(1280, 820)
+        self._geometryEnsured = False
+        self.apply_initial_geometry()
 
         # Track current theme state
         # Respect the global qfluentwidgets theme (which may have been set by the wizard)
@@ -90,10 +122,9 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
 
         # Disable automatic following of system theme, force fixed theme
         _forced_theme = Theme.DARK if _currently_dark else Theme.LIGHT
-        qconfig.set(qconfig.themeMode, _forced_theme, save=False)
-        setTheme(_forced_theme)
+        _set_theme_if_changed(_forced_theme)
         # Propagate the app's own accent to all Fluent widgets
-        setThemeColor(QColor(ThemeColors.ACCENT.get()))
+        _set_theme_color_if_changed(QColor(ThemeColors.ACCENT.get()))
 
         # Force set Windows title bar color, unaffected by system theme
         self._forceWindowsTitleBarColor(isDark=_currently_dark)
@@ -146,18 +177,32 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             if self._glass:
                 self.titleBar.hBoxLayout.setContentsMargins(16, 0, 6, 0)
 
+        _stt.span("AxiomWindow: init before pages", _w0)
+
         # Setup Pages - using new tab key names
 
+        # Each constructor is timed (startup log only) to show which pages dominate AxiomWindow construction.
+        _t = _stt.now()
         self.displayInterface = VisualsPage(self)  # tab_display
+        _t = self._spanPage("VisualsPage ctor", _t)
         self.modelInterface = ModelPage(self)       # tab_model
+        _t = self._spanPage("ModelPage ctor", _t)
         self.captureInterface = CapturePage(self)   # tab_capture
+        _t = self._spanPage("CapturePage ctor", _t)
         self.inferenceInterface = InferencePage(self)  # tab_inference
+        _t = self._spanPage("InferencePage ctor", _t)
         self.aimInterface = AimPage(self)           # tab_aim_control
+        _t = self._spanPage("AimPage ctor", _t)
         self.triggerInterface = TriggerPage(self)   # tab_auto_features
+        _t = self._spanPage("TriggerPage ctor", _t)
         self.keysInterface = KeysPage(self)         # tab_keys
+        _t = self._spanPage("KeysPage ctor", _t)
         self.configInterface = ConfigsPage(self)    # tab_config_management
+        _t = self._spanPage("ConfigsPage ctor", _t)
         self.convertInterface = ConvertPage(self)   # tab_convert
+        _t = self._spanPage("ConvertPage ctor", _t)
         self.otherInterface = OtherPage(self)       # tab_program_control
+        _t = self._spanPage("OtherPage ctor", _t)
 
 
         self.displayInterface.setObjectName("displayInterface")
@@ -171,11 +216,14 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         self.convertInterface.setObjectName("convertInterface")
         self.otherInterface.setObjectName("otherInterface")
 
+        _w0 = _stt.now()
         self.initNavigation()
+        _w0 = self._spanPage("AxiomWindow: initNavigation", _w0)
         if self._glass:
             self.initChrome()
         else:
             self.initClassicChrome()
+        _w0 = self._spanPage("AxiomWindow: initChrome", _w0)
 
         # Re-sync a page's widgets from the live Config every time the user
         # navigates to it (zero-lag — doesn't wait for the timer below) and
@@ -244,6 +292,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
 
         # Automatically check for updates
         QTimer.singleShot(2000, self.check_for_updates)
+        _stt.span("AxiomWindow: init tail (timers, preview panel)", _w0)
 
     def check_for_updates(self):
         """Starts a background thread to check for updates"""
@@ -415,6 +464,33 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 self._pendingAcrylicApply = False
                 QTimer.singleShot(0, self._applyAcrylicEffect)
 
+    def apply_initial_geometry(self, center: bool = False) -> None:
+        """Resize to the preferred settings-window size (see core.ui_layout.initial_window_size)."""
+        from core.ui_layout import initial_window_size
+        scr = QGuiApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else None
+        if avail is None:
+            self.resize(*initial_window_size(10 ** 6, 10 ** 6))
+            return
+        w, h = initial_window_size(avail.width(), avail.height())
+        self.resize(w, h)
+        if center:
+            self.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
+
+    def ensure_initial_geometry(self) -> None:
+        """After the start-up splash closes the window can come up at a small size; re-apply the intended one
+        once (never after the user has had the window: a size already at/above the target is left alone)."""
+        if self._geometryEnsured:
+            return
+        self._geometryEnsured = True
+        from core.ui_layout import initial_window_size
+        scr = QGuiApplication.primaryScreen()
+        if scr is None:
+            return
+        tw, th = initial_window_size(scr.availableGeometry().width(), scr.availableGeometry().height())
+        if self.width() < tw or self.height() < th:
+            self.apply_initial_geometry(center=True)
+
     def showEvent(self, event):
         """視窗顯示時重新套用標題列顏色和 Acrylic 效果"""
         super().showEvent(event)
@@ -424,9 +500,34 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         QTimer.singleShot(100, self._applyAcrylicEffect)
         # 延遲重新套用圓角
         QTimer.singleShot(100, self._applyWindowRoundedCorners)
+        if not getattr(self, '_firstShowHandled', False):
+            self._firstShowHandled = True
+            # The native window can settle at a smaller size right after the first show (start-up splash,
+            # DPI/screen change); check once more shortly after.
+            QTimer.singleShot(300, self._recheckSizeAfterShow)
+
+    def _recheckSizeAfterShow(self) -> None:
+        self._geometryEnsured = False
+        self.ensure_initial_geometry()
+
+    @staticmethod
+    def _spanPage(label, t0):
+        """Log ``label``'s duration to the startup log and return a fresh start time for the next step."""
+        _stt.span(label, t0)
+        return _stt.now()
 
     def setConfig(self, config):
         """設定 Config 實例並傳遞給所有頁面"""
+        # Timed on the first call only (start-up); later calls (preset loads) stay quiet in the log.
+        _timed = not getattr(self, "_setConfigTimed", False)
+        self._setConfigTimed = True
+        _t = _stt.now()
+
+        def _lap(label):
+            nonlocal _t
+            if _timed:
+                _t = self._spanPage(label, _t)
+
         self._config = config
         pages = [
             self.displayInterface, self.modelInterface, self.captureInterface,
@@ -434,44 +535,54 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             self.keysInterface, self.configInterface, self.convertInterface,
             self.otherInterface
         ]
-        for page in pages:
-            if hasattr(page, 'setConfig'):
-                page.setConfig(config)
+        self._deferThemeStyles = True      # pages may trigger whole-window restyles; one pass runs below
+        try:
+            for page in pages:
+                if hasattr(page, 'setConfig'):
+                    page.setConfig(config)
+                _lap(f"{type(page).__name__}.setConfig")
+        finally:
+            self._deferThemeStyles = False
         self.applyAdvancedSettings()
+        _lap("setConfig: applyAdvancedSettings")
         
         # 從配置還原主題設定（無條件強制套用，避免狀態不一致）
         saved_dark = getattr(config, 'dark_mode', False)
-        if saved_dark:
-            setTheme(Theme.DARK)
-            qconfig.set(qconfig.themeMode, Theme.DARK, save=False)
-            self._isDarkTheme = True
-        else:
-            setTheme(Theme.LIGHT)
-            qconfig.set(qconfig.themeMode, Theme.LIGHT, save=False)
-            self._isDarkTheme = False
+        _set_theme_if_changed(Theme.DARK if saved_dark else Theme.LIGHT)
+        self._isDarkTheme = bool(saved_dark)
+        _lap("setConfig: setTheme + qconfig")
         if self._glass:
             self._updateThemeButton()
+            _lap("setConfig: _updateThemeButton")
             ui_motion.set_animations_enabled(bool(getattr(config, 'ui_animations', True)))
             refresh_motion(self)
+            _lap("setConfig: refresh_motion")
             ui_accent.set_accent(getattr(config, 'accent_color', ui_accent.DEFAULT_ACCENT))
+            _lap("setConfig: ui_accent.set_accent")
         else:
             self.themeButton.setIcon(FluentIcon.BRIGHTNESS if self._isDarkTheme else FluentIcon.QUIET_HOURS)
-        setThemeColor(QColor(ThemeColors.ACCENT.get()))
+        _set_theme_color_if_changed(QColor(ThemeColors.ACCENT.get()))
+        _lap("setConfig: setThemeColor")
         self._forceWindowsTitleBarColor(isDark=self._isDarkTheme)
         self.updateLogo()
+        _lap("setConfig: titlebar color + logo")
         if self._glass:
             self._navDock = 'left' if getattr(config, 'nav_dock', 'top') == 'left' else 'top'
             self.layoutChrome()
         else:
             self.updateIcons()
+        _lap("setConfig: layoutChrome / updateIcons")
 
         # 更新頁面內的主題相關圖標（如 Discord 按鈕）
         if hasattr(self, 'otherInterface') and hasattr(self.otherInterface, '_updateDiscordIcon'):
             self.otherInterface._updateDiscordIcon()
+        _lap("setConfig: discord icon")
 
         # 重新套用 Acrylic 效果和主題樣式（使用 config 中的 alpha 值）
         self._applyAcrylicEffect()
+        _lap("setConfig: _applyAcrylicEffect")
         self._applyThemeStyles()
+        _lap("setConfig: _applyThemeStyles")
         if self._glass:
             self._backdropKey = None
             self.update()
@@ -479,12 +590,14 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         # 確保參數管理頁的左右面板在配置更新後立即重繪磨砂樣式
         if hasattr(self, 'configInterface'):
             self.configInterface._applyPanelStyles()
+        _lap("setConfig: configInterface._applyPanelStyles")
 
         if hasattr(self, 'previewPanel'):
             self.previewPanel.setConfig(config)
         # (The Visuals page is not hidden for UVC/NDI/UDP: its detection-box settings are also drawn
         # by screen_capture._draw_detection_overlay() into the preview.)
         self.updatePreviewPanelVisibility()
+        _lap("setConfig: previewPanel")
 
     def updatePreviewPanelVisibility(self) -> None:
         """Show/hide preview panel based on screenshot method and uvc_show_window toggle."""
@@ -1011,23 +1124,37 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         """
         if not self._glass:
             return self._classicApplyThemeStyles()
+        if getattr(self, '_deferThemeStyles', False):
+            # setConfig() is loading pages (a page's checkbox handler may ask for a restyle); it runs one
+            # full pass at the end that covers everything, so skip the intermediate whole-window passes.
+            return
         from PyQt6.QtGui import QPainter
         from PyQt6.QtWidgets import QAbstractScrollArea
         from qfluentwidgets import SegmentedWidget as _SW
 
         if full:
             # stackedWidget and its view are the biggest occluding layer
-            self.stackedWidget.setStyleSheet("StackedWidget, QFrame { background-color: transparent; border: none; }")
+            # __init__ already applied these before the pages existed; re-applying the identical string after
+            # they are built re-polishes every card under the stacked widget (the biggest cost left in setConfig).
+            _stack_qss = "StackedWidget, QFrame { background-color: transparent; border: none; }"
+            if self.stackedWidget.styleSheet() != _stack_qss:
+                self.stackedWidget.setStyleSheet(_stack_qss)
             if hasattr(self.stackedWidget, 'view'):
-                self.stackedWidget.view.setStyleSheet("background-color: transparent; border: none;")
+                _view_qss = "background-color: transparent; border: none;"
+                if self.stackedWidget.view.styleSheet() != _view_qss:
+                    self.stackedWidget.view.setStyleSheet(_view_qss)
             nav_qss = ("NavigationInterface { background-color: transparent; border: none; }"
                        "NavigationPanel { background-color: transparent; }"
                        "NavigationTreeWidget { background-color: transparent; }")
             setCustomStyleSheet(self.navigationInterface, nav_qss, nav_qss)
+            from .components.glass import SCROLL_AREA_QSS as _sa_qss, SCROLL_VIEWPORT_QSS as _vp_qss
             for sa in self.findChildren(QAbstractScrollArea):
-                sa.setStyleSheet("background-color: transparent; border: none;")
-                if sa.viewport():
-                    sa.viewport().setStyleSheet("background-color: transparent;")
+                # setStyleSheet re-polishes all descendants even for an identical string, so skip no-ops
+                if sa.styleSheet() != _sa_qss:
+                    sa.setStyleSheet(_sa_qss)
+                vp = sa.viewport()
+                if vp and vp.styleSheet() != _vp_qss:
+                    vp.setStyleSheet(_vp_qss)
 
         if hasattr(self, 'titleBar'):       # transparent title bar, larger title text
             text_color = '#FFFFFF' if self._isDarkTheme else '#1A1A1A'

@@ -18,6 +18,7 @@ import numpy as np
 
 from .anchor_fov import anchor_fov_active, fov_center
 from .logging_config import log_throttled
+from . import pipeline_stats as _pipeline_stats
 from .box_style import (
     aim_marker_thickness, box_thickness, corner_length, detect_range_thickness, fov_thickness,
     highlight_thickness, tracer_thickness,
@@ -2087,7 +2088,9 @@ class UVCCapture:
                 # thread decodes its JPEG chunks) so grab()'s generic
                 # (non-raw-NV12) crop+BGRA path handles the rest unchanged.
                 arr = np.frombuffer(raw, dtype=np.uint8)
+                _dec0 = time.perf_counter()
                 frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                _pipeline_stats.add('jpeg_decode', time.perf_counter() - _dec0)
                 if frame is None:
                     time.sleep(0.001)
                     continue
@@ -2657,7 +2660,9 @@ class UdpCapture:
                     self._latest_frame_ref[0] = None
             else:
                 arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+                _dec0 = time.perf_counter()
                 frame_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                _pipeline_stats.add('jpeg_decode', time.perf_counter() - _dec0)
                 if frame_bgr is None:
                     continue
 

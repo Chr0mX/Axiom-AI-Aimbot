@@ -25,7 +25,7 @@ Responsibilities are kept in separate, small pieces:
                              (:func:`distance_scale`), rate-limited by the shared FOV
                              shrink / recovery durations (:func:`move_towards`);
                              ``fixed`` -- the FOV Width / 2 with a fixed time constant.
-                             Either way widened to ``SEARCH_RADIUS_PX`` while searching
+                             Either way widened by ``afov_search_radius_pct`` while searching
 * lost-anchor handling    -- the ``hold`` / ``return`` / ``search`` branch in
                              :meth:`AnchorFovController.step`
 * visualisation           -- :func:`publish_anchor_fov` writes the controller's
@@ -62,7 +62,8 @@ _RADIUS_TAU_S = 0.20       # radius approaches its target with this time constan
 SMOOTHING = 0.3            # input low-pass strength (0-1); was a slider, the default is what everyone used
 MAX_SPEED_PX_S = 4000.0    # cap on how fast the FOV centre may move (never a jump); was a slider
 LOST_DELAY_S = 0.15        # the anchor must be gone this long before the lost behaviour starts; was a slider
-SEARCH_RADIUS_PX = 300.0   # how far the FOV grows while searching for a lost anchor (never below its own size)
+SEARCH_RADIUS_PX = 300.0   # legacy search headroom, used only for a config that has no afov_search_radius_pct
+DEFAULT_SEARCH_PCT = 150.0  # search radius as a % of the FOV's own radius (Search lost behaviour)
 _MIN_IOU = 0.10            # locked box <-> detection match
 RADIUS_MODES = ('distance', 'fixed')
 DISTANCE_DEADBAND = 0.02   # normalised crosshair distance must move this much before the radius responds
@@ -102,7 +103,7 @@ class AnchorFovParams:
     __slots__ = ('source', 'position', 'off_x', 'off_y', 'follow',
                  'lost_mode', 'radius', 'min_radius', 'max_radius', 'aspect',
                  'radius_mode', 'shrink_start', 'expand_end', 'min_scale', 'shrink_s', 'recover_s',
-                 'base_hw', 'base_hh')
+                 'base_hw', 'base_hh', 'priority_mode', 'priority_weight')
 
     def __init__(self) -> None:
         for n in self.__slots__:
@@ -115,6 +116,8 @@ class AnchorFovParams:
         self.shrink_start, self.expand_end = DEFAULT_SHRINK_START, DEFAULT_EXPAND_END
         self.min_scale, self.shrink_s, self.recover_s = 1.0, 0.0, 0.0
         self.base_hw = self.base_hh = 1.0
+        self.priority_mode = 'distance'
+        self.priority_weight = 0.5
 
     def load(self, c) -> None:
         src = str(getattr(c, 'afov_source', 'detection'))
@@ -133,7 +136,15 @@ class AnchorFovParams:
         base = clamp(_num(c, 'fov_size', 2.0 * DEFAULT_RADIUS_PX) * 0.5, rmin, 4096.0)
         self.min_radius = rmin
         self.radius = base
-        self.max_radius = clamp(SEARCH_RADIUS_PX, base, 4096.0)
+        pct = getattr(c, 'afov_search_radius_pct', None)
+        if pct is None:         # a config without the setting (stubs, old scripts) keeps the fixed headroom
+            self.max_radius = clamp(SEARCH_RADIUS_PX, base, 4096.0)
+        else:
+            self.max_radius = clamp(base * clamp(_num(c, 'afov_search_radius_pct', DEFAULT_SEARCH_PCT), 100.0, 400.0) / 100.0,
+                                    base, 4096.0)
+        pm = str(getattr(c, 'target_priority_mode', 'distance'))
+        self.priority_mode = pm if pm in ('distance', 'confidence', 'composite') else 'distance'
+        self.priority_weight = clamp(_num(c, 'target_priority_confidence_weight', 0.5), 0.0, 1.0)
         self.aspect = _aspect(c)
         # Radius control. A config without the field (stubs, old tests) keeps the original behaviour.
         rm = str(getattr(c, 'afov_radius_mode', 'fixed'))
@@ -237,6 +248,40 @@ def resolve_detection_anchor(s: AnchorSample, p: AnchorFovParams, boxes, locked_
                 best, best_d = b, d
     if best is None:
         return
+    x, y = anchor_point(best, p.position, p.off_x, p.off_y)
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return
+    s.valid = True
+    s.x, s.y = x, y
+    s.has_target = True
+    s.tx, s.ty = (best[0] + best[2]) * 0.5, (best[1] + best[3]) * 0.5
+
+
+def resolve_closest_anchor(s: AnchorSample, p: AnchorFovParams, boxes, confidences,
+                          cross_x: float, cross_y: float, fcx: float, fcy: float,
+                          half_w: float, half_h: float) -> None:
+    """No lock yet (or the anchor was lost): take the detection the *aim* would choose.
+
+    Among the detections that touch the FOV the winner is picked with the same priority rule as target
+    selection (``target_priority_mode``: crosshair distance / confidence / composite), measured from the
+    **crosshair**, not from the FOV centre (which sits at the old anchor while searching/holding) -- so
+    the FOV and the aim agree on the closest target and the FOV glides straight to it and stays there.
+    """
+    s.clear()
+    if not boxes:
+        return
+    cands, confs = [], []
+    for i, b in enumerate(boxes):
+        if (b[0] < fcx + half_w and b[2] > fcx - half_w and b[1] < fcy + half_h and b[3] > fcy - half_h):
+            cands.append(b)
+            confs.append(confidences[i] if confidences is not None and i < len(confidences) else 0.5)
+    if not cands:
+        return
+    from .ai_loop_utils import find_closest_target
+    best_l, _ = find_closest_target(cands, confs, cross_x, cross_y, p.priority_mode, p.priority_weight)
+    if not best_l:
+        return
+    best = best_l[0]
     x, y = anchor_point(best, p.position, p.off_x, p.off_y)
     if not (math.isfinite(x) and math.isfinite(y)):
         return
@@ -423,7 +468,7 @@ class AnchorFovController:
 # ── glue used by the inference loop ──────────────────────────────────────────
 
 def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
-                      region: Optional[dict], now: float):
+                      region: Optional[dict], now: float, confidences=None):
     """Resolve the anchor, advance the controller and publish its state.
 
     Returns ``(centre_x, centre_y, fov_width, fov_height)`` for this frame's FOV
@@ -445,14 +490,24 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
         fcx, fcy, hw = float(cross_x), float(cross_y), p.radius
         hh = hw * p.aspect
 
+    locked_box = getattr(state, 'locked_box', None)
+    # Search phase: the anchor has been gone past the lost delay and the behaviour is Search.
+    searching = (p.lost_mode == 'search' and p.source != 'manual' and ctrl.phase == PH_SEARCH)
     if p.source == 'tracker':
         resolve_tracker_anchor(s, p, getattr(state, 'tracker', None), now)
     elif p.source == 'manual':
         resolve_manual_anchor(s, p, float(cross_x), float(cross_y),
-                              getattr(state, 'locked_box', None), getattr(state, 'tracker', None))
+                              locked_box, getattr(state, 'tracker', None))
+    elif locked_box is None:
+        # No lock: the FOV follows the target the aim would pick (priority from the crosshair), so with
+        # Search the FOV is not pulled to whatever happens to be nearest to the old anchor.
+        resolve_closest_anchor(s, p, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh)
     else:
-        resolve_detection_anchor(s, p, boxes, getattr(state, 'locked_box', None),
+        resolve_detection_anchor(s, p, boxes, locked_box,
                                  getattr(state, 'tracker', None), now, fcx, fcy, hw, hh)
+    if searching and not s.valid:
+        # Nothing the source could resolve (lock gone / tracker released): pick the closest candidate.
+        resolve_closest_anchor(s, p, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh)
 
     if region:
         bounds = (float(region.get('left', 0)), float(region.get('top', 0)),

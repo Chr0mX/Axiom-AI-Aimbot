@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=28">
+  <link rel="stylesheet" href="styles.css?v=33">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -796,7 +796,7 @@
             <div class="field-card" id="inf-afov-lostmode-card">
               <div class="field-info">
                 <div class="field-title">Lost Target Behaviour</div>
-                <div class="field-desc">Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV so a new anchor can be found.</div>
+                <div class="field-desc">Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV, then go to the closest target it finds.</div>
               </div>
               <div class="field-control">
                 <select id="inf-afov_lost_behavior" data-key="afov_lost_behavior" data-type="choice">
@@ -804,6 +804,16 @@
                   <option value="return">Return to Centre</option>
                   <option value="search">Search (Expand)</option>
                 </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-afov-searchradius-card">
+              <div class="field-info">
+                <div class="field-title">Search Radius</div>
+                <div class="field-desc">How far the FOV grows while it searches, as a share of its normal size (100 % = no growth). While searching, the FOV goes to the target closest to the crosshair that it finds.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-afov_search_radius_pct" data-key="afov_search_radius_pct" data-type="number" min="100" max="400" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
           </div>
@@ -931,6 +941,38 @@
               <div class="field-control">
                 <label class="switch">
                   <input type="checkbox" id="inf-single_target_mode" data-key="single_target_mode" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module">
+          <div class="field-group-title">Performance</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">GIL Switch Interval</div>
+                <div class="field-desc">How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately.</div>
+              </div>
+              <div class="field-control">
+                <select id="inf-switch_interval_ms" data-key="switch_interval_ms" data-type="choice">
+                  <option value="0">Default (5 ms)</option>
+                  <option value="2">2 ms</option>
+                  <option value="1">1 ms</option>
+                  <option value="0.5">0.5 ms</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-gpu-preprocess-card">
+              <div class="field-info">
+                <div class="field-title">GPU Preprocessing</div>
+                <div class="field-desc">Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only; falls back automatically). Compare the Preprocess row in Pipeline Timing.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="inf-gpu_preprocess_enabled" data-key="gpu_preprocess_enabled" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -2737,6 +2779,14 @@
                 <button id="other-speed-stop" type="button" hidden>Stop</button>
               </div>
             </div>
+            <div class="field-card" id="other-pipeline-card">
+              <div class="field-info">
+                <div class="field-title">Pipeline Timing</div>
+                <div class="field-desc">Where each frame's time goes (ms): UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aiming. Updates while detection is running.</div>
+                <pre class="field-desc speed-result" id="other-pipeline-text">No data yet.</pre>
+              </div>
+              <div class="field-control"><button id="other-pipeline-copy" type="button">Copy</button></div>
+            </div>
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Clear Saved Token</div>
@@ -2763,6 +2813,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=28"></script>
+  <script src="app.js?v=33"></script>
 </body>
 </html>

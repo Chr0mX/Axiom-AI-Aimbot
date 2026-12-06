@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame
 from qfluentwidgets import SmoothScrollArea, TitleLabel, FluentWindow, FluentIcon
 from .components.advanced import AdvancedVisibility
 from .components.columns import TwoColumnBand
-from core import ui_style
+from core import ui_style, ui_layout
 from .components.ui_kit import SettingCardGroup, SwitchSettingCard, is_group
 
 class BasePage(QWidget):
@@ -38,7 +38,12 @@ class BasePage(QWidget):
         self.scrollArea.setFrameShape(QFrame.Shape.NoFrame)
         self.scrollArea.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scrollArea.setViewportMargins(0, 0, 0, 0)
-        self.scrollArea.setStyleSheet("background: transparent; border: none;")
+        if ui_style.is_glass():
+            from .components.glass import SCROLL_AREA_QSS, SCROLL_VIEWPORT_QSS
+            self.scrollArea.setStyleSheet(SCROLL_AREA_QSS)
+            self.scrollArea.viewport().setStyleSheet(SCROLL_VIEWPORT_QSS)
+        else:
+            self.scrollArea.setStyleSheet("background: transparent; border: none;")
         
         # Content Widget inside Scroll Area
         self.scrollWidget = QWidget()
@@ -48,6 +53,8 @@ class BasePage(QWidget):
         self.scrollLayout.setContentsMargins(*_m["page_margins"])
         self.scrollLayout.setSpacing(20)
         self._band = None            # the TwoColumnBand currently collecting groups
+        self._bands = []             # every band of this page (content-width cap, glass look only)
+        self._baseMargins = tuple(_m["page_margins"])
         
         # Large Title
         self.largeTitleLabel = TitleLabel(self.pageTitle, self.scrollWidget)
@@ -69,6 +76,21 @@ class BasePage(QWidget):
         # Connect scroll signal
         self.scrollArea.verticalScrollBar().valueChanged.connect(self._onScroll)
         
+    # ── content width cap (glass): a lone group or one-column page must not stretch over a wide window ──
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._applyContentCap()
+
+    def _applyContentCap(self) -> None:
+        if not self._bands:
+            return
+        multi = any(b.visibleGroupCount() >= 2 for b in self._bands)
+        l0, t0, r0, b0 = self._baseMargins
+        left, right = ui_layout.side_margins(self.scrollArea.viewport().width(), l0, r0, ui_layout.content_cap(multi))
+        cur = self.scrollLayout.contentsMargins()
+        if (cur.left(), cur.right()) != (left, right):
+            self.scrollLayout.setContentsMargins(left, t0, right, b0)
+
     def _onScroll(self, value):
         """
         Handle scroll events to toggle the window title.
@@ -147,6 +169,8 @@ class BasePage(QWidget):
         if is_group(widget):
             if self._band is None:
                 self._band = TwoColumnBand(self.scrollWidget)
+                self._band.reflowed.connect(self._applyContentCap)
+                self._bands.append(self._band)
                 self.scrollLayout.addWidget(self._band)
             self._band.addGroup(widget)
             return

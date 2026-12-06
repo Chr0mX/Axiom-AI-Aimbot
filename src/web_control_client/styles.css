@@ -21,7 +21,7 @@
 :root {
   /* Sentinel: app.js only builds the custom dropdowns when this exact
      stylesheet version loaded (see enhanceSelects()). */
-  --axiom-css: 28;
+  --axiom-css: 33;
   color-scheme: dark;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -926,6 +926,7 @@ body.searching .field-group.collapsed { display: flex; }
 /* LAN speed test result block (Other tab) */
 .speed-result { white-space: pre-line; font-variant-numeric: tabular-nums; color: var(--ink); }
 .speed-result[hidden] { display: none; }
+#other-pipeline-text { white-space: pre; font-family: ui-monospace, Menlo, Consolas, monospace; overflow-x: auto; }
 
 /* Touch screens: every control gets a finger-sized hit area (WCAG 2.5.5 / platform guidance ~40-44px)
    without changing how the page looks with a mouse. */

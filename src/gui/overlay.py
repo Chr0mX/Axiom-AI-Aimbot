@@ -360,6 +360,17 @@ class PyQtOverlay(QWidget):
             painter.drawLine(ox, oy, int(bx), int(by))
 
     def paintEvent(self, event):
+        # Timed as the 'qt_paint' pipeline stage (only frames that actually draw), to see whether the Qt main
+        # thread's Python painting holds the GIL long enough to stall the inference threads.
+        if (getattr(self.config, 'screenshot_method', 'mss') in ('uvc', 'ndi', 'udp')
+                or not self.config.AimToggle):
+            return self._paintImpl(event)
+        from core import pipeline_stats as _ps
+        t0 = time.perf_counter()
+        self._paintImpl(event)
+        _ps.add('qt_paint', time.perf_counter() - t0)
+
+    def _paintImpl(self, event):
         if getattr(self.config, 'screenshot_method', 'mss') in ('uvc', 'ndi', 'udp'):
             return
         if not self.config.AimToggle:

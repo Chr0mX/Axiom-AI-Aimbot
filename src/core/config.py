@@ -188,6 +188,7 @@ _FIELD_MAP = {
     'afov_offset_y':              'aim.fov_anchor.offset_y',
     'afov_follow_speed':          'aim.fov_anchor.follow_speed',
     'afov_lost_behavior':         'aim.fov_anchor.lost.behavior',
+    'afov_search_radius_pct':     'aim.fov_anchor.lost.search_radius_pct',
     'afov_radius_mode':           'aim.fov_anchor.radius.mode',
     'afov_shrink_start':          'aim.fov_anchor.radius.shrink_start',
     'afov_expand_end':            'aim.fov_anchor.radius.expand_end',
@@ -214,6 +215,8 @@ _FIELD_MAP = {
 
     # --- performance ---
     'thread_priority':            'performance.thread_priority',
+    'switch_interval_ms':         'performance.switch_interval_ms',
+    'gpu_preprocess_enabled':     'performance.gpu_preprocess',
     'max_queue_size':             'performance.max_queue_size',
     'detect_interval':            'performance.timing.detect_interval',
     'screenshot_interval':        'performance.timing.capture_interval',
@@ -497,6 +500,11 @@ class Config:
         self.current_provider: str = "DmlExecutionProvider"
         self.inference_backend: str = "auto"
         self.thread_priority: str = "high"   # "normal", "above_normal", "high", "time_critical"
+        # Python's GIL hand-over interval in ms (core/perf_tuning.py): 0 = interpreter default (5 ms), else 2 / 1 / 0.5.
+        # Applied live and at start-up; AXIOM_SWITCH_INTERVAL_MS overrides it.
+        self.switch_interval_ms: float = 0
+        # Normalise + upload frames on the GPU with a tiny preprocessing model (core/gpu_preprocess.py); CUDA/TensorRT only.
+        self.gpu_preprocess_enabled: bool = False
         self.ndi_installer_ran_once: bool = False
         # Hybrid computing: Automatically fallback to CPU when operators are not supported by DirectML
         # ONNX Runtime providers = ['DmlExecutionProvider', 'CPUExecutionProvider']
@@ -551,6 +559,7 @@ class Config:
         self.afov_offset_y: int = 0
         self.afov_follow_speed: float = 12.0     # 1/s approach rate (higher = tighter)
         self.afov_lost_behavior: str = 'hold'    # 'hold' / 'return' / 'search'
+        self.afov_search_radius_pct: int = 150   # Search: how far the FOV grows, as a % of its own size
         self.afov_radius_mode: str = 'distance'  # 'distance' (crosshair-distance adaptive) / 'fixed'
         self.afov_shrink_start: float = 0.10     # normalised distance where the radius starts to widen
         self.afov_expand_end: float = 0.80       # normalised distance of full size
@@ -1017,6 +1026,8 @@ class Config:
         self.udp_dropped_fps: float = 0.0     # incomplete frames evicted/sec (packet loss)
         self.udp_stats: dict = {}             # runtime: UdpJpegReceiver.snapshot_stats() (Speed Test UDP block)
         self.udp_stats_t: float = 0.0         # runtime: perf_counter() when udp_stats was published
+        self.pipeline_stats: dict = {}        # runtime: per-stage timing summary (core/pipeline_stats.py)
+        self.pipeline_stats_t: float = 0.0    # runtime: perf_counter() when pipeline_stats was published
 
         # Secondary inference (V1 = PaddleOCR, V2 = ONNX HUD detector)
         self.second_inference_mode: str = "off"          # "off" | "v1_ocr" | "v2_onnx"
@@ -1299,6 +1310,7 @@ def validate_config(config_instance: Config) -> None:
     # 向後兼容：修正推理後端選擇
     _validate_inference_backend(config_instance)
     _validate_thread_priority(config_instance)
+    _validate_switch_interval(config_instance)
 
     # 向後兼容：確保偵測範圍在合理範圍內
     _validate_detect_range_size(config_instance)
@@ -1578,6 +1590,7 @@ def _validate_anchor_fov(config: Config) -> None:
     num('afov_offset_x', 0, -1000, 1000, int)
     num('afov_offset_y', 0, -1000, 1000, int)
     num('afov_follow_speed', 12.0, 0.5, 100.0)
+    num('afov_search_radius_pct', 150, 100, 400, int)
     num('afov_shrink_start', 0.10, 0.0, 2.0)
     num('afov_expand_end', 0.80, 0.05, 2.0)
     if config.afov_expand_end < config.afov_shrink_start + 0.05:      # the curve needs a span to widen over
@@ -1723,6 +1736,11 @@ def _validate_inference_backend(config: Config) -> None:
     valid_backends = ("auto", "tensorrt", "cuda", "directml", "cpu")
     if getattr(config, "inference_backend", "auto") not in valid_backends:
         config.inference_backend = "auto"
+
+
+def _validate_switch_interval(config: Config) -> None:
+    from .perf_tuning import normalize_switch_interval_ms
+    config.switch_interval_ms = normalize_switch_interval_ms(getattr(config, "switch_interval_ms", 0))
 
 
 def _validate_thread_priority(config: Config) -> None:
