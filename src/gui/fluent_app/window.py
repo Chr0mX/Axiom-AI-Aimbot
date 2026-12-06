@@ -1134,9 +1134,15 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
 
         if full:
             # stackedWidget and its view are the biggest occluding layer
-            self.stackedWidget.setStyleSheet("StackedWidget, QFrame { background-color: transparent; border: none; }")
+            # __init__ already applied these before the pages existed; re-applying the identical string after
+            # they are built re-polishes every card under the stacked widget (the biggest cost left in setConfig).
+            _stack_qss = "StackedWidget, QFrame { background-color: transparent; border: none; }"
+            if self.stackedWidget.styleSheet() != _stack_qss:
+                self.stackedWidget.setStyleSheet(_stack_qss)
             if hasattr(self.stackedWidget, 'view'):
-                self.stackedWidget.view.setStyleSheet("background-color: transparent; border: none;")
+                _view_qss = "background-color: transparent; border: none;"
+                if self.stackedWidget.view.styleSheet() != _view_qss:
+                    self.stackedWidget.view.setStyleSheet(_view_qss)
             nav_qss = ("NavigationInterface { background-color: transparent; border: none; }"
                        "NavigationPanel { background-color: transparent; }"
                        "NavigationTreeWidget { background-color: transparent; }")
