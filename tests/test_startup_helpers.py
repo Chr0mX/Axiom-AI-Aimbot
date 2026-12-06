@@ -129,3 +129,35 @@ def test_profile_does_not_swallow_the_body_exception(monkeypatch, tmp_path):
         with sp.profile("boom"):
             raise ValueError("x")
     assert (tmp_path / "startup_profile_boom.txt").exists()      # the report is still written
+
+
+# ---- perf_tuning.begin_startup_boost ---------------------------------------------------------------------------
+
+class _Cfg:
+    def __init__(self, ms=0):
+        self.switch_interval_ms = ms
+
+
+def test_startup_boost_sets_short_interval_and_restores():
+    import sys
+    from core import perf_tuning
+    before = sys.getswitchinterval()
+    try:
+        assert perf_tuning.begin_startup_boost(_Cfg(0), environ={}) is True
+        assert abs(sys.getswitchinterval() - perf_tuning.STARTUP_SWITCH_INTERVAL_S) < 1e-9
+        perf_tuning.apply_switch_interval(_Cfg(0), environ={})          # restores the default
+        assert abs(sys.getswitchinterval() - before) < 1e-9
+    finally:
+        sys.setswitchinterval(before)
+
+
+def test_startup_boost_respects_saved_setting_and_env():
+    import sys
+    from core import perf_tuning
+    before = sys.getswitchinterval()
+    try:
+        assert perf_tuning.begin_startup_boost(_Cfg(2), environ={}) is False
+        assert perf_tuning.begin_startup_boost(_Cfg(0), environ={"AXIOM_SWITCH_INTERVAL_MS": "1"}) is False
+        assert abs(sys.getswitchinterval() - before) < 1e-9
+    finally:
+        sys.setswitchinterval(before)

@@ -57,3 +57,22 @@ def apply_switch_interval(config, environ=None) -> "float | None":
     logger.info("[Perf] GIL switch interval %.2f ms%s", sys.getswitchinterval() * 1000.0,
                 "" if target is not None else " (default)")
     return target
+
+
+# Shorter hand-over while the app starts. A profiled startup showed ~4,100 signal connects (plus setParent/setVisible)
+# costing ~1.7 ms each (7.0 s) while background threads imported modules; with AXIOM_SWITCH_INTERVAL_MS=0.5 the same
+# connects took 0.1 s. PyQt gives the GIL up around these calls, and getting it back waits for the other thread's
+# 5 ms slice. Only used when no interval was chosen by the saved setting or the environment variable.
+STARTUP_SWITCH_INTERVAL_S = 0.0005
+
+
+def begin_startup_boost(config, environ=None) -> bool:
+    """Use the short interval for the startup phase. Returns True if it was applied (pair it with
+    ``apply_switch_interval(config)`` to restore the configured/default value)."""
+    if effective_switch_interval(config, environ) is not None:
+        return False                              # the user's own choice wins
+    if _DEFAULT_INTERVAL[0] is None:
+        _DEFAULT_INTERVAL[0] = sys.getswitchinterval()
+    sys.setswitchinterval(STARTUP_SWITCH_INTERVAL_S)
+    logger.info("[Perf] GIL switch interval %.2f ms during startup", STARTUP_SWITCH_INTERVAL_S * 1000.0)
+    return True

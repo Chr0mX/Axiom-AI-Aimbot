@@ -356,6 +356,18 @@ def main():
     load_config(config)
     from core import perf_tuning
     perf_tuning.apply_switch_interval(config)      # saved GIL switch interval (AXIOM_SWITCH_INTERVAL_MS still wins)
+    # Startup only: a short GIL hand-over keeps the GUI thread from waiting out 5 ms slices of background threads
+    # on every Qt call (about 7 s of signal connects in a profiled window build). Released below once the status
+    # panel is up and the AI start has returned.
+    _startup_boost = perf_tuning.begin_startup_boost(config)
+    _boost_waiting = {"panel"}
+    if config.model_path:
+        _boost_waiting.add("ai")
+
+    def _release_startup_boost(tag: str) -> None:
+        _boost_waiting.discard(tag)
+        if _startup_boost and not _boost_waiting:
+            perf_tuning.apply_switch_interval(config)
 
     # Interface look ('glass' default / 'classic'): chosen once, before any GUI widget class is bound
     # (components/ui_kit locks it on first import); changing it in Visuals -> Appearance restarts Axiom.
@@ -554,8 +566,14 @@ def main():
             _st.mark("status panel ready")
         except Exception:
             logger.exception("Status panel failed to start")
+        finally:
+            _release_startup_boost("panel")
 
     QTimer.singleShot(0, _create_status_panel)
+    if _startup_boost:                              # safety net: never leave the startup interval on
+        _boost_timer = threading.Timer(120.0, lambda: perf_tuning.apply_switch_interval(config))
+        _boost_timer.daemon = True
+        _boost_timer.start()
 
     # 啟動 AI 偵測線程（使用配置中的模型路徑）
     # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the
@@ -569,6 +587,7 @@ def main():
             except Exception:
                 logger.exception("AI start-up failed")
             _st.mark("AI start returned (background)")
+            _release_startup_boost("ai")
 
         threading.Thread(target=_start_ai_in_background, name="ai-start", daemon=True).start()
 
