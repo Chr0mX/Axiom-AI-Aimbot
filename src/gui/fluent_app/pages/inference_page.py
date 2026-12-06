@@ -59,9 +59,11 @@ _AFOV_CARDS = (
     ("afovExpandEndCard", "afovRadiusGroup", "slider", "afov_expand_end", "afov_expand_end", "Full Expansion Distance",
      "Target distance from the crosshair at which the FOV is back at its full configured size.", (5, 200, "%", 100)),
     ("afovLostCard", "afovLostGroup", "combo", "afov_lost_behavior", "afov_lost_behavior", "Lost Target Behaviour",
-     "Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV so a new anchor can be found.",
+     "Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV, then go to the closest target it finds.",
      (("hold", "afov_lost_hold", "Hold"), ("return", "afov_lost_return", "Return to Centre"),
       ("search", "afov_lost_search", "Search (Expand)"))),
+    ("afovSearchRadiusCard", "afovLostGroup", "slider", "afov_search_radius_pct", "afov_search_radius", "Search Radius",
+     "How far the FOV grows while it searches, as a share of its normal size (100 % = no growth). While searching, the FOV goes to the target closest to the crosshair that it finds.", (100, 400, "%", 1)),
 )
 
 # (i18n key, English title, English description) per Anchor Prediction card —
@@ -541,6 +543,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             getattr(self, gattr).setVisible(anchor)
         self.afovPositionCard.setVisible(anchor and not manual)
         dist = str(getattr(self._config, 'afov_radius_mode', 'distance')) == 'distance'
+        search = str(getattr(self._config, 'afov_lost_behavior', 'hold')) == 'search'
+        self.afovSearchRadiusCard.setVisible(anchor and search)
         self.afovShrinkStartCard.setVisible(anchor and dist)
         self.afovExpandEndCard.setVisible(anchor and dist)
         # Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)

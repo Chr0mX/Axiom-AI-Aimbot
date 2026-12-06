@@ -188,6 +188,7 @@ _FIELD_MAP = {
     'afov_offset_y':              'aim.fov_anchor.offset_y',
     'afov_follow_speed':          'aim.fov_anchor.follow_speed',
     'afov_lost_behavior':         'aim.fov_anchor.lost.behavior',
+    'afov_search_radius_pct':     'aim.fov_anchor.lost.search_radius_pct',
     'afov_radius_mode':           'aim.fov_anchor.radius.mode',
     'afov_shrink_start':          'aim.fov_anchor.radius.shrink_start',
     'afov_expand_end':            'aim.fov_anchor.radius.expand_end',
@@ -558,6 +559,7 @@ class Config:
         self.afov_offset_y: int = 0
         self.afov_follow_speed: float = 12.0     # 1/s approach rate (higher = tighter)
         self.afov_lost_behavior: str = 'hold'    # 'hold' / 'return' / 'search'
+        self.afov_search_radius_pct: int = 150   # Search: how far the FOV grows, as a % of its own size
         self.afov_radius_mode: str = 'distance'  # 'distance' (crosshair-distance adaptive) / 'fixed'
         self.afov_shrink_start: float = 0.10     # normalised distance where the radius starts to widen
         self.afov_expand_end: float = 0.80       # normalised distance of full size
@@ -1588,6 +1590,7 @@ def _validate_anchor_fov(config: Config) -> None:
     num('afov_offset_x', 0, -1000, 1000, int)
     num('afov_offset_y', 0, -1000, 1000, int)
     num('afov_follow_speed', 12.0, 0.5, 100.0)
+    num('afov_search_radius_pct', 150, 100, 400, int)
     num('afov_shrink_start', 0.10, 0.0, 2.0)
     num('afov_expand_end', 0.80, 0.05, 2.0)
     if config.afov_expand_end < config.afov_shrink_start + 0.05:      # the curve needs a span to widen over

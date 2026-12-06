@@ -864,6 +864,7 @@
     // Distance Adaptive: the start/end distances apply, and the shared shrink settings (minimum size
     // and the two durations) are shown for Anchor too (inference_page.py does the same).
     var dist = val("afov_radius_mode", "distance") === "distance";
+    show("inf-afov-searchradius-card", anchor && val("afov_lost_behavior", "hold") === "search");
     show("inf-afov-shrinkstart-card", anchor && dist);
     show("inf-afov-expandend-card", anchor && dist);
     if (anchor && dist) {
@@ -2973,7 +2974,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "32") return;
+    if (cssVer !== "33") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

@@ -575,3 +575,84 @@ def test_radius_settings_defaults_persistence_and_validation():
 def test_still_exactly_five_fov_modes():
     from core import fov_mode
     assert len(fov_mode.MODES) == 5
+
+
+# ── Search: closest target + configurable radius ─────────────────────────────
+def _search_run(c, s, boxes, confs, secs=2.0, fps=144.0, start=T0 + 4.0):
+    out = []
+    for i in range(int(secs * fps)):
+        t = start + i / fps
+        s.locked_box = None
+        out.append(af.update_anchor_fov(c, s, boxes, CROSS[0], CROSS[1], REGION, t, confidences=confs))
+    return out
+
+
+def _lose_anchor(c, s):
+    settle(c, s)                                              # FOV settles on (450, 250)
+    run(c, s, seq(288, lambda i, t: ([], None)), start=T0 + 2.0)      # lost -> search
+    assert s.afov.phase == af.PH_SEARCH
+
+
+def test_search_goes_to_the_target_closest_to_the_crosshair_not_to_the_last_anchor():
+    c, s = cfg(afov_lost_behavior="search", afov_search_radius_pct=150), new_state()
+    _lose_anchor(c, s)
+    near_old_anchor = box_at(470, 240)        # ~25 px from where the FOV sat, far from the crosshair
+    near_crosshair = box_at(350, 330)         # ~30 px from the crosshair, still inside the search area
+    out = _search_run(c, s, [near_old_anchor, near_crosshair], [0.9, 0.9])
+    assert s.afov.phase == af.PH_FOLLOW
+    assert out[-1][:2] == pytest.approx((350, 330), abs=1.0)
+    assert out[-1][2] == pytest.approx(200, abs=2)            # and the FOV is back at its normal size
+
+
+def test_search_priority_follows_the_aim_priority_mode():
+    c, s = cfg(afov_lost_behavior="search", afov_search_radius_pct=150,
+               target_priority_mode="confidence"), new_state()
+    _lose_anchor(c, s)
+    out = _search_run(c, s, [box_at(470, 240), box_at(350, 330)], [0.95, 0.5])
+    assert out[-1][:2] == pytest.approx((470, 240), abs=1.0)  # the more confident one, like the aim would
+
+
+def test_search_ignores_detections_outside_the_search_area():
+    c, s = cfg(afov_lost_behavior="search", afov_search_radius_pct=100), new_state()
+    _lose_anchor(c, s)
+    out = _search_run(c, s, [box_at(40, 600)], [0.9])
+    assert s.afov.phase == af.PH_SEARCH
+    assert out[-1][:2] == pytest.approx((450, 250), abs=0.5)
+
+
+def test_locked_target_still_wins_over_the_closest_pick_while_the_lock_is_held():
+    c, s = cfg(afov_lost_behavior="search", afov_search_radius_pct=150), new_state()
+    _lose_anchor(c, s)
+    old, other = box_at(450, 250), box_at(350, 330)
+    for i in range(288):
+        t = T0 + 4.0 + i / 144.0
+        s.locked_box = list(old)                              # the lock reappears among the detections
+        out = af.update_anchor_fov(c, s, [other, old], CROSS[0], CROSS[1], REGION, t, confidences=[0.9, 0.9])
+    assert out[:2] == pytest.approx((450, 250), abs=1.0)
+
+
+@pytest.mark.parametrize("pct, width", [(100, 200), (150, 300), (250, 500), (400, 800)])
+def test_search_radius_is_a_percentage_of_the_fov(pct, width):
+    c, s = cfg(afov_lost_behavior="search", afov_search_radius_pct=pct), new_state()
+    settle(c, s)
+    out = run(c, s, seq(432, lambda i, t: ([], None)), start=T0 + 2.0)
+    assert out[-1][2] == pytest.approx(width, abs=2)
+
+
+def test_search_radius_setting_defaults_persists_and_is_clamped():
+    from core import config as cfgmod
+    c = _new_config()
+    assert c.afov_search_radius_pct == 150
+    c.afov_search_radius_pct = 250
+    c2 = _new_config()
+    c2.from_dict(c.to_dict())
+    assert c2.afov_search_radius_pct == 250
+    assert c.to_dict()["aim"]["fov_anchor"]["lost"]["search_radius_pct"] == 250
+    c.afov_search_radius_pct = 9999
+    cfgmod.validate_config(c)
+    assert c.afov_search_radius_pct == 400
+    c.afov_search_radius_pct = float("nan")
+    cfgmod.validate_config(c)
+    assert c.afov_search_radius_pct == 150
+    from core.config_manager import _AIM_PRESET_FIELDS
+    assert "afov_search_radius_pct" in _AIM_PRESET_FIELDS

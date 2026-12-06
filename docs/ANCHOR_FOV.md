@@ -39,7 +39,8 @@ selection `state.locked_box`; the Tracker source comes from the existing `Target
 ## Anchor source and position
 
 * **Detection** - the detection overlapping the locked target (IoU >= 0.1). With no lock, the detection
-  nearest the FOV centre that intersects the FOV, so the FOV can pick a target up without aiming. A lock
+  the aim would pick (priority from the **crosshair**, `target_priority_mode`) among those that intersect the
+  FOV, so the FOV can pick a target up without aiming and agrees with the aim about the closest target. A lock
   whose box is not among this frame's detections counts as lost.
 * **Tracker** - the tracker's box advanced by its own short extrapolation (it lags the detections by one
   frame; `predicted_center` while temporarily lost). Smoother and survives short detection gaps; ends with
@@ -66,8 +67,13 @@ gliding to the last anchor):
 
 * **Hold** - stay where it is (until an anchor shows up inside the FOV).
 * **Return to Centre** - glide back to the crosshair at the normal follow speed.
-* **Search** - stay and expand the radius to `SEARCH_RADIUS_PX` (300 px, never below the base size) so the
-  tracking system can reacquire.
+* **Search** - stay and expand the radius to `afov_search_radius_pct` (default 150 % of the FOV's own
+  radius, 100-400 %; a config without the setting keeps the old fixed 300 px headroom) so a new target can be
+  found. Among the detections touching the growing FOV it picks the one **the aim would choose**: the same
+  priority rule as target selection (`target_priority_mode` - crosshair distance / confidence / composite),
+  measured from the **crosshair**, not from the stale FOV centre (`resolve_closest_anchor()`, reusing
+  `find_closest_target()`); the FOV then glides to it and shrinks back to its normal size. A lock that
+  reappears among the detections still wins over that pick.
 
 A new anchor is always followed at the normal speed. The radius returns to its base smoothly.
 
@@ -116,6 +122,7 @@ for Anchor too and are the limits and speed of the radius.
 | `afov_offset_x/y` | 0 | -1000..1000 px |
 | `afov_follow_speed` | 12 /s | 0.5..100 |
 | `afov_lost_behavior` | hold | hold / return / search |
+| `afov_search_radius_pct` | 150 % | 100..400 -- Search only: how far the FOV grows, as a share of its own size |
 | `afov_radius_mode` | distance | distance / fixed |
 | `afov_shrink_start` | 0.10 (10 %) | 0..2 -- distance below which the FOV stays at its minimum |
 | `afov_expand_end` | 0.80 (80 %) | start + 0.05..2 -- distance of full size |
