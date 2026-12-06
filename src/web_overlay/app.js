@@ -181,6 +181,7 @@
     ["show_tracer_line", "Tracer Line"],
     ["show_aim_prediction_marker", "Predicted Aim Point"],
     ["show_anchor_debug", "Anchor Debug"],
+    ["show_target_link", "Target Link"],
     ["show_stick_gauge", "Stick Gauge"],
   ];
   function enabledOverlays(st) {
@@ -479,6 +480,20 @@
         ctx.beginPath();
         ctx.ellipse(X(state.aim_predicted.x), Y(state.aim_predicted.y), pr, pr, 0, 0, Math.PI * 2);
         ctx.stroke();
+      }
+
+      // Target link: gradient line between the two competing detections (near = filled dot, far = ring),
+      // the same picture as the in-game overlay. Pure visual: the tracer lines above are unchanged.
+      if (st.show_target_link && state.link) {
+        const nx = X(state.link.near.x), ny = Y(state.link.near.y), fx = X(state.link.far.x), fy = Y(state.link.far.y);
+        const g = ctx.createLinearGradient(nx, ny, fx, fy);
+        g.addColorStop(0, "rgba(60,235,130,0.92)"); g.addColorStop(1, "rgba(255,100,200,0.92)");
+        ctx.strokeStyle = g; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(fx, fy); ctx.stroke();
+        ctx.fillStyle = "rgba(60,235,130,0.95)";
+        ctx.beginPath(); ctx.arc(nx, ny, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "rgba(255,100,200,0.95)";
+        ctx.beginPath(); ctx.arc(fx, fy, 5, 0, Math.PI * 2); ctx.stroke();
       }
 
       // Anchor Prediction debug overlay (same look as the in-game one): predicted box dashed,

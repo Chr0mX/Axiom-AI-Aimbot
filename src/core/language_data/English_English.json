@@ -482,6 +482,8 @@
   "show_aim_prediction_marker_hint": "Draw a second marker at the locked target's post-prediction point (only while Target Tracking's prediction or Kalman is on)",
   "show_anchor_debug": "Anchor Box Debug",
   "show_anchor_debug_hint": "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page)",
+  "show_target_link": "Target Link",
+  "show_target_link_hint": "Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point.",
   "show_stick_gauge": "Stick Gauge",
   "show_stick_gauge_hint": "Draw a circle showing the virtual stick position and dead zones (only with the vigem_network mouse method)",
   "show_tracer_line": "Tracer Line",

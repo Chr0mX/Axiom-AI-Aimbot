@@ -947,7 +947,7 @@
   // tunes is active, mirroring aim_page.py's _updateAimTuningVisibility().
   var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
     "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
-    "target_priority_mode", "anchor_mode"];
+    "target_priority_mode", "anchor_mode", "proximity_enabled"];
 
   function updateAimTuningVisibility() {
     function el(id) { return document.getElementById(id); }
@@ -977,6 +977,7 @@
       setCard("aim-" + k, on("aim-aim_y_reduce_enabled"));
     });
     setCard("aim-target_priority_confidence_weight", !!(el("aim-target_priority_mode") && el("aim-target_priority_mode").value === "composite"));
+    ["proximity_strength", "proximity_compete_pct", "proximity_dwell_ms"].forEach(function (k) { setCard("aim-" + k, on("aim-proximity_enabled")); });
 
     // Anchor Estimator: shown while Box Prediction (Inference tab, server extra anchor_enabled) uses it
     // (same rule as aim_page._updateAnchorEstimatorVisibility()).
@@ -2974,7 +2975,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "33") return;
+    if (cssVer !== "34") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

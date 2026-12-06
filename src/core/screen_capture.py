@@ -602,6 +602,21 @@ def _draw_detection_overlay(
                 origin = (w // 2, h - 1) if bool(getattr(cfg, 'tracer_from_bottom', False)) else (cx, cy)
                 cv2.line(frame, origin, (bx, by), _c(255, 255, 255), tracer_thickness(cfg), cv2.LINE_AA)
 
+    # Target link (core/target_relations.py): near -> far line between the two competing detections,
+    # a filled dot on the near aim point and a ring on the far one (two colour halves; no gradient in cv2).
+    _link = getattr(cfg, 'target_link', None)
+    if _link and bool(getattr(cfg, 'show_target_link', False)):
+        try:
+            nx, ny, fx, fy = (int(round(float(v))) for v in _link)
+            mx, my = (nx + fx) // 2, (ny + fy) // 2
+            near_c, far_c = _c(130, 235, 60), _c(200, 100, 255)          # BGR of the green / pink overlay colours
+            cv2.line(frame, (nx, ny), (mx, my), near_c, 2, cv2.LINE_AA)
+            cv2.line(frame, (mx, my), (fx, fy), far_c, 2, cv2.LINE_AA)
+            cv2.circle(frame, (nx, ny), 4, near_c, -1, cv2.LINE_AA)
+            cv2.circle(frame, (fx, fy), 5, far_c, 2, cv2.LINE_AA)
+        except (TypeError, ValueError):
+            pass
+
     decay_box = getattr(cfg, 'display_locked_box', None)
     if decay_box is not None and bool(getattr(cfg, 'display_locked_box_is_decaying', False)):
         try:

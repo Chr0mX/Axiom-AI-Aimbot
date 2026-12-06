@@ -53,6 +53,19 @@ _TUNING_TEXT = (
 # (attribute, title key, English title, English description, icon, min, max, suffix, config field, scale, default).
 # The value is stored as `field = widget / scale`. One table drives construction, load, wiring, visibility
 # and retranslateUi().
+# Target proximity layer (core/target_relations.py) cards in the Target Priority group:
+# attr, i18n key, title, description.
+_PROXIMITY_TEXT = {
+    "proximityEnableCard": ("proximity_enabled", "Target Proximity Analysis",
+                            "Rates how steady each detection is and keeps two neighbouring targets from swapping back and forth: a lucky confidence spike no longer decides, and the Anchor FOV holds its pick. Feeds the Composite score; draw the near/far link under Visuals."),
+    "proximityStrengthCard": ("proximity_strength", "Proximity Strength",
+                              "How strongly the analysis changes the Composite score and the Anchor FOV's choice. 0 = no effect."),
+    "proximityCompeteCard": ("proximity_compete", "Competing Distance",
+                             "Two detections compete when their centres are within this share of a box width."),
+    "proximityDwellCard": ("proximity_dwell", "Swap Delay",
+                           "How long a rival must stay clearly closer before the near/far order (and the Anchor FOV pick) swaps."),
+}
+
 _LOCK_CARDS = (
     ("lostTimeoutCard", "lost_target_timeout", "Lost Target Timeout",
      "Longest time without a valid detection before the lock is released and the target forgotten. Aim is held only for Lock Persistence (which is capped by this); the target stays reacquirable until this elapses. Anchor FOV's FOV Lost Delay (Inference page) is separate and only delays the FOV.",
@@ -930,6 +943,21 @@ class AimPage(BasePage):
             parent=self.targetPriorityGroup
         )
 
+        # Target proximity analysis (core/target_relations.py); Composite score + Anchor FOV persistence.
+        _pt = _PROXIMITY_TEXT
+        self.proximityEnableCard = SwitchSettingCard(
+            FluentIcon.PEOPLE, t(_pt["proximityEnableCard"][0], _pt["proximityEnableCard"][1]),
+            t(_pt["proximityEnableCard"][0] + "_desc", _pt["proximityEnableCard"][2]),
+            parent=self.targetPriorityGroup)
+        for _a, _ico, _lo, _hi, _fmt in (
+                ("proximityStrengthCard", FluentIcon.SPEED_HIGH, 0, 100, lambda v: f"{v}%"),
+                ("proximityCompeteCard", FluentIcon.ZOOM_IN, 100, 300, lambda v: f"{v}%"),
+                ("proximityDwellCard", FluentIcon.HISTORY, 40, 500, lambda v: f"{v} ms")):
+            setattr(self, _a, SliderLabelCard(
+                _ico, t(_pt[_a][0], _pt[_a][1]), _lo, _hi, format_func=_fmt,
+                description=t(_pt[_a][0] + "_desc", _pt[_a][2]), slider_width=160,
+                parent=self.targetPriorityGroup))
+
         # === Target Tracking ===
         self.trackingGroup = SettingCardGroup(t("target_tracking", "Target Tracking"), self.scrollWidget)
 
@@ -1217,6 +1245,8 @@ class AimPage(BasePage):
         # Target Priority
         self.targetPriorityGroup.addSettingCard(self.targetPriorityModeCard)
         self.targetPriorityGroup.addSettingCard(self.targetPriorityWeightCard)
+        for _a in _PROXIMITY_TEXT:
+            self.targetPriorityGroup.addSettingCard(getattr(self, _a))
         self.addContent(self.targetPriorityGroup)
 
         # Target Tracking
@@ -1348,6 +1378,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             captureTimestampsCard lsqFitCard velocityDeadzoneCard
             emaSmoothingCard emaAmountCard
             anchorStrengthCard anchorSmoothingCard anchorAccelCard anchorConfCard anchorHistoryCard anchorMaxDistCard
+            proximityCompeteCard proximityDwellCard
             lostTimeoutCard minLockCard switchThresholdCard reacquireRadiusCard trackConfCard
             """.split())
 
@@ -1422,6 +1453,10 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         # Target Priority
         self.targetPriorityModeCombo.currentTextChanged.connect(self._onTargetPriorityModeChanged)
         self.targetPriorityWeightCard.valueChanged.connect(self._onTargetPriorityWeightChanged)
+        self.proximityEnableCard.checkedChanged.connect(self._onProximityEnableChanged)
+        self.proximityStrengthCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_strength', int(v)))
+        self.proximityCompeteCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_compete_pct', int(v)))
+        self.proximityDwellCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_dwell_ms', int(v)))
 
         # Target Tracking
         self.predictionEnableCard.checkedChanged.connect(self._onPredictionEnableChanged)
@@ -1550,6 +1585,10 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             mode_text = mode_map.get(str(getattr(self._config, 'target_priority_mode', 'distance')), "Distance")
             self.targetPriorityModeCombo.setCurrentText(mode_text)
             self.targetPriorityWeightCard.setValue(int(round(getattr(self._config, 'target_priority_confidence_weight', 0.5) * 100)))
+            self.proximityEnableCard.setChecked(bool(getattr(self._config, 'proximity_enabled', False)))
+            self.proximityStrengthCard.setValue(int(getattr(self._config, 'proximity_strength', 50)))
+            self.proximityCompeteCard.setValue(int(getattr(self._config, 'proximity_compete_pct', 150)))
+            self.proximityDwellCard.setValue(int(getattr(self._config, 'proximity_dwell_ms', 120)))
 
             # Target Tracking
             self.predictionEnableCard.setChecked(bool(getattr(self._config, 'prediction_enabled', False)))
@@ -2149,6 +2188,10 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self._config.target_priority_mode = str(text).lower()
         self._updateAimTuningVisibility()
 
+    def _onProximityEnableChanged(self, checked):
+        self._setCfgValue('proximity_enabled', bool(checked))
+        self._updateAimTuningVisibility()
+
     def _onTargetPriorityWeightChanged(self, value):
         if self._config:
             self._config.target_priority_confidence_weight = value / 100.0
@@ -2200,6 +2243,9 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
                      self.pidYReduceSettleCard, self.pidYReduceVelCard):
             card.setVisible(y_on)
         self.targetPriorityWeightCard.setVisible(self.targetPriorityModeCombo.currentText() == "Composite")
+        prox_on = self.proximityEnableCard.isChecked()          # hidden, never greyed out
+        for _a in ("proximityStrengthCard", "proximityCompeteCard", "proximityDwellCard"):
+            getattr(self, _a).setVisible(prox_on)
         self._updateAnchorEstimatorVisibility()
 
     def _updateAnchorEstimatorVisibility(self):
@@ -2417,6 +2463,10 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.targetPriorityModeCard.contentLabel.setText(t("target_priority_mode_desc", "How to select the best target"))
         self.targetPriorityWeightCard.titleLabel.setText(t("target_priority_confidence_weight", "Confidence Weight"))
         self.targetPriorityWeightCard.contentLabel.setText(t("target_priority_weight_desc", "Used in Composite mode only"))
+        for _a, (_k, _title, _desc) in _PROXIMITY_TEXT.items():
+            _c = getattr(self, _a)
+            _c.titleLabel.setText(t(_k, _title))
+            _c.contentLabel.setText(t(_k + "_desc", _desc))
 
         self.trackingGroup.titleLabel.setText(t("target_tracking", "Target Tracking"))
         self.mathGroup.titleLabel.setText(t("aim_tuning_group", "Advanced Aim Tuning"))

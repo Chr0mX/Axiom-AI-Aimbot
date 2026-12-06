@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=33">
+  <link rel="stylesheet" href="styles.css?v=34">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1345,6 +1345,45 @@
                 <span class="field-slider-value">%</span>
               </div>
             </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Target Proximity Analysis</div>
+                <div class="field-desc">Rates how steady each detection is and keeps two neighbouring targets from swapping back and forth: a lucky confidence spike no longer decides, and the Anchor FOV holds its pick. Feeds the Composite score; draw the near/far link under Visuals.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-proximity_enabled" data-key="proximity_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Proximity Strength</div>
+                <div class="field-desc">How strongly the analysis changes the Composite score and the Anchor FOV's choice. 0 = no effect.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-proximity_strength" data-key="proximity_strength" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" data-advanced="1">
+              <div class="field-info">
+                <div class="field-title">Competing Distance</div>
+                <div class="field-desc">Two detections compete when their centres are within this share of a box width.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-proximity_compete_pct" data-key="proximity_compete_pct" data-type="number" min="100" max="300" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" data-advanced="1">
+              <div class="field-info">
+                <div class="field-title">Swap Delay</div>
+                <div class="field-desc">How long a rival must stay clearly closer before the near/far order (and the Anchor FOV pick) swaps.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-proximity_dwell_ms" data-key="proximity_dwell_ms" data-type="number" min="40" max="500" step="1">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
           </div>
           </section>
 
@@ -2295,6 +2334,15 @@
                 <label class="switch"><input type="checkbox" id="vis-show_anchor_debug" data-key="show_anchor_debug" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
+            <div class="field-card" id="vis-target-link-card">
+              <div class="field-info">
+                <div class="field-title">Target Link</div>
+                <div class="field-desc">Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_target_link" data-key="show_target_link" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
             <div class="field-card" id="vis-stick-gauge-card">
               <div class="field-info">
                 <div class="field-title">Stick Gauge</div>
@@ -2813,6 +2861,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=33"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>

@@ -182,6 +182,15 @@ class VisualsPage(BasePage):
             parent=self.displayGroup
         )
 
+        # Target link (core/target_relations.py): line between the two competing detections, near/far colours
+        self.showTargetLinkCard = SwitchSettingCard(
+            FluentIcon.LINK,
+            t("show_target_link", "Target Link"),
+            t("show_target_link_hint",
+              "Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point."),
+            parent=self.displayGroup
+        )
+
         # vigem_network stick gauge
         self.showStickGaugeCard = SwitchSettingCard(
             FluentIcon.GAME,
@@ -504,6 +513,7 @@ class VisualsPage(BasePage):
         self.displayGroup.addSettingCard(self.tracerFromBottomCard)
         self.displayGroup.addSettingCard(self.showAimPredictionCard)
         self.displayGroup.addSettingCard(self.showAnchorDebugCard)
+        self.displayGroup.addSettingCard(self.showTargetLinkCard)
         self.displayGroup.addSettingCard(self.showStickGaugeCard)
         self.displayGroup.addSettingCard(self.aimMarkerThicknessCard)
         self.displayGroup.addSettingCard(self.boxThemeCard)
@@ -575,6 +585,7 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
         self.tracerFromBottomCard.checkedChanged.connect(self._onTracerFromBottomChanged)
         self.showAimPredictionCard.checkedChanged.connect(self._onShowAimPredictionChanged)
         self.showAnchorDebugCard.checkedChanged.connect(self._onShowAnchorDebugChanged)
+        self.showTargetLinkCard.checkedChanged.connect(lambda v: setattr(self._config, 'show_target_link', bool(v)) if self._config else None)
         self.showStickGaugeCard.checkedChanged.connect(self._onShowStickGaugeChanged)
         self.boxThemeCombo.currentTextChanged.connect(self._onBoxThemeChanged)
         self.chromaSpeedCard.valueChanged.connect(self._onChromaSpeedChanged)
@@ -641,6 +652,7 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
         self.tracerFromBottomCard.setChecked(bool(getattr(self._config, 'tracer_from_bottom', False)))
         self.showAimPredictionCard.setChecked(bool(getattr(self._config, 'show_aim_prediction_marker', True)))
         self.showAnchorDebugCard.setChecked(bool(getattr(self._config, 'show_anchor_debug', False)))
+        self.showTargetLinkCard.setChecked(bool(getattr(self._config, 'show_target_link', False)))
         self.showStickGaugeCard.setChecked(bool(getattr(self._config, 'show_stick_gauge', True)))
         self.fovThicknessCard.setValue(int(getattr(self._config, 'fov_line_thickness', 2) or 2))
         self.detectRangeThicknessCard.setValue(int(getattr(self._config, 'detect_range_line_thickness', 1) or 1))
@@ -1126,6 +1138,9 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
         self.showAnchorDebugCard.titleLabel.setText(t("show_anchor_debug", "Anchor Box Debug"))
         self.showAnchorDebugCard.contentLabel.setText(t("show_anchor_debug_hint",
             "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page)"))
+        self.showTargetLinkCard.titleLabel.setText(t("show_target_link", "Target Link"))
+        self.showTargetLinkCard.contentLabel.setText(t("show_target_link_hint",
+            "Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point."))
         self.showStickGaugeCard.titleLabel.setText(t("show_stick_gauge", "Stick Gauge"))
         self.showStickGaugeCard.contentLabel.setText(t("show_stick_gauge_hint",
             "Draw a circle showing the virtual stick position and dead zones (only with the vigem_network mouse method)"))

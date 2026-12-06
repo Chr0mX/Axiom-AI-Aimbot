@@ -389,3 +389,36 @@ def test_anchor_without_proximity_is_unchanged_and_keeps_no_pick():
     st = SimpleNamespace(afov=None, tracker=TargetTracker(), locked_box=None, relations=None)
     _afov_run(_afov_cfg(proximity_enabled=False), st, lambda t: [box_at(360, 320), box_at(250, 320)], 0.5)
     assert st.afov.pick_box is None
+
+
+# ── Web Control schema ───────────────────────────────────────────────────────
+def test_web_control_round_trip_for_proximity_and_target_link():
+    from core import web_control_settings as wcs
+    config = SimpleNamespace(proximity_enabled=False, proximity_strength=50, proximity_compete_pct=150,
+                             proximity_dwell_ms=120, show_target_link=False)
+    shown = wcs.get_tab_settings(config, "aim")
+    assert shown["proximity_enabled"] is False and shown["proximity_strength"] == 50
+    res = wcs.apply_tab_settings(config, "aim", {"proximity_enabled": True, "proximity_strength": 80,
+                                                 "proximity_compete_pct": 200, "proximity_dwell_ms": 200})
+    assert res["ok"] is True
+    assert (config.proximity_enabled, config.proximity_strength, config.proximity_compete_pct, config.proximity_dwell_ms) == (True, 80, 200, 200)
+    assert wcs.apply_tab_settings(config, "visuals", {"show_target_link": True})["ok"] is True and config.show_target_link is True
+    wcs.apply_tab_settings(config, "aim", {"proximity_strength": 500})      # out of range values are clamped
+    assert config.proximity_strength == 100
+    assert wcs.apply_tab_settings(config, "aim", {"proximity_strength": "x"})["ok"] is False
+
+
+def test_web_esp_snapshot_link_key_is_gated_and_shifted():
+    from core import esp_server
+    c = _new_config()
+    c.screenshot_method = "mss"
+    c.target_link = (920.0, 500.0, 1030.0, 520.0)
+    esp_server._config = c
+    c.show_target_link = False
+    assert esp_server._build_snapshot()["link"] is None
+    c.show_target_link = True
+    snap = esp_server._build_snapshot()
+    assert snap["link"] == {"near": {"x": 920, "y": 500}, "far": {"x": 1030, "y": 520}}
+    assert snap["settings"]["show_target_link"] is True
+    c.target_link = None
+    assert esp_server._build_snapshot()["link"] is None

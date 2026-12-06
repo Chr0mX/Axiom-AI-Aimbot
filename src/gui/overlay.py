@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QWidget
-from PyQt6.QtGui import QPainter, QColor, QPen, QFont
+from PyQt6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QBrush
 from PyQt6.QtCore import Qt, QTimer, QPointF
 import ctypes
 
@@ -135,6 +135,20 @@ class OverlayColors:
         if HAS_THEME_COLORS:
             return ThemeColors.OVERLAY_ANCHOR_FOV_LOST.qcolor()
         return QColor(255, 170, 40, 235)
+
+    @staticmethod
+    def get_link_near_color() -> QColor:
+        """Target link: the competing detection closer to the crosshair."""
+        if HAS_THEME_COLORS:
+            return ThemeColors.OVERLAY_LINK_NEAR.qcolor()
+        return QColor(60, 235, 130, 235)
+
+    @staticmethod
+    def get_link_far_color() -> QColor:
+        """Target link: the competing detection farther from the crosshair."""
+        if HAS_THEME_COLORS:
+            return ThemeColors.OVERLAY_LINK_FAR.qcolor()
+        return QColor(255, 100, 200, 235)
 
     @staticmethod
     def get_anchor_predicted_color() -> QColor:
@@ -560,6 +574,7 @@ class PyQtOverlay(QWidget):
 
         self._draw_anchor_fov(painter)
         self._draw_anchor_debug(painter)
+        self._draw_target_link(painter)
 
         # 繪製追蹤線（從螢幕中心到目標）
         if getattr(self.config, 'show_tracer_line', False):
@@ -598,6 +613,30 @@ class PyQtOverlay(QWidget):
             names = ('', 'LOST', 'LOST · HOLD', 'LOST · RETURN', 'LOST · SEARCH')
             ph = int(getattr(cfg, 'afov_phase', 1))
             painter.drawText(int(fcx) + 8, int(fcy) - 8, names[ph] if 0 <= ph < len(names) else 'LOST')
+
+    def _draw_target_link(self, painter: QPainter) -> None:
+        """Connecting line between the two competing detections (core/target_relations.py), straight
+        from the published ``config.target_link``: a near->far colour gradient, a filled dot on the near
+        aim point and a ring on the far one. The tracer lines are untouched; this is only a picture of
+        the relationship, never a targeting reference."""
+        cfg = self.config
+        link = getattr(cfg, 'target_link', None)
+        if not (getattr(cfg, 'show_target_link', False) and link):
+            return
+        nx, ny, fx, fy = (float(v) for v in link)
+        near, far = OverlayColors.get_link_near_color(), OverlayColors.get_link_far_color()
+        grad = QLinearGradient(nx, ny, fx, fy)
+        grad.setColorAt(0.0, near)
+        grad.setColorAt(1.0, far)
+        painter.setPen(QPen(QBrush(grad), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawLine(int(nx), int(ny), int(fx), int(fy))
+        painter.setPen(QPen(near, 2))
+        painter.setBrush(near)
+        painter.drawEllipse(int(nx) - 4, int(ny) - 4, 8, 8)               # near: filled
+        painter.setPen(QPen(far, 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(int(fx) - 5, int(fy) - 5, 10, 10)             # far: ring
 
     def _draw_anchor_debug(self, painter: QPainter) -> None:
         """Anchor Prediction debug overlay. The actual box is the one already
