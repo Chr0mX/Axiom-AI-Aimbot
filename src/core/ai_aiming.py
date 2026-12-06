@@ -13,6 +13,7 @@ from .inference import PIDController
 from .kalman_filter import KalmanFilter2D
 from .aim_paths import adaptive_lead_s, ema_step
 from .target_predictor import VelocityPredictor
+from .target_relations import apply_proximity, effective_strength
 from .target_tracking import box_iou, edge_ratio, lost_timeout_s, select_target
 
 if TYPE_CHECKING:
@@ -213,6 +214,12 @@ def process_aiming(
         if priority_mode == 'confidence':
             valid_targets.sort(key=lambda x: -(x[1]))
         elif priority_mode == 'composite':
+            # Target proximity layer (core/target_relations.py, opt-in): unstable detections and the far
+            # member of a competing pair look a little farther. The factor goes into the squared-distance
+            # slot, which the sort, candidate_score() and select_target() all read, so they stay consistent.
+            _prox = effective_strength(config)
+            _rels = getattr(state, 'relations', None)
+            valid_targets = apply_proximity(valid_targets, _rels, _prox, current_time, conf_weight)
             valid_targets.sort(key=lambda x: x[0] * (1.0 - x[1] * conf_weight))
         else:
             valid_targets.sort(key=lambda x: x[0])

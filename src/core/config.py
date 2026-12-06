@@ -212,6 +212,10 @@ _FIELD_MAP = {
     'tracking_confidence':        'tracking.sticky_lock.tracking_confidence',
     'target_priority_mode':       'tracking.target_priority.mode',
     'target_priority_confidence_weight': 'tracking.target_priority.confidence_weight',
+    'proximity_enabled':          'tracking.proximity.enabled',
+    'proximity_strength':         'tracking.proximity.strength',
+    'proximity_compete_pct':      'tracking.proximity.compete_pct',
+    'proximity_dwell_ms':         'tracking.proximity.dwell_ms',
 
     # --- performance ---
     'thread_priority':            'performance.thread_priority',
@@ -240,6 +244,7 @@ _FIELD_MAP = {
     'tracer_from_bottom':         'display.tracer_from_bottom',
     'show_aim_prediction_marker': 'display.show_aim_prediction_marker',
     'show_anchor_debug':          'display.show_anchor_debug',
+    'show_target_link':           'display.show_target_link',
     'show_stick_gauge':           'display.show_stick_gauge',
     'box_color_theme':            'display.box_color_theme',
     'chroma_box_speed':           'display.chroma_box_speed',
@@ -686,6 +691,12 @@ class Config:
         # Target priority scoring
         self.target_priority_mode: str = "composite"      # "distance" | "confidence" | "composite"
         self.target_priority_confidence_weight: float = 0.75  # Weight for confidence in composite mode
+        # Target proximity analysis (core/target_relations.py): an opt-in layer that rates how stable each
+        # detection is and keeps the near/far order of two competing neighbours steady, feeding Composite.
+        self.proximity_enabled: bool = False
+        self.proximity_strength: int = 50          # % (0-100): how strongly it shifts the composite score
+        self.proximity_compete_pct: int = 150      # % of a box width within which two detections compete
+        self.proximity_dwell_ms: int = 120         # a near/far swap must hold this long
 
         # Confidence box color theme
         self.box_color_theme: str = "default"  # "default" | "cyan" | "red" | "yellow" | "white" | "purple"
@@ -705,6 +716,11 @@ class Config:
         # direction, velocity, confidence). Off by default; nothing is built or
         # published for it while off — see anchor_debug below.
         self.show_anchor_debug: bool = False
+        # Connecting line between the two competing detections (near / far colours). Off by default.
+        self.show_target_link: bool = False
+        # Runtime-only (unpersisted): the competing pair published by core/target_relations.py,
+        # None or (near_x, near_y, far_x, far_y); cleared whenever no pair competes.
+        self.target_link = None
 
         self.show_stick_gauge: bool = True  # vigem_network stick gauge on the overlays
 
@@ -1625,6 +1641,10 @@ def _validate_tracking(config: Config) -> None:
     config.min_lock_duration_ms = int(max(0, min(5000, _finite(getattr(config, 'min_lock_duration_ms', 150), 150))))
     config.target_switch_threshold = max(0.0, min(1.0, _finite(getattr(config, 'target_switch_threshold', 0.35), 0.35)))
     config.reacquire_radius_px = int(max(0, min(1000, _finite(getattr(config, 'reacquire_radius_px', 150), 150))))
+    config.proximity_enabled = bool(getattr(config, 'proximity_enabled', False))
+    config.proximity_strength = int(max(0, min(100, _finite(getattr(config, 'proximity_strength', 50), 50))))
+    config.proximity_compete_pct = int(max(100, min(300, _finite(getattr(config, 'proximity_compete_pct', 150), 150))))
+    config.proximity_dwell_ms = int(max(40, min(500, _finite(getattr(config, 'proximity_dwell_ms', 120), 120))))
     # 0 = "same as min_confidence"; otherwise it can't exceed it (a lock-keeping
     # bar higher than the acquisition bar would drop locks you just made).
     tc = max(0.0, min(1.0, _finite(getattr(config, 'tracking_confidence', 0.0), 0.0)))

@@ -24,6 +24,7 @@ from . import pipeline_stats as _ps
 from . import startup_timing as _startup_timing
 from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
 from .ai_aiming import process_aiming
+from .target_relations import TargetRelations, link_endpoints
 from .ai_loop_state import LoopState
 from .detection_semantics import filter_detections_by_target_class, sync_detection_class_names_from_backend
 from .anchor_fov import anchor_fov_active, clear_anchor_fov, update_anchor_fov
@@ -993,6 +994,9 @@ def ai_logic_loop(
                     config.display_locked_box_is_decaying = False
                     config.aim_prediction_active = False
                     config.anchor_debug = None
+                    config.target_link = None
+                    if state.relations is not None:
+                        state.relations.reset()
                     _set_makcu_move_lock(config, False)
                     # Pause capture and preprocessing as well, so the capture
                     # thread, the uvc/udp decode (see _decode_wanted() in
@@ -1172,6 +1176,24 @@ def ai_logic_loop(
                 boxes, confidences = filter_boxes_by_fov(
                     boxes, confidences, _fov_cx, _fov_cy, _effective_fov_size, config,
                     fov_height=_effective_fov_height)
+                # Target relationship analysis (opt-in; core/target_relations.py): runs on the same
+                # FOV-filtered candidates process_aiming scores, before it, so its factor and the
+                # published near/far link describe this frame.
+                if getattr(config, 'proximity_enabled', False) or getattr(config, 'show_target_link', False):
+                    _rel = state.relations
+                    if _rel is None:
+                        _rel = state.relations = TargetRelations()
+                    _aim_part = str(getattr(config, 'aim_part', 'head'))
+                    _head_ratio = float(getattr(config, 'head_height_ratio', 0.26))
+                    _aim_xy = [ai_aiming.calculate_aim_target(b, _aim_part, _head_ratio, config) for b in boxes]
+                    _rel.update(boxes, confidences, _aim_xy, crosshair_x, crosshair_y, current_time,
+                                compete_pct=float(getattr(config, 'proximity_compete_pct', 150)),
+                                dwell_s=float(getattr(config, 'proximity_dwell_ms', 120)) / 1000.0)
+                    config.target_link = link_endpoints(_rel.relation)
+                elif state.relations is not None or getattr(config, 'target_link', None) is not None:
+                    if state.relations is not None:
+                        state.relations.reset()
+                    config.target_link = None
                 # NOTE: single_target_mode's reduction to one box used to happen
                 # here, before process_aiming() ever saw the candidate list. That
                 # meant sticky lock's IOU search — which needs the FULL list to

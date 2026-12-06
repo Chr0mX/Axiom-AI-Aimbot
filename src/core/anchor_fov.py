@@ -40,6 +40,7 @@ from __future__ import annotations
 import math
 from typing import Optional, Sequence
 
+from .target_relations import effective_strength
 from .target_tracking import TrackState, box_iou, clamp
 
 SOURCES = ('detection', 'tracker', 'manual')
@@ -103,7 +104,7 @@ class AnchorFovParams:
     __slots__ = ('source', 'position', 'off_x', 'off_y', 'follow',
                  'lost_mode', 'radius', 'min_radius', 'max_radius', 'aspect',
                  'radius_mode', 'shrink_start', 'expand_end', 'min_scale', 'shrink_s', 'recover_s',
-                 'base_hw', 'base_hh', 'priority_mode', 'priority_weight')
+                 'base_hw', 'base_hh', 'priority_mode', 'priority_weight', 'prox_on', 'prox_strength', 'prox_dwell_s')
 
     def __init__(self) -> None:
         for n in self.__slots__:
@@ -118,6 +119,9 @@ class AnchorFovParams:
         self.base_hw = self.base_hh = 1.0
         self.priority_mode = 'distance'
         self.priority_weight = 0.5
+        self.prox_on = False
+        self.prox_strength = 0.0
+        self.prox_dwell_s = 0.12
 
     def load(self, c) -> None:
         src = str(getattr(c, 'afov_source', 'detection'))
@@ -145,6 +149,10 @@ class AnchorFovParams:
         pm = str(getattr(c, 'target_priority_mode', 'distance'))
         self.priority_mode = pm if pm in ('distance', 'confidence', 'composite') else 'distance'
         self.priority_weight = clamp(_num(c, 'target_priority_confidence_weight', 0.5), 0.0, 1.0)
+        # Target proximity layer (core/target_relations.py): persistence + the same stability factor.
+        self.prox_on = bool(getattr(c, 'proximity_enabled', False))
+        self.prox_strength = effective_strength(c)
+        self.prox_dwell_s = clamp(_num(c, 'proximity_dwell_ms', 120.0), 40.0, 500.0) / 1000.0
         self.aspect = _aspect(c)
         # Radius control. A config without the field (stubs, old tests) keeps the original behaviour.
         rm = str(getattr(c, 'afov_radius_mode', 'fixed'))
@@ -257,15 +265,35 @@ def resolve_detection_anchor(s: AnchorSample, p: AnchorFovParams, boxes, locked_
     s.tx, s.ty = (best[0] + best[2]) * 0.5, (best[1] + best[3]) * 0.5
 
 
+_SWITCH_ADVANTAGE = 0.75       # a rival's key must be <= 75 % of the held pick's to count as clearly better
+
+
+def _priority_key(box, conf: float, cross_x: float, cross_y: float, p: AnchorFovParams, factor: float) -> float:
+    """Lower = better; mirrors ``find_closest_target()`` (distance / confidence / composite) with the
+    proximity factor folded into the squared distance."""
+    if p.priority_mode == 'confidence':
+        return 1.0 - conf
+    dx = (box[0] + box[2]) * 0.5 - cross_x
+    dy = (box[1] + box[3]) * 0.5 - cross_y
+    d2 = (dx * dx + dy * dy) * factor
+    return d2 * (1.0 - conf * p.priority_weight) if p.priority_mode == 'composite' else d2
+
+
 def resolve_closest_anchor(s: AnchorSample, p: AnchorFovParams, boxes, confidences,
-                          cross_x: float, cross_y: float, fcx: float, fcy: float,
-                          half_w: float, half_h: float) -> None:
+                           cross_x: float, cross_y: float, fcx: float, fcy: float,
+                           half_w: float, half_h: float, ctrl=None, relations=None,
+                           now: float = 0.0) -> None:
     """No lock yet (or the anchor was lost): take the detection the *aim* would choose.
 
     Among the detections that touch the FOV the winner is picked with the same priority rule as target
     selection (``target_priority_mode``: crosshair distance / confidence / composite), measured from the
     **crosshair**, not from the FOV centre (which sits at the old anchor while searching/holding) -- so
     the FOV and the aim agree on the closest target and the FOV glides straight to it and stays there.
+
+    With the proximity layer on (``proximity_enabled``) the score also carries its stability factor and
+    the choice is *persistent*: the held pick is kept until a rival is clearly better (see
+    ``_SWITCH_ADVANTAGE``) for ``proximity_dwell_ms``, so two neighbours don't swap the anchor back and
+    forth.
     """
     s.clear()
     if not boxes:
@@ -276,12 +304,42 @@ def resolve_closest_anchor(s: AnchorSample, p: AnchorFovParams, boxes, confidenc
             cands.append(b)
             confs.append(confidences[i] if confidences is not None and i < len(confidences) else 0.5)
     if not cands:
+        if ctrl is not None:
+            ctrl.pick_box, ctrl.rival_since = None, 0.0
         return
-    from .ai_loop_utils import find_closest_target
-    best_l, _ = find_closest_target(cands, confs, cross_x, cross_y, p.priority_mode, p.priority_weight)
-    if not best_l:
-        return
-    best = best_l[0]
+    best = None
+    if p.prox_on and ctrl is not None:
+        factors = [relations.factor_for(b, p.prox_strength, now, c, p.priority_weight) if relations is not None else 1.0
+                   for b, c in zip(cands, confs)]
+        keys = [_priority_key(b, c, cross_x, cross_y, p, f) for b, c, f in zip(cands, confs, factors)]
+        bi = min(range(len(cands)), key=keys.__getitem__)
+        best = cands[bi]
+        held = ctrl.pick_box
+        ci = None
+        if held is not None:
+            ci = max(range(len(cands)), key=lambda k: box_iou(cands[k], held))
+            if box_iou(cands[ci], held) < _MIN_IOU:
+                ci = None
+        if ci is not None and ci != bi:
+            if keys[bi] <= _SWITCH_ADVANTAGE * keys[ci]:
+                if ctrl.rival_since == 0.0:
+                    ctrl.rival_since = now
+                if now - ctrl.rival_since >= p.prox_dwell_s:
+                    ctrl.rival_since = 0.0                 # held long enough: switch to the rival
+                else:
+                    best = cands[ci]                      # not yet: keep the current pick
+            else:
+                ctrl.rival_since = 0.0
+                best = cands[ci]
+        else:
+            ctrl.rival_since = 0.0
+        ctrl.pick_box = best
+    else:
+        from .ai_loop_utils import find_closest_target
+        best_l, _ = find_closest_target(cands, confs, cross_x, cross_y, p.priority_mode, p.priority_weight)
+        if not best_l:
+            return
+        best = best_l[0]
     x, y = anchor_point(best, p.position, p.off_x, p.off_y)
     if not (math.isfinite(x) and math.isfinite(y)):
         return
@@ -339,7 +397,8 @@ def resolve_manual_anchor(s: AnchorSample, p: AnchorFovParams, cross_x: float, c
 class AnchorFovController:
     """Holds the FOV's actual centre/radius and moves them toward the anchor."""
     __slots__ = ('params', 'sample', 'initialised', 'cx', 'cy', 'sx', 'sy', 'radius',
-                 'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost', 'scale', 'dist')
+                 'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost', 'scale', 'dist',
+                 'pick_box', 'rival_since')
 
     def __init__(self) -> None:
         self.params = AnchorFovParams()
@@ -358,6 +417,8 @@ class AnchorFovController:
         self.lost = False
         self.scale = 1.0               # distance-adaptive radius scale (1 = configured size)
         self.dist = None               # normalised crosshair distance the radius currently responds to
+        self.pick_box = None           # closest-target pick held by the proximity layer's persistence
+        self.rival_since = 0.0         # when a clearly better rival first appeared (0 = none)
 
     # -- helpers ------------------------------------------------------------
     @staticmethod
@@ -501,13 +562,15 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
     elif locked_box is None:
         # No lock: the FOV follows the target the aim would pick (priority from the crosshair), so with
         # Search the FOV is not pulled to whatever happens to be nearest to the old anchor.
-        resolve_closest_anchor(s, p, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh)
+        resolve_closest_anchor(s, p, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh,
+                               ctrl, getattr(state, 'relations', None), now)
     else:
         resolve_detection_anchor(s, p, boxes, locked_box,
                                  getattr(state, 'tracker', None), now, fcx, fcy, hw, hh)
     if searching and not s.valid:
         # Nothing the source could resolve (lock gone / tracker released): pick the closest candidate.
-        resolve_closest_anchor(s, p, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh)
+        resolve_closest_anchor(s, p, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh,
+                               ctrl, getattr(state, 'relations', None), now)
 
     if region:
         bounds = (float(region.get('left', 0)), float(region.get('top', 0)),

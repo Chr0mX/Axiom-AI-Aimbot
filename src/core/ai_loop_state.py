@@ -71,6 +71,9 @@ class LoopState:
     anchor_params_t: float = 0.0
     # Anchor FOV controller (core/anchor_fov.py), created lazily, only used in that mode.
     afov: Any = None
+    # Target relationship analysis (core/target_relations.py), created lazily, only used while
+    # proximity_enabled.
+    relations: Any = None
 
     # Y-reduce velocity gate — track target Y position across frames to estimate vy.
     aim_y_last_target_y: float = 0.0
