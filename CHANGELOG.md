@@ -10,6 +10,9 @@
 - **GPU Preprocessing** (Other page, Web Control Inference tab, off by default): colour swap, scaling and upload of each frame on the GPU for CUDA/TensorRT, with automatic CPU fallback. No model or TensorRT engine rebuild needed.
 - **Pipeline Timing** (Other page, Qt and Web Control): per-stage latency (UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aim, frame age) with p50/p95/p99/max and a Copy report button; `AXIOM_PIPELINE_LOG=1` logs it every 10 s; extra diagnostic rows (inference run/copy split, GC pauses, GIL/OS stall `gil_lag`, Qt main-thread lag and paint time); `AXIOM_SWITCH_INTERVAL_MS` experiment knob. `tools/bench_udp.py` gained `jpeg-bench` and `preprocess-bench`.
 
+### Fixed
+- **Starting V1 OCR (or the V2 HUD detector) no longer looks like the whole app relaunching.** Their child processes re-ran `main.py`'s start-up (second splash, banner, onnxruntime and GUI imports); they are now spawned through `core/mp_spawn.py`, which skips that.
+
 ### Changed
 - **Aim Lead no longer drops out on fast scoped targets.** The velocity cap scales with the Scope Zoom and fast motion that is steady keeps its lead (only an inconsistent spike resets); Max Velocity range is now 300-8000 px/s.
 - **Anchor FOV: Search now goes to the closest target.** While searching (and whenever there is no lock) the FOV follows the target the aim would pick - the same priority rule as target selection, measured from the crosshair instead of the old FOV position - so it no longer flips to whatever is nearest the lost anchor. The search area is now a **Search Radius** (Inference page → Anchor FOV: Lost Anchor, Web Control Inference tab; default 150 % of the FOV size, 100-400 %) instead of the fixed 300 px.

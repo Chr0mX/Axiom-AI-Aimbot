@@ -656,6 +656,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # (OCR/HUD children are spawned via core.mp_spawn, which stops them re-importing this module.)
     # Required for multiprocessing 'spawn' (OCR child process) if this app is
     # ever frozen with PyInstaller; a harmless no-op when run from source.
     import multiprocessing

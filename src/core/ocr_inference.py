@@ -99,7 +99,8 @@ def _ensure_proc() -> None:
     if _proc is not None and _proc.is_alive():
         return
     try:
-        ctx = mp.get_context("spawn")
+        from core.mp_spawn import light_context     # child must not re-run main.py (splash, GUI imports)
+        ctx = light_context()
         _frame_q = ctx.Queue(maxsize=1)
         _result_q = ctx.Queue(maxsize=4)
         _proc_stop = ctx.Event()
