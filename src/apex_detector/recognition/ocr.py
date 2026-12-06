@@ -36,6 +36,8 @@ class PaddleOcrReader:
         self._ocr = None
 
     def _build(self):
+        from ..paddle_setup import ensure_packages_on_path
+        ensure_packages_on_path()               # a copy installed by 'Install PaddleOCR.bat' lives in AppData
         try:
             from paddleocr import PaddleOCR      # type: ignore[import]
         except Exception as exc:

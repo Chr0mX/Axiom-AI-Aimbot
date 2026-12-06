@@ -32,11 +32,16 @@ class Analyzer:
             TemplateLibrary.load(cfg.template_dir, "optics", self.catalog)
 
     @classmethod
-    def from_config(cls, cfg: DetectorConfig, profile: HudProfile, use_ocr: bool = True) -> "Analyzer":
+    def from_config(cls, cfg: DetectorConfig, profile: HudProfile, use_ocr: bool = True,
+                    ocr_install: str = "ask") -> "Analyzer":
+        """``ocr_install``: what to do when PaddleOCR is missing - 'ask' / 'always' / 'never' (see paddle_setup).
+        Without PaddleOCR the analyzer continues template-only."""
         ocr = None
         if use_ocr:
-            from .recognition.ocr import PaddleOcrReader
-            ocr = PaddleOcrReader()
+            from . import paddle_setup
+            if paddle_setup.ensure_paddleocr(ocr_install):
+                from .recognition.ocr import PaddleOcrReader
+                ocr = PaddleOcrReader()
         return cls(cfg, profile, ocr=ocr)
 
     def describe(self) -> str:

@@ -17,6 +17,7 @@ python tools/apex_detector.py <command> ...      # or: cd src && python -m apex_
    `build-templates recording.mp4 --auto-weapons` (needs PaddleOCR; saves up to 3 samples per weapon where OCR is confident).
    Optics have no text to learn from, so give one labelled frame each:
    `build-templates recording.mp4 --at 95 --kind optic --label "3x HCOG Ranger"`, and once for the empty slot: `--label none`.
+   If PaddleOCR is missing, the tool offers to run `Install PaddleOCR.bat` for you (see *PaddleOCR* below).
    Templates live in `templates/weapons/` and `templates/optics/` (`none.png` = empty optic slot; extra samples `<name>__2.png`).
 3. **Analyse**: `analyze recording.mp4 --out results`
    writes `results/detections.json`, `results/detections.csv` and `results/progress.json` (checkpoint).
@@ -43,6 +44,18 @@ python tools/apex_detector.py <command> ...      # or: cd src && python -m apex_
 - `unreadable` — not enough evidence: HUD hidden/faded, region missing, or a blurred icon (animation). Never reported as an optic and never clears the last confirmed state.
 
 After a weapon switch the optic is re-confirmed, and the weapon and its optic are reported as **one** event (waiting at most `switch_holdoff_s`).
+
+## PaddleOCR (optional, installed on demand)
+
+PaddleOCR is not bundled. `Install PaddleOCR.bat` installs it into `%LOCALAPPDATA%\AxiomAI\site-packages`, and the detector adds that folder to `sys.path` itself, so it finds the package when run standalone too (`apex_detector/paddle_setup.py`).
+
+When OCR is requested (`analyze` without `--no-ocr`, `build-templates --auto-weapons`) and PaddleOCR is missing:
+
+- default: on an interactive console it asks `[y/N]` before running the installer (it needs administrator rights through a UAC prompt, network access, and takes several minutes); from a script/pipe it does **not** launch it and just says what to do;
+- `--install-ocr`: run the installer without asking;
+- `--no-auto-install`: never offer.
+
+The installer runs at most once per process, Windows only. If it fails, is declined or is unavailable the run continues template-only (a warning is printed if there are no weapon templates either). After a successful install the same run continues; no restart is needed.
 
 ## Configuration
 

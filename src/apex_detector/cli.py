@@ -52,12 +52,18 @@ def _line(ev: ChangeEvent) -> str:
             f"w={ev.weapon_conf:.2f} o={ev.optic_conf:.2f}")
 
 
+def _install_mode(args) -> str:
+    if getattr(args, "install_ocr", False):
+        return "always"
+    return "never" if getattr(args, "no_auto_install", False) else "ask"
+
+
 def cmd_analyze(args) -> int:
     from .analyzer import Analyzer
     from .session import CheckpointMismatch, run_analysis
     cfg = _cfg(args)
     prof = _load_profile(cfg.profile_path)
-    analyzer = Analyzer.from_config(cfg, prof, use_ocr=not args.no_ocr)
+    analyzer = Analyzer.from_config(cfg, prof, use_ocr=not args.no_ocr, ocr_install=_install_mode(args))
     print(analyzer.describe())
     if analyzer.ocr is None and not len(analyzer.weapon_templates):
         print("warning: no OCR and no weapon templates - nothing can be recognised", file=sys.stderr)
@@ -94,7 +100,8 @@ def cmd_build_templates(args) -> int:
     from .recognition.builder import auto_weapon_templates, save_region_sample
     from .recognition.templates import NONE_LABEL
     cfg = _cfg(args)
-    analyzer = Analyzer.from_config(cfg, _load_profile(cfg.profile_path), use_ocr=args.auto_weapons)
+    analyzer = Analyzer.from_config(cfg, _load_profile(cfg.profile_path), use_ocr=args.auto_weapons,
+                                    ocr_install=_install_mode(args))
     if args.auto_weapons:
         saved = auto_weapon_templates(args.video, analyzer, cfg.template_dir, args.max_per_label)
         for name, n in sorted(saved.items()):
@@ -138,6 +145,13 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--templates", help="template directory (default templates)")
         sp.add_argument("--catalog", help="weapon/optic catalogue JSON")
 
+    def ocr_install_args(sp):
+        g = sp.add_mutually_exclusive_group()
+        g.add_argument("--install-ocr", action="store_true",
+                       help="if PaddleOCR is missing, run 'Install PaddleOCR.bat' without asking (Windows)")
+        g.add_argument("--no-auto-install", action="store_true",
+                       help="never offer to run 'Install PaddleOCR.bat'")
+
     c = sub.add_parser("calibrate", help="interactively select and save the HUD regions")
     c.add_argument("video")
     c.add_argument("--at", type=float, default=10.0, help="video time (s) of the frame to calibrate on")
@@ -150,6 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--out", help="output directory (default apex_out)")
     a.add_argument("--restart", action="store_true", help="ignore any checkpoint and start over")
     a.add_argument("--no-ocr", action="store_true", help="template matching only")
+    ocr_install_args(a)
     a.add_argument("--sample-fps", type=float, default=None, help="analysed frames per video second (0 = all)")
     a.add_argument("--every-n", type=int, default=None, help="analyse every Nth frame (overrides --sample-fps)")
     common(a)
@@ -159,6 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("video")
     b.add_argument("--auto-weapons", action="store_true", help="save weapon icons wherever OCR is confident")
     b.add_argument("--max-per-label", type=int, default=3)
+    ocr_install_args(b)
     b.add_argument("--at", type=float, help="video time (s) of the frame to take one sample from")
     b.add_argument("--kind", choices=["weapon", "optic"], default="optic")
     b.add_argument("--label", help="catalogue name of what is shown ('none' = empty optic slot)")
