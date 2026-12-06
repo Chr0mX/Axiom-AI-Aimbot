@@ -1141,8 +1141,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                        "NavigationPanel { background-color: transparent; }"
                        "NavigationTreeWidget { background-color: transparent; }")
             setCustomStyleSheet(self.navigationInterface, nav_qss, nav_qss)
-            _sa_qss = "background-color: transparent; border: none;"
-            _vp_qss = "background-color: transparent;"
+            from .components.glass import SCROLL_AREA_QSS as _sa_qss, SCROLL_VIEWPORT_QSS as _vp_qss
             for sa in self.findChildren(QAbstractScrollArea):
                 # setStyleSheet re-polishes all descendants even for an identical string, so skip no-ops
                 if sa.styleSheet() != _sa_qss:

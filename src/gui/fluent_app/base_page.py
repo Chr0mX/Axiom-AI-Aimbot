@@ -38,7 +38,12 @@ class BasePage(QWidget):
         self.scrollArea.setFrameShape(QFrame.Shape.NoFrame)
         self.scrollArea.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scrollArea.setViewportMargins(0, 0, 0, 0)
-        self.scrollArea.setStyleSheet("background: transparent; border: none;")
+        if ui_style.is_glass():
+            from .components.glass import SCROLL_AREA_QSS, SCROLL_VIEWPORT_QSS
+            self.scrollArea.setStyleSheet(SCROLL_AREA_QSS)
+            self.scrollArea.viewport().setStyleSheet(SCROLL_VIEWPORT_QSS)
+        else:
+            self.scrollArea.setStyleSheet("background: transparent; border: none;")
         
         # Content Widget inside Scroll Area
         self.scrollWidget = QWidget()

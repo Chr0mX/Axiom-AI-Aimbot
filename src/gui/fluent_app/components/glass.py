@@ -33,6 +33,12 @@ from core import ui_accent, ui_motion
 from ..theme_colors import ThemeColors
 from .motion import HoverProgress
 
+# Stylesheets the window gives every scroll area (and its viewport) in glass mode. BasePage applies the same
+# strings while the page is still empty, so AxiomWindow._applyThemeStyles() finds them already set and skips
+# the re-polish of every card (that pass took ~2.3 s in a profiled run when the pages were already built).
+SCROLL_AREA_QSS = "background-color: transparent; border: none;"
+SCROLL_VIEWPORT_QSS = "background-color: transparent;"
+
 ROW_MIN_H = 52           # a row with a one-line title; descriptions make it grow
 ROW_PAD_V = 8
 GROUP_RADIUS = 20
