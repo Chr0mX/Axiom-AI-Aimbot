@@ -800,7 +800,7 @@
         if (tab === "capture" && (key === "uvc_capture_method" || key === "uvc_engine")) {
           updateUvcSubVisibility();
         }
-        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled" || key === "fov_follow_enabled")) updateFovReduceVisibility();
+        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled" || key === "fov_follow_enabled" || key === "fov_smart_radius")) updateFovReduceVisibility();
         if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
         if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
@@ -874,6 +874,15 @@
     show("inf-fov-min-size-card", reuse);
     show("inf-fov-min-duration-card", reuse);
     show("inf-fov-recovery-card", reuse);
+    // Smart Radius Control (core/fov_radius.py): the switch for Adaptive/Dynamic, its tuning only while on.
+    var ad = mode === "adaptive" || mode === "dynamic";
+    var smart = ad && !!val("fov_smart_radius", false);
+    show("inf-fov-smart-card", ad);
+    show("inf-fov-maxsize-card", smart);
+    show("inf-fov-smooth-card", smart);
+    show("inf-fov-adaptshrink-card", smart && mode === "adaptive");
+    show("inf-fov-adaptexpand-card", smart && mode === "adaptive");
+    show("inf-fov-horizon-card", smart && mode === "dynamic");
   }
 
   // Mirrors inference_page.py's _updateAnchorVisibility(): Anchor Box Prediction shows only what is
@@ -2992,7 +3001,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "36") return;
+    if (cssVer !== "37") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

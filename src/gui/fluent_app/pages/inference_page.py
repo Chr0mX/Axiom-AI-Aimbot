@@ -64,7 +64,22 @@ _AFOV_CARDS = (
       ("search", "afov_lost_search", "Search (Expand)"))),
     ("afovSearchRadiusCard", "afovLostGroup", "slider", "afov_search_radius_pct", "afov_search_radius", "Search Radius",
      "How far the FOV grows while it searches, as a share of its normal size (100 % = no growth). While searching, the FOV goes to the target closest to the crosshair that it finds.", (100, 400, "%", 1)),
+    # Smart Radius Control (core/fov_radius.py): Adaptive / Dynamic only, in the FOV: Radius group.
+    ("afovSmartCard", "afovRadiusGroup", "switch", "fov_smart_radius", "fov_smart_radius", "Smart Radius Control",
+     "Adaptive and Dynamic only. A steadier radius: hysteresis against flicker around the thresholds, separate shrink / expand smoothing, a hold during short detection loss, and a radius that never leaves the target outside. Off = the original radius behaviour.", None),
+    ("afovMaxSizeCard", "afovRadiusGroup", "slider", "fov_max_size_pct", "fov_max_size_pct", "FOV Max Size",
+     "Largest radius while a target is locked, as a share of the configured FOV. 100 % = no limit (the minimum is FOV Min Size).", (10, 100, "%", 1)),
+    ("afovAdaptShrinkCard", "afovRadiusGroup", "slider", "fov_adaptive_shrink_pct", "fov_adaptive_shrink_pct", "Shrink Zone",
+     "Adaptive: a target closer to the crosshair than this (share of the configured FOV half-width) lets the FOV shrink fully.", (5, 90, "%", 1)),
+    ("afovAdaptExpandCard", "afovRadiusGroup", "slider", "fov_adaptive_expand_pct", "fov_adaptive_expand_pct", "Expand Zone",
+     "Adaptive: a target farther from the crosshair than this opens the FOV fully. Between the two zones the radius follows the distance.", (10, 100, "%", 1)),
+    ("afovSmoothCard", "afovRadiusGroup", "slider", "fov_radius_smoothing_ms", "fov_radius_smoothing", "Radius Smoothing",
+     "How much the radius target is smoothed before the FOV follows it (shrinking; expanding is about four times quicker). Higher = calmer, lower = more reactive.", (0, 1000, "ms", 1)),
+    ("afovHorizonCard", "afovRadiusGroup", "slider", "fov_dynamic_horizon_ms", "fov_dynamic_horizon", "Boundary Reaction Time",
+     "Dynamic: the FOV opens when the target would reach its edge within this time at its outward speed.", (100, 1500, "ms", 1)),
 )
+_SMART_CARDS = ("afovSmartCard", "afovMaxSizeCard", "afovAdaptShrinkCard", "afovAdaptExpandCard",
+                "afovSmoothCard", "afovHorizonCard")
 
 # (i18n key, English title, English description) per Anchor Prediction card —
 # one table used both when the cards are built and by retranslateUi().
@@ -382,13 +397,16 @@ class InferencePage(BasePage):
         for gattr, _gk, _gt in _AFOV_GROUPS:
             group = getattr(self, gattr)
             for attr, cg, *_rest in _AFOV_CARDS:
-                if cg == gattr:
+                if cg == gattr and attr not in _SMART_CARDS:
                     group.addSettingCard(getattr(self, attr))
             if gattr == "afovRadiusGroup":
-                # FOV: Radius also holds the size limits every shrinking mode uses (Fixed / Adaptive / Dynamic).
+                # FOV: Radius also holds the size limits every shrinking mode uses (Fixed / Adaptive / Dynamic),
+                # then Smart Radius Control and its tuning.
                 for card in (self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
                              self.fovRecoveryCard):
                     group.addSettingCard(card)
+                for attr in _SMART_CARDS:
+                    group.addSettingCard(getattr(self, attr))
             self.addContent(group)
 
         for card in (self.anchorEnableCard, self.anchorHorizonCard, self.anchorEstHintCard,
@@ -422,6 +440,7 @@ class InferencePage(BasePage):
         self.markAdvancedAttrs(*"""
 anchorInflAdaptiveCard anchorInflDynamicCard
             fovRecoveryCard advFovGroup
+            afovMaxSizeCard afovAdaptShrinkCard afovAdaptExpandCard afovSmoothCard afovHorizonCard
             """.split())
 
     def _connectSignals(self):
@@ -564,6 +583,16 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeCard.setVisible(reuse)
         self.fovMinSizeDurationCard.setVisible(reuse)
         self.fovRecoveryCard.setVisible(reuse)
+        # Smart Radius Control: the switch for Adaptive/Dynamic, its tuning only while it is on
+        # (Shrink/Expand Zone are Adaptive's distance thresholds, the Boundary Reaction Time is Dynamic's).
+        adaptive_dynamic = mode in (_fov_mode.ADAPTIVE, _fov_mode.DYNAMIC)
+        smart = adaptive_dynamic and bool(getattr(self._config, 'fov_smart_radius', False))
+        self.afovSmartCard.setVisible(adaptive_dynamic)
+        self.afovMaxSizeCard.setVisible(smart)
+        self.afovSmoothCard.setVisible(smart)
+        self.afovAdaptShrinkCard.setVisible(smart and mode == _fov_mode.ADAPTIVE)
+        self.afovAdaptExpandCard.setVisible(smart and mode == _fov_mode.ADAPTIVE)
+        self.afovHorizonCard.setVisible(smart and mode == _fov_mode.DYNAMIC)
 
     def _onFovMoveTargetChanged(self, checked):
         self._setCfg('fov_follow_enabled', bool(checked))
@@ -614,7 +643,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             "Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears "
             "the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden "
             "direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its "
-            "radius is set independently. Adaptive and Dynamic can also move the centre with Move FOV With Target.")
+            "radius is set independently. Adaptive and Dynamic can also move the centre with Move FOV With Target "
+            "and steady their radius with Smart Radius Control.")
 
     def _setCfg(self, name, value):
         if self._config and not self._isLoadingConfig:

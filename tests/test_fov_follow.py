@@ -213,3 +213,17 @@ def test_web_schema_accepts_the_switch():
     res = w.apply_tab_settings(c, "inference", {"fov_follow_enabled": True})
     assert res["ok"] and c.fov_follow_enabled is True
     assert not w.apply_tab_settings(c, "inference", {"fov_follow_enabled": "junk"})["ok"]
+
+
+def test_follow_layer_takes_the_shrink_radius_as_is():
+    """The controller must not lag or overwrite the Adaptive/Dynamic radius (only Search widens it):
+    a shrinking radius is followed in the same frame."""
+    c, s = cfg(follow=True, fov_min_size_duration=1.0), new_state()
+    b = box_at(345, 320)
+    seen = []
+    for i in range(90):
+        _, _, w, h = frame(c, s, [b], b, T0 + i / 60)
+        seen.append((w, s.fov_scale))
+    assert seen[-1][0] < 190                                   # it really shrank
+    for w, scale in seen:
+        assert w == max(1, int(round(int(200 * scale + 1e-6)))), (w, scale)

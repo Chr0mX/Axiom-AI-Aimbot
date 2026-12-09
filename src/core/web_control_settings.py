@@ -128,6 +128,13 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "afov_shrink_start": {"type": "float", "scale": 100.0, "min": 0, "max": 200},
         "afov_expand_end": {"type": "float", "scale": 100.0, "min": 5, "max": 200},
         "fov_dynamic_safeguards": {"type": "bool"},
+        # Smart Radius Control (core/fov_radius.py): shown in FOV: Radius for Adaptive/Dynamic
+        "fov_smart_radius": {"type": "bool"},
+        "fov_max_size_pct": {"type": "float", "min": 10, "max": 100},
+        "fov_adaptive_shrink_pct": {"type": "float", "min": 5, "max": 90},
+        "fov_adaptive_expand_pct": {"type": "float", "min": 10, "max": 100},
+        "fov_radius_smoothing_ms": {"type": "int", "min": 0, "max": 1000},
+        "fov_dynamic_horizon_ms": {"type": "int", "min": 100, "max": 1500},
         # Anchor Box Prediction (inference_page.py: switch, FOV horizon, FOV influence; the estimator tuning
         # is on the Aim tab; core/anchor_prediction.py)
         "anchor_enabled": {"type": "bool"},

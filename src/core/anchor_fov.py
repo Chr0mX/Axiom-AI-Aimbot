@@ -412,7 +412,7 @@ class AnchorFovController:
     """Holds the FOV's actual centre/radius and moves them toward the anchor."""
     __slots__ = ('params', 'sample', 'initialised', 'cx', 'cy', 'sx', 'sy', 'radius',
                  'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost', 'scale', 'dist',
-                 'pick_box', 'rival_since')
+                 'pick_box', 'rival_since', 'widened')
 
     def __init__(self) -> None:
         self.params = AnchorFovParams()
@@ -421,6 +421,7 @@ class AnchorFovController:
 
     def reset(self) -> None:
         self.initialised = False
+        self.widened = False           # follow layer: Search has widened the radius beyond the shrink mode's
         self.cx = self.cy = 0.0        # FOV centre actually in effect
         self.sx = self.sy = 0.0        # smoothed target the centre is gliding to
         self.radius = 0.0              # FOV half width
@@ -537,9 +538,13 @@ class AnchorFovController:
                 if searching:
                     rt = max(ext, p.max_radius)
                     self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
-                elif self.radius > ext:     # leaving Search: ease back instead of snapping
+                    self.widened = True
+                elif self.widened and self.radius > ext + 0.5:
+                    # leaving Search: ease back instead of snapping. Only after Search widened it - the
+                    # shrink mode's own radius is never lagged or overwritten by the follow layer.
                     self.radius = max(ext, self.radius + (ext - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S)))
                 else:
+                    self.widened = False
                     self.radius = ext
             elif p.radius_mode == 'distance':
                 self._step_distance_radius(p, s, base_r, cross_x, cross_y, searching, dt)

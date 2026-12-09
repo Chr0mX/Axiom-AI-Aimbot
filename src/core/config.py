@@ -128,6 +128,12 @@ _FIELD_MAP = {
     'fov_expand_delay_ms':        'aim.fov_reduce.expand_delay_ms',
     'fov_recovery_duration_ms':   'aim.fov_reduce.recovery_ms',
     'fov_dynamic_safeguards':     'aim.fov_reduce.dynamic_safeguards',
+    'fov_smart_radius':           'aim.fov_reduce.smart_radius',
+    'fov_max_size_pct':           'aim.fov_reduce.max_size_pct',
+    'fov_adaptive_shrink_pct':    'aim.fov_reduce.adaptive_shrink_pct',
+    'fov_adaptive_expand_pct':    'aim.fov_reduce.adaptive_expand_pct',
+    'fov_radius_smoothing_ms':    'aim.fov_reduce.smoothing_ms',
+    'fov_dynamic_horizon_ms':     'aim.fov_reduce.dynamic_horizon_ms',
     'fov_retention_enabled':      'aim.fov_reduce.retention_enabled',
     'fov_retention_pct':          'aim.fov_reduce.retention_pct',
     'max_move_per_frame_px':      'aim.max_move_per_frame_px',
@@ -561,6 +567,17 @@ class Config:
         # Dynamic mode only: (1) cap tightness by boundary proximity like Adaptive does,
         # (2) don't trust speed/direction until the lock has settled. Off = original feel.
         self.fov_dynamic_safeguards: bool = False
+        # Smart Radius Control (core/fov_radius.py), Adaptive/Dynamic only. Off = the original
+        # radius code path, unchanged. On: hysteresis, independent shrink/expand smoothing, a grace
+        # period for brief detection loss, min/max/box bounds; Adaptive is distance based (shrink /
+        # expand thresholds in % of the configured FOV half-extent), Dynamic motion based (outward
+        # velocity, time to boundary within the horizon).
+        self.fov_smart_radius: bool = False
+        self.fov_max_size_pct: float = 100.0       # largest radius while locked, % of the configured FOV
+        self.fov_adaptive_shrink_pct: float = 25.0  # Adaptive: target closer than this -> fully shrunk
+        self.fov_adaptive_expand_pct: float = 75.0  # Adaptive: target farther than this -> fully expanded
+        self.fov_radius_smoothing_ms: int = 150     # smoothing of the radius target (shrink; expand is 4x quicker)
+        self.fov_dynamic_horizon_ms: int = 350      # Dynamic: expand when the boundary is closer than this (time)
         # Lock retention: a locked target that falls outside the shrunk FOV keeps its identity
         # (tracked, not aimed at) while inside the retention FOV = configured FOV * pct. Needs
         # Sticky Target Lock + Reduce FOV. Off = the lock is dropped as soon as the FOV excludes it.
@@ -605,6 +622,8 @@ class Config:
         # value.
         self.fov_effective_size: float = float(self.fov_size)
         self.fov_effective_height: float = float(self.fov_height)
+        # Smart Radius Control's last decision (core/fov_radius.RadiusDiag) while it is on, else None.
+        self.fov_diag = None
         # True on frames where the lock is kept outside the control FOV (retention): tracked, not aimed.
         self.lock_track_only: bool = False
         # Bumped once per inference result (ai_loop); the Web ESP broadcaster sends on change.
@@ -1669,6 +1688,15 @@ def _validate_tracking(config: Config) -> None:
     config.fov_min_size_pct = float(max(1.0, min(100.0, _finite(getattr(config, 'fov_min_size_pct', 50.0), 50.0))))
     config.fov_min_size_duration = float(max(0.0, min(30.0, _finite(getattr(config, 'fov_min_size_duration', 1.0), 1.0))))
     config.fov_dynamic_safeguards = bool(getattr(config, 'fov_dynamic_safeguards', False))
+    config.fov_smart_radius = bool(getattr(config, 'fov_smart_radius', False))
+    config.fov_max_size_pct = float(max(config.fov_min_size_pct, min(100.0, _finite(
+        getattr(config, 'fov_max_size_pct', 100.0), 100.0))))
+    config.fov_adaptive_shrink_pct = float(max(5.0, min(90.0, _finite(
+        getattr(config, 'fov_adaptive_shrink_pct', 25.0), 25.0))))
+    config.fov_adaptive_expand_pct = float(max(config.fov_adaptive_shrink_pct + 5.0, min(100.0, _finite(
+        getattr(config, 'fov_adaptive_expand_pct', 75.0), 75.0))))
+    config.fov_radius_smoothing_ms = int(max(0, min(1000, _finite(getattr(config, 'fov_radius_smoothing_ms', 150), 150))))
+    config.fov_dynamic_horizon_ms = int(max(100, min(1500, _finite(getattr(config, 'fov_dynamic_horizon_ms', 350), 350))))
     config.fov_retention_enabled = bool(getattr(config, 'fov_retention_enabled', False))
     config.fov_retention_pct = float(max(100.0, min(400.0, _finite(getattr(config, 'fov_retention_pct', 100.0), 100.0))))
     config.fov_expand_delay_ms = int(max(0, min(5000, _finite(getattr(config, 'fov_expand_delay_ms', 200), 200))))

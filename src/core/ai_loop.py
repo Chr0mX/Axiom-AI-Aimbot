@@ -1173,7 +1173,7 @@ def ai_logic_loop(
                 else:
                     _fov_cx, _fov_cy = crosshair_x, crosshair_y
                     _effective_fov_size, _effective_fov_height = compute_effective_fov(
-                        config, state, current_time)
+                        config, state, current_time, crosshair=(crosshair_x, crosshair_y))
                     if follow_active(config):
                         # Follow layer (Adaptive/Dynamic): the shrink mode keeps the size, the
                         # Anchor FOV controller moves the centre (Movement / Lost / Anchor settings).

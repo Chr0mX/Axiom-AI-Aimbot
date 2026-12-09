@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
 from .anchor_prediction import AnchorBank, AnchorView, FovAdjuster
+from .fov_radius import RadiusStabilizer
 from .target_tracking import TargetTracker
 
 
@@ -60,6 +61,8 @@ class LoopState:
     # RELEASED) and the smoothed confidence/stability/motion signals the
     # adaptive and dynamic FOV modes read. See core/target_tracking.py.
     tracker: TargetTracker = field(default_factory=TargetTracker)
+    # Smart Radius Control (core/fov_radius.py): shared stabiliser state for Adaptive/Dynamic.
+    fov_rs: RadiusStabilizer = field(default_factory=RadiusStabilizer)
 
     # Anchor prediction (core/anchor_prediction.py) — only touched while
     # anchor_active(config); `anchor` holds one track per lock id, `anchor_view`
