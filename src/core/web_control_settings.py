@@ -114,6 +114,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         # FOV Shrinking / Advanced FOV (inference_page.py); the lock timing settings are on the aim tab
         "fov_shrink_mode": {"type": "choice", "choices": ["fixed", "adaptive", "dynamic", "anchor"]},
         # Anchor FOV (inference_page.py's Anchor FOV groups; core/anchor_fov.py)
+        "fov_follow_enabled": {"type": "bool"},
         "afov_source": {"type": "choice", "choices": ["detection", "tracker", "manual"]},
         # "custom" is still accepted from old scripts and normalised to "center" after the write
         # (_post_apply); it was the centre with only the offsets deciding, i.e. the same thing.

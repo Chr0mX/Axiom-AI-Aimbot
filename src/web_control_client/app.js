@@ -800,7 +800,7 @@
         if (tab === "capture" && (key === "uvc_capture_method" || key === "uvc_engine")) {
           updateUvcSubVisibility();
         }
-        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
+        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled" || key === "fov_follow_enabled")) updateFovReduceVisibility();
         if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
         if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
@@ -825,8 +825,9 @@
   }
 
   // Mirrors inference_page.py's _updateFovReduceVisibility()/_updateTrackingVisibility():
-  // the shrink settings need a shrinking FOV mode (Fixed/Adaptive/Dynamic); Dynamic Safeguards only in
-  // Dynamic; the retention cards need Sticky Target Lock too (the lock settings are on the Aim tab).
+  // Dynamic Safeguards only in Dynamic; the retention cards need a shrinking mode and Sticky Target
+  // Lock too (the lock settings are on the Aim tab). The size cards live in FOV: Radius
+  // (updateAnchorFovVisibility()).
   function updateFovReduceVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
@@ -835,43 +836,44 @@
     var sticky = !!d.sticky_lock_enabled;
     var ret = el("inf-fov_retention_enabled") ? el("inf-fov_retention_enabled").checked : !!d.fov_retention_enabled;
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    // Anchor FOV owns the centre and radius: the shrink cards only apply to Fixed/Adaptive/Dynamic.
     var shrink = on;
-    show("inf-fov-min-size-card", shrink);
-    show("inf-fov-min-duration-card", shrink);
     show("inf-fov-mode-card", true);
+    show("inf-fov-follow-card", mode === "adaptive" || mode === "dynamic");
     show("inf-fov-dynsafe-card", shrink && mode === "dynamic");
-    show("inf-fov-recovery-card", shrink);
     show("inf-fov-retention-card", shrink && sticky);
     show("inf-fov-retention-pct-card", shrink && sticky && ret);
     updateAnchorFovVisibility();
     show("inf-sticky-hint-card", shrink && !sticky);
   }
 
-  // Mirrors inference_page.py's _updateAnchorFovVisibility(): the Anchor FOV groups appear only
-  // in Anchor mode; Position needs a box source (Manual is a point from the crosshair; the
-  // offsets apply to every source).
+  // Mirrors inference_page.py's _updateAnchorFovVisibility(): Anchor mode shows all four FOV groups;
+  // Adaptive/Dynamic with Move FOV With Target on show Anchor, Movement and Lost (size comes from the
+  // mode); FOV: Radius shows for every shrinking mode (Min Size / Durations / Recovery) and Anchor
+  // (Radius Control). Position needs a box source (Manual is a point from the crosshair).
   function updateAnchorFovVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
     var val = function (key, fallback) { var e = el("inf-" + key); return e ? (e.type === "checkbox" ? e.checked : e.value) : (d[key] !== undefined ? d[key] : fallback); };
     var mode = val("fov_mode", "off");
     var anchor = mode === "anchor";
+    var shrink = mode === "fixed" || mode === "adaptive" || mode === "dynamic";
+    var follow = (mode === "adaptive" || mode === "dynamic") && !!val("fov_follow_enabled", false);
+    var ctl = anchor || follow;
     var src = val("afov_source", "detection");
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    ["anchor", "move", "radius", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
-    show("inf-afov-position-card", anchor && src !== "manual");
-    // Distance Adaptive: the start/end distances apply, and the shared shrink settings (minimum size
-    // and the two durations) are shown for Anchor too (inference_page.py does the same).
+    ["anchor", "move", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, ctl); });
+    show("inf-afov-sec-radius", anchor || shrink);
+    show("inf-afov-position-card", ctl && src !== "manual");
     var dist = val("afov_radius_mode", "distance") === "distance";
-    show("inf-afov-searchradius-card", anchor && val("afov_lost_behavior", "hold") === "search");
+    show("inf-afov-searchradius-card", ctl && val("afov_lost_behavior", "hold") === "search");
+    show("inf-afov-radiusmode-card", anchor);
     show("inf-afov-shrinkstart-card", anchor && dist);
     show("inf-afov-expandend-card", anchor && dist);
-    if (anchor && dist) {
-      show("inf-fov-min-size-card", true);
-      show("inf-fov-min-duration-card", true);
-      show("inf-fov-recovery-card", true);
-    }
+    // Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)
+    var reuse = shrink || (anchor && dist);
+    show("inf-fov-min-size-card", reuse);
+    show("inf-fov-min-duration-card", reuse);
+    show("inf-fov-recovery-card", reuse);
   }
 
   // Mirrors inference_page.py's _updateAnchorVisibility(): Anchor Box Prediction shows only what is
@@ -2990,7 +2992,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "35") return;
+    if (cssVer !== "36") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

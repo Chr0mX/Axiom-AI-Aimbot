@@ -29,7 +29,7 @@ from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 from .ai_loop_utils import get_capture_dimensions, get_effective_detect_range_size
-from .anchor_fov import anchor_fov_active, fov_center
+from .anchor_fov import fov_center, fov_controller_active
 from .anchor_prediction import anchor_active
 from .box_style import aim_marker_thickness, detect_range_thickness, fov_thickness, tracer_thickness
 
@@ -224,7 +224,7 @@ def _build_snapshot() -> dict:
     # other modes see exactly the previous snapshot.
     fov_center_pt = None
     afov = None
-    if anchor_fov_active(c) and getattr(c, "afov_active", False):
+    if fov_controller_active(c) and getattr(c, "afov_active", False):
         try:
             fcx, fcy = fov_center(c)
             fov_center_pt = {"x": int(round(fcx)) + offset_x, "y": int(round(fcy)) + offset_y}

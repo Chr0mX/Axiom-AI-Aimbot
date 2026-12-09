@@ -16,7 +16,7 @@ import cv2
 import mss
 import numpy as np
 
-from .anchor_fov import anchor_fov_active, fov_center
+from .anchor_fov import fov_center, fov_controller_active
 from .logging_config import log_throttled
 from . import pipeline_stats as _pipeline_stats
 from .box_style import (
@@ -446,7 +446,7 @@ def _draw_detection_overlay(
     # the crosshair. Only the FOV drawing / in-FOV tests use it; the tracer still starts at (cx, cy).
     _fx, _fy = fov_center(cfg)
     fcx, fcy = int(round(_fx)), int(round(_fy))
-    afov_on = bool(anchor_fov_active(cfg) and getattr(cfg, 'afov_active', False))
+    afov_on = bool(fov_controller_active(cfg) and getattr(cfg, 'afov_active', False))
     afov_lost = afov_on and bool(getattr(cfg, 'afov_lost', False))
 
     def _c(b: int, g: int, r: int, a: int = 255) -> tuple:

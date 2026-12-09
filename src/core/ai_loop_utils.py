@@ -4,7 +4,7 @@ import math
 import queue
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from .anchor_fov import anchor_fov_active
+from .anchor_fov import fov_controller_active
 from .anchor_prediction import anchor_active
 from .config import EXTERNAL_CAPTURE_METHODS
 from .target_tracking import clamp01, edge_ratio as _edge_ratio, find_continuation, lost_timeout_s
@@ -517,7 +517,7 @@ def active_retention_fov(config: Config) -> Optional[Tuple[int, int]]:
     if (getattr(config, 'fov_retention_enabled', False)
             and getattr(config, 'sticky_lock_enabled', False)
             and getattr(config, 'fov_reduce_on_target_enabled', False)
-            and not anchor_fov_active(config)):      # Anchor FOV owns the radius: no shrink to retain against
+            and not fov_controller_active(config)):   # Anchor FOV / follow layer move the centre: no shrink to retain against
         return retention_fov_size(config)
     return None
 
@@ -559,7 +559,7 @@ def resolve_retained_lock(
     if (not getattr(config, 'fov_retention_enabled', False)
             or not getattr(config, 'sticky_lock_enabled', False)
             or not getattr(config, 'fov_reduce_on_target_enabled', False)
-            or anchor_fov_active(config)
+            or fov_controller_active(config)
             or state.locked_box is None or len(all_boxes) <= len(boxes)):
         state.retained_since = 0.0
         return None

@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=35">
+  <link rel="stylesheet" href="styles.css?v=36">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -590,7 +590,7 @@
             <div class="field-card" id="inf-fov-mode-card">
               <div class="field-info">
                 <div class="field-title">FOV Mode</div>
-                <div class="field-desc">Off: the FOV does not change while a target is locked. Fixed: always shrink to FOV Min Size. Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its radius is set independently.</div>
+                <div class="field-desc">Off: the FOV does not change while a target is locked. Fixed: always shrink to FOV Min Size. Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its radius is set independently. Adaptive and Dynamic can also move the centre with Move FOV With Target.</div>
               </div>
               <div class="field-control">
                 <select id="inf-fov_mode" data-key="fov_mode" data-type="choice">
@@ -602,46 +602,16 @@
                 </select>
               </div>
             </div>
-            <div class="field-card" id="inf-fov-min-size-card">
+            <div class="field-card hidden" id="inf-fov-follow-card">
               <div class="field-info">
-                <div class="field-title">FOV Min Size</div>
-                <div class="field-desc">How much to shrink the FOV to, as a % of FOV Width/Height, while a target is locked.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_min_size_pct" data-key="fov_min_size_pct" data-type="number" min="1" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-fov-min-duration-card">
-              <div class="field-info">
-                <div class="field-title">FOV Min Size Duration</div>
-                <div class="field-desc">How long it takes the FOV to gradually shrink down to FOV Min Size after acquisition, then holds there for the rest of the engagement (0 = shrinks instantly).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_min_size_duration" data-key="fov_min_size_duration" data-type="number" min="0" max="10" step="0.1">
-                <span class="field-slider-value">s</span>
-              </div>
-            </div>
-            <div class="field-card" id="inf-fov-dynsafe-card">
-              <div class="field-info">
-                <div class="field-title">Dynamic Safeguards</div>
-                <div class="field-desc">Dynamic mode only. Never shrink past what the target's distance from the FOV edge allows, and don't trust speed/direction until the lock has settled (about 0.5 s).</div>
+                <div class="field-title">Move FOV With Target</div>
+                <div class="field-desc">Adaptive and Dynamic only. The FOV centre also follows the target (Anchor, Movement and Lost settings below); its size still comes from the mode. Off = the FOV stays centred on the crosshair.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
-                  <input type="checkbox" id="inf-fov_dynamic_safeguards" data-key="fov_dynamic_safeguards" data-type="bool">
+                  <input type="checkbox" id="inf-fov_follow_enabled" data-key="fov_follow_enabled" data-type="bool">
                   <span class="slider"></span>
                 </label>
-              </div>
-            </div>
-            <div class="field-card" id="inf-fov-recovery-card">
-              <div class="field-info">
-                <div class="field-title">FOV Recovery Duration</div>
-                <div class="field-desc">How long the FOV takes to grow from its minimum back to full size (0 = instant).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-advanced="1" data-type="number" min="0" max="3000" step="10">
-                <span class="field-slider-value">ms</span>
               </div>
             </div>
             <div class="field-card" id="inf-fov-retention-card">
@@ -685,7 +655,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-anchor">
-          <div class="field-group-title">Anchor FOV: Anchor</div>
+          <div class="field-group-title">FOV: Anchor</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-source-card">
               <div class="field-info">
@@ -737,7 +707,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-move">
-          <div class="field-group-title">Anchor FOV: Movement</div>
+          <div class="field-group-title">FOV: Movement</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-follow-card">
               <div class="field-info">
@@ -753,7 +723,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-radius">
-          <div class="field-group-title">Anchor FOV: Radius</div>
+          <div class="field-group-title">FOV: Radius</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-radiusmode-card">
               <div class="field-info">
@@ -787,11 +757,53 @@
                 <span class="field-slider-value">%</span>
               </div>
             </div>
+            <div class="field-card" id="inf-fov-min-size-card">
+              <div class="field-info">
+                <div class="field-title">FOV Min Size</div>
+                <div class="field-desc">How much to shrink the FOV to, as a % of FOV Width/Height, while a target is locked.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-fov_min_size_pct" data-key="fov_min_size_pct" data-type="number" min="1" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="inf-fov-min-duration-card">
+              <div class="field-info">
+                <div class="field-title">FOV Min Size Duration</div>
+                <div class="field-desc">How long it takes the FOV to gradually shrink down to FOV Min Size after acquisition, then holds there for the rest of the engagement (0 = shrinks instantly).</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-fov_min_size_duration" data-key="fov_min_size_duration" data-type="number" min="0" max="10" step="0.1">
+                <span class="field-slider-value">s</span>
+              </div>
+            </div>
+            <div class="field-card" id="inf-fov-dynsafe-card">
+              <div class="field-info">
+                <div class="field-title">Dynamic Safeguards</div>
+                <div class="field-desc">Dynamic mode only. Never shrink past what the target's distance from the FOV edge allows, and don't trust speed/direction until the lock has settled (about 0.5 s).</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="inf-fov_dynamic_safeguards" data-key="fov_dynamic_safeguards" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card" id="inf-fov-recovery-card">
+              <div class="field-info">
+                <div class="field-title">FOV Recovery Duration</div>
+                <div class="field-desc">How long the FOV takes to grow from its minimum back to full size (0 = instant).</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-advanced="1" data-type="number" min="0" max="3000" step="10">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
           </div>
           </section>
 
           <section class="module hidden" id="inf-afov-sec-lost">
-          <div class="field-group-title">Anchor FOV: Lost Anchor</div>
+          <div class="field-group-title">FOV: Lost</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-lostmode-card">
               <div class="field-info">
@@ -2933,6 +2945,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=35"></script>
+  <script src="app.js?v=36"></script>
 </body>
 </html>

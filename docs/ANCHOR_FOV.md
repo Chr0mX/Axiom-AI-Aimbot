@@ -160,3 +160,15 @@ Removed as redundant or too fine-grained; old files, presets and scripts still l
 | FOV Look-ahead (`afov_predict_time_ms`) | opt-in, default off; the aim point has its own Aim Lead | removed, with the predicted-anchor marker on every overlay |
 | `afov_smoothing`, `afov_max_speed`, `afov_lost_delay_ms`, `afov_max_radius` | fine-tuning nobody needed to change | fixed constants (`SMOOTHING`, `MAX_SPEED_PX_S`, `LOST_DELAY_S`, `SEARCH_RADIUS_PX`) |
 | `afov_reacquire` (smooth / fast), `afov_dynamic_radius` | opt-in, default off | removed |
+
+## Follow layer for Adaptive and Dynamic
+
+`fov_follow_enabled` (Inference page: *Move FOV With Target*, Adaptive/Dynamic only, off by default) lets the
+same controller move the FOV centre while the size keeps coming from the shrink mode:
+
+- **Radius** - Adaptive/Dynamic's own result (`compute_effective_fov()`); the controller takes it unchanged.
+  *FOV: Radius* holds its limits (Min Size, Min Size Duration, Recovery, Dynamic Safeguards).
+- **Movement / Anchor / Lost** - the settings described above (source, position, offsets, follow speed, hold /
+  return / search). Search widens the radius toward the Search Radius and eases back once a target is found.
+- Aiming still uses the real crosshair; lock retention is off while the centre moves (same rule as Anchor mode).
+- Off = bit-identical to before. Fixed mode ignores the switch.

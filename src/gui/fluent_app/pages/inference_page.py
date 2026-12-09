@@ -29,10 +29,10 @@ _DETECT_MODE_IGNORED = "(Reduced speed is ignored while Always Aim or Always Aut
 # visibility and retranslation.  kind: combo / slider / switch.  For sliders `scale` converts
 # the slider integer to the config value (cfg = v / scale); `ints` keeps config ints.
 _AFOV_GROUPS = (
-    ("afovAnchorGroup", "afov_group_anchor", "Anchor FOV: Anchor"),
-    ("afovMoveGroup", "afov_group_move", "Anchor FOV: Movement"),
-    ("afovRadiusGroup", "afov_group_radius", "Anchor FOV: Radius"),
-    ("afovLostGroup", "afov_group_lost", "Anchor FOV: Lost Anchor"),
+    ("afovAnchorGroup", "afov_group_anchor", "FOV: Anchor"),
+    ("afovMoveGroup", "afov_group_move", "FOV: Movement"),
+    ("afovRadiusGroup", "afov_group_radius", "FOV: Radius"),
+    ("afovLostGroup", "afov_group_lost", "FOV: Lost"),
 )
 _AFOV_CARDS = (
     # attr, group, kind, config field, i18n key, title, description, extra
@@ -187,6 +187,13 @@ class InferencePage(BasePage):
             t("fov_dynamic_safeguards_desc", "Dynamic mode only. Never shrink past what the target's distance from the FOV edge allows, and don't trust speed/direction until the lock has settled (about 0.5 s)."),
             parent=self.fovShrinkGroup
         )
+        # Follow layer (core/anchor_fov.py follow_active): Adaptive/Dynamic keep the size, the centre follows.
+        self.fovMoveTargetCard = SwitchSettingCard(
+            FluentIcon.ZOOM,
+            t("fov_follow_enabled", "Move FOV With Target"),
+            t("fov_follow_enabled_desc", "Adaptive and Dynamic only. The FOV centre also follows the target (Anchor, Movement and Lost settings below); its size still comes from the mode. Off = the FOV stays centred on the crosshair."),
+            parent=self.fovShrinkGroup
+        )
 
         self.fovMinSizeCard = SliderSpinCard(
             FluentIcon.ZOOM,
@@ -290,7 +297,7 @@ class InferencePage(BasePage):
             parent=self.fovGroup
         )
 
-        for _c in (self.fovModeCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
+        for _c in (self.fovModeCard, self.fovMoveTargetCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
                    self.fovRecoveryCard, self.fovRetentionCard, self.fovRetentionPctCard, self.stickyHintCard):
             _tip(_c, _c.contentLabel.text())
 
@@ -369,9 +376,7 @@ class InferencePage(BasePage):
         self.addContent(self.fovGroup)
 
         self.fovShrinkGroup.addSettingCard(self.fovModeCard)
-        self.fovShrinkGroup.addSettingCard(self.fovDynSafeCard)
-        self.fovShrinkGroup.addSettingCard(self.fovMinSizeCard)
-        self.fovShrinkGroup.addSettingCard(self.fovMinSizeDurationCard)
+        self.fovShrinkGroup.addSettingCard(self.fovMoveTargetCard)
         self.addContent(self.fovShrinkGroup)
 
         for gattr, _gk, _gt in _AFOV_GROUPS:
@@ -379,6 +384,11 @@ class InferencePage(BasePage):
             for attr, cg, *_rest in _AFOV_CARDS:
                 if cg == gattr:
                     group.addSettingCard(getattr(self, attr))
+            if gattr == "afovRadiusGroup":
+                # FOV: Radius also holds the size limits every shrinking mode uses (Fixed / Adaptive / Dynamic).
+                for card in (self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
+                             self.fovRecoveryCard):
+                    group.addSettingCard(card)
             self.addContent(group)
 
         for card in (self.anchorEnableCard, self.anchorHorizonCard, self.anchorEstHintCard,
@@ -386,7 +396,6 @@ class InferencePage(BasePage):
             self.anchorGroup.addSettingCard(card)
         self.addContent(self.anchorGroup)
 
-        self.advFovGroup.addSettingCard(self.fovRecoveryCard)
         self.advFovGroup.addSettingCard(self.fovRetentionCard)
         self.advFovGroup.addSettingCard(self.fovRetentionPctCard)
         self.advFovGroup.addSettingCard(self.stickyHintCard)
@@ -412,7 +421,7 @@ class InferencePage(BasePage):
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
 anchorInflAdaptiveCard anchorInflDynamicCard
-            advFovGroup
+            fovRecoveryCard advFovGroup
             """.split())
 
     def _connectSignals(self):
@@ -424,6 +433,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeDurationCard.valueChanged.connect(self._onFovMinSizeDurationChanged)
         self.fovModeCombo.currentIndexChanged.connect(self._onFovModeChanged)
         self.fovDynSafeCard.checkedChanged.connect(lambda v: self._setCfg('fov_dynamic_safeguards', bool(v)))
+        self.fovMoveTargetCard.checkedChanged.connect(lambda v: self._onFovMoveTargetChanged(bool(v)))
         for attr, _g, kind, field, _k, _t, _d, extra in _AFOV_CARDS:
             card = getattr(self, attr)
             if kind == 'combo':
@@ -470,6 +480,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             self.fovMinSizeDurationCard.setValue(float(getattr(self._config, 'fov_min_size_duration', 1.0)))
             self.fovModeCombo.setCurrentIndex(_FOV_MODES.index(_fov_mode.mode_from_config(self._config)))
             self.fovDynSafeCard.setChecked(bool(getattr(self._config, 'fov_dynamic_safeguards', False)))
+            self.fovMoveTargetCard.setChecked(bool(getattr(self._config, 'fov_follow_enabled', False)))
             for attr, _g, kind, field, _k, _t, _d, extra in _AFOV_CARDS:
                 card, val = getattr(self, attr), getattr(self._config, field, None)
                 if kind == 'combo':
@@ -517,41 +528,46 @@ anchorInflAdaptiveCard anchorInflDynamicCard
     def _updateFovReduceVisibility(self):
         """Hide the shrink-only cards unless a shrinking FOV mode is chosen — hidden, not greyed
         out, to keep the FOV group uncluttered when the feature isn't in use."""
-        # Anchor FOV owns the FOV centre and radius, so the shrink-only cards apply to
-        # Fixed/Adaptive/Dynamic only. The mode picker itself is always available.
         mode = _fov_mode.mode_from_config(self._config) if self._config else _fov_mode.OFF
-        shrink = mode in _fov_mode.SHRINK_MODES
         self.fovModeCard.setVisible(True)
+        self.fovMoveTargetCard.setVisible(mode in (_fov_mode.ADAPTIVE, _fov_mode.DYNAMIC))
         self.fovDynSafeCard.setVisible(mode == 'dynamic')
-        self.fovMinSizeCard.setVisible(shrink)
-        self.fovMinSizeDurationCard.setVisible(shrink)
-        # Advanced FOV only matters while the shrinking feature is on; lock retention
-        # additionally depends on Sticky Lock (_updateTrackingVisibility).
-        self.fovRecoveryCard.setVisible(shrink)
+        # Min Size / Durations / Recovery live in the FOV: Radius group (_updateAnchorFovVisibility).
         self._updateTrackingVisibility()
         self._updateAnchorVisibility()
         self._updateAnchorFovVisibility()
 
     def _updateAnchorFovVisibility(self):
-        """Anchor FOV groups appear only in Anchor mode (hidden, not greyed out); the position
-        needs a box source (Manual is a point from the crosshair; the offsets apply to every source)."""
+        """The FOV groups, per mode (hidden, not greyed out). Anchor: all four. Adaptive/Dynamic with
+        Move FOV With Target on: Anchor, Movement and Lost (the size comes from the mode). FOV: Radius
+        shows for every shrinking mode (Min Size / Durations / Recovery) and Anchor (Radius Control)."""
         if not self._config:
             return
-        anchor = _fov_mode.mode_from_config(self._config) == 'anchor'
+        mode = _fov_mode.mode_from_config(self._config)
+        anchor = mode == 'anchor'
+        shrink = mode in _fov_mode.SHRINK_MODES
+        follow = mode in (_fov_mode.ADAPTIVE, _fov_mode.DYNAMIC) and bool(getattr(self._config, 'fov_follow_enabled', False))
+        ctl = anchor or follow
         manual = str(getattr(self._config, 'afov_source', 'detection')) == 'manual'
-        for gattr, _k, _t in _AFOV_GROUPS:
-            getattr(self, gattr).setVisible(anchor)
-        self.afovPositionCard.setVisible(anchor and not manual)
+        for gattr in ("afovAnchorGroup", "afovMoveGroup", "afovLostGroup"):
+            getattr(self, gattr).setVisible(ctl)
+        self.afovRadiusGroup.setVisible(anchor or shrink)
+        self.afovPositionCard.setVisible(ctl and not manual)
         dist = str(getattr(self._config, 'afov_radius_mode', 'distance')) == 'distance'
         search = str(getattr(self._config, 'afov_lost_behavior', 'hold')) == 'search'
-        self.afovSearchRadiusCard.setVisible(anchor and search)
+        self.afovSearchRadiusCard.setVisible(ctl and search)
+        self.afovRadiusModeCard.setVisible(anchor)
         self.afovShrinkStartCard.setVisible(anchor and dist)
         self.afovExpandEndCard.setVisible(anchor and dist)
         # Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)
-        reuse = anchor and dist
-        self.fovMinSizeCard.setVisible(_fov_mode.mode_from_config(self._config) in _fov_mode.SHRINK_MODES or reuse)
-        self.fovMinSizeDurationCard.setVisible(_fov_mode.mode_from_config(self._config) in _fov_mode.SHRINK_MODES or reuse)
-        self.fovRecoveryCard.setVisible(_fov_mode.mode_from_config(self._config) in _fov_mode.SHRINK_MODES or reuse)
+        reuse = shrink or (anchor and dist)
+        self.fovMinSizeCard.setVisible(reuse)
+        self.fovMinSizeDurationCard.setVisible(reuse)
+        self.fovRecoveryCard.setVisible(reuse)
+
+    def _onFovMoveTargetChanged(self, checked):
+        self._setCfg('fov_follow_enabled', bool(checked))
+        self._updateAnchorFovVisibility()
 
     def _onAfovComboChanged(self, field, values, index):
         if self._config and not self._isLoadingConfig and 0 <= index < len(values):
@@ -598,7 +614,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             "Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears "
             "the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden "
             "direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its "
-            "radius is set independently.")
+            "radius is set independently. Adaptive and Dynamic can also move the centre with Move FOV With Target.")
 
     def _setCfg(self, name, value):
         if self._config and not self._isLoadingConfig:
@@ -729,6 +745,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovRetentionCard.contentLabel.setText(t("fov_retention_desc", "Keep tracking a locked target that drifts outside the shrunk FOV (no aiming there) instead of dropping it. Needs Sticky Target Lock. Rivals can't take the lock meanwhile."))
         self.fovRetentionPctCard.titleLabel.setText(t("fov_retention_pct", "Retention FOV Size"))
         self.fovRetentionPctCard.contentLabel.setText(t("fov_retention_pct_desc", "How far outside the shrunk FOV a lock is kept, as % of FOV Width/Height. 100% = the full original FOV."))
+        self.fovMoveTargetCard.titleLabel.setText(t("fov_follow_enabled", "Move FOV With Target"))
+        self.fovMoveTargetCard.contentLabel.setText(t("fov_follow_enabled_desc", "Adaptive and Dynamic only. The FOV centre also follows the target (Anchor, Movement and Lost settings below); its size still comes from the mode. Off = the FOV stays centred on the crosshair."))
         self.fovDynSafeCard.titleLabel.setText(t("fov_dynamic_safeguards", "Dynamic Safeguards"))
         self.fovDynSafeCard.contentLabel.setText(t("fov_dynamic_safeguards_desc", "Dynamic mode only. Never shrink past what the target's distance from the FOV edge allows, and don't trust speed/direction until the lock has settled (about 0.5 s)."))
         for gattr, gkey, gtitle in _AFOV_GROUPS:

@@ -28,7 +28,7 @@ from .target_relations import TargetRelations, link_endpoints
 from .weapon_context import ContextTracker, load_book, refresh_context
 from .ai_loop_state import LoopState
 from .detection_semantics import filter_detections_by_target_class, sync_detection_class_names_from_backend
-from .anchor_fov import anchor_fov_active, clear_anchor_fov, update_anchor_fov
+from .anchor_fov import anchor_fov_active, clear_anchor_fov, follow_active, update_anchor_fov
 from .logging_config import log_throttled
 from .ai_loop_utils import (
     aim_start_delay_elapsed,
@@ -1171,10 +1171,18 @@ def ai_logic_loop(
                         config, state, all_boxes, crosshair_x, crosshair_y, region, current_time,
                         confidences=all_confidences)
                 else:
-                    clear_anchor_fov(config, state)
                     _fov_cx, _fov_cy = crosshair_x, crosshair_y
                     _effective_fov_size, _effective_fov_height = compute_effective_fov(
                         config, state, current_time)
+                    if follow_active(config):
+                        # Follow layer (Adaptive/Dynamic): the shrink mode keeps the size, the
+                        # Anchor FOV controller moves the centre (Movement / Lost / Anchor settings).
+                        _fov_cx, _fov_cy, _effective_fov_size, _effective_fov_height = update_anchor_fov(
+                            config, state, all_boxes, crosshair_x, crosshair_y, region, current_time,
+                            confidences=all_confidences,
+                            ext_size=(_effective_fov_size, _effective_fov_height))
+                    else:
+                        clear_anchor_fov(config, state)
                 # Published every frame (not just while shrunk) so the in-game
                 # overlay, the UVC/NDI/UDP preview's baked-in overlay, and the
                 # Web ESP overlay all draw/reason about the FOV actually in

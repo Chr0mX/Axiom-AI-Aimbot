@@ -192,6 +192,7 @@ _FIELD_MAP = {
     'prediction_capture_timestamps': 'tracking.prediction.capture_timestamps',
     'prediction_lsq_fit':         'tracking.prediction.lsq_fit',
     'prediction_velocity_deadzone_px_s': 'tracking.prediction.velocity_deadzone_px_s',
+    'fov_follow_enabled':         'aim.fov_follow.enabled',
     'afov_source':                'aim.fov_anchor.source',
     'afov_position':              'aim.fov_anchor.position',
     'afov_offset_x':              'aim.fov_anchor.offset_x',
@@ -568,6 +569,9 @@ class Config:
 
         # Anchor FOV (fov_shrink_mode == 'anchor', core/anchor_fov.py): the FOV centre
         # follows an anchor and its radius is controlled independently of it.
+        # Follow layer: in Adaptive/Dynamic the FOV centre also follows the anchor (Anchor FOV controller);
+        # the size still comes from the shrink mode. Off = centre stays on the crosshair.
+        self.fov_follow_enabled: bool = False
         self.afov_source: str = 'detection'      # 'detection' / 'tracker' / 'manual'
         self.afov_position: str = 'center'       # 'center' / 'top' / 'bottom'
         self.afov_offset_x: int = 0              # px added to the anchor point (manual source: from the crosshair)
