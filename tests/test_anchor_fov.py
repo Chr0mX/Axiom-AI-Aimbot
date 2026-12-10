@@ -132,6 +132,7 @@ class TestDisabledIsIdenticalToTheOriginal:
             c.fov_recovery_duration_ms, c.fov_expand_delay_ms = 800, 300
             c.fov_shrink_mode, c.fov_dynamic_safeguards = mode, sg
             c.min_confidence, c.tracking_confidence = 0.5, 0.0
+            c.fov_smart_radius = False      # the golden is the original radius code (Smart Radius is on for a fresh Config)
             assert c.anchor_enabled is False
             rows, _ = drive(c, kind)
             assert digest(rows) == GOLDEN[f"{mode}/{sg}/{kind}"]

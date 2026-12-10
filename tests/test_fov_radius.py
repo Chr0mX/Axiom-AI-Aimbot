@@ -547,7 +547,7 @@ def _real_config():
 
 def test_defaults_keep_the_old_behaviour_and_round_trip():
     c = _real_config()
-    assert c.fov_smart_radius is False and c.fov_diag is None
+    assert c.fov_smart_radius is True and c.fov_diag is None      # fresh install: on
     assert (c.fov_max_size_pct, c.fov_adaptive_shrink_pct, c.fov_adaptive_expand_pct,
             c.fov_radius_smoothing_ms, c.fov_dynamic_horizon_ms) == (100.0, 25.0, 75.0, 150, 350)
     c.fov_smart_radius = True
@@ -562,10 +562,40 @@ def test_defaults_keep_the_old_behaviour_and_round_trip():
     d.from_dict(data)
     assert (d.fov_smart_radius, d.fov_max_size_pct, d.fov_adaptive_shrink_pct, d.fov_adaptive_expand_pct,
             d.fov_radius_smoothing_ms, d.fov_dynamic_horizon_ms) == (True, 80.0, 30.0, 70.0, 220, 500)
-    # an old file without the keys loads as the defaults (switch off)
+    # from_dict (presets, snapshots) never touches a field the data does not carry
     old = _real_config()
+    old.fov_smart_radius = False
     old.from_dict({"aim": {"fov_reduce": {"enabled": True, "mode": "adaptive"}}})
     assert old.fov_smart_radius is False and old.fov_max_size_pct == 100.0
+    keep = _real_config()
+    keep.from_dict({"aim": {"fov_reduce": {"enabled": True, "mode": "adaptive"}}})
+    assert keep.fov_smart_radius is True
+
+
+def _load_file(tmp_path, data):
+    import json
+    from core import config as cm
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps(data), encoding="utf-8")
+    c = _real_config()
+    assert cm.load_config(c, str(p))
+    return c
+
+
+def test_existing_config_file_without_the_key_keeps_the_original_radius(tmp_path):
+    old = _load_file(tmp_path, {"aim": {"fov_reduce": {"enabled": True, "mode": "adaptive"}}})
+    assert old.fov_smart_radius is False
+    # an explicit saved choice always wins, either way
+    on = _load_file(tmp_path, {"aim": {"fov_reduce": {"smart_radius": True}}})
+    off = _load_file(tmp_path, {"aim": {"fov_reduce": {"smart_radius": False}}})
+    assert on.fov_smart_radius is True and off.fov_smart_radius is False
+
+
+def test_missing_config_file_is_a_fresh_install_with_smart_radius_on(tmp_path):
+    from core import config as cm
+    c = _real_config()
+    assert cm.load_config(c, str(tmp_path / "nope.json")) is False
+    assert c.fov_smart_radius is True
 
 
 def test_validators_clamp_and_order_the_thresholds():

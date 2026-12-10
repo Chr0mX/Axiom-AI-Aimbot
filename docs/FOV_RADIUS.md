@@ -1,6 +1,6 @@
 # Smart Radius Control (Adaptive / Dynamic FOV)
 
-`fov_smart_radius` (Inference page → *FOV: Radius*, Web Control Inference tab; **off by default**, Adaptive and Dynamic
+`fov_smart_radius` (Inference page → *FOV: Radius*, Web Control Inference tab; **on for a fresh install, off for an existing config file that predates the key**, Adaptive and Dynamic
 only) replaces the radius step of `ai_loop_utils.compute_effective_fov()` with `core/fov_radius.py`. Off, the original
 code path runs unchanged (pinned by a golden test recorded from the code before the change).
 
@@ -38,7 +38,7 @@ jump) and `cap = FOV Max Size`.
 
 ## Settings (`aim.fov_reduce.*`, aim-preset eligible)
 
-`fov_smart_radius` (off), `fov_max_size_pct` (100), `fov_adaptive_shrink_pct` (25), `fov_adaptive_expand_pct` (75),
+`fov_smart_radius` (on for a new install; `load_config()` keeps it off for an existing file without the key, same rule as `show_advanced_settings`; presets/snapshots never flip it), `fov_max_size_pct` (100), `fov_adaptive_shrink_pct` (25), `fov_adaptive_expand_pct` (75),
 `fov_radius_smoothing_ms` (150), `fov_dynamic_horizon_ms` (350). Everything else (dead-bands, margins, time constants) is
 a constant in `fov_radius.py`. The tuning cards are Advanced and only shown while the switch is on.
 

@@ -572,8 +572,9 @@ class Config:
         # radius code path, unchanged. On: hysteresis, independent shrink/expand smoothing, a grace
         # period for brief detection loss, min/max/box bounds; Adaptive is distance based (shrink /
         # expand thresholds in % of the configured FOV half-extent), Dynamic motion based (outward
-        # velocity, time to boundary within the horizon).
-        self.fov_smart_radius: bool = False
+        # velocity, time to boundary within the horizon). On for a fresh install; load_config() keeps
+        # it off for an existing config file that predates the key, so nobody's feel changes.
+        self.fov_smart_radius: bool = True
         self.fov_max_size_pct: float = 100.0       # largest radius while locked, % of the configured FOV
         self.fov_adaptive_shrink_pct: float = 25.0  # Adaptive: target closer than this -> fully shrunk
         self.fov_adaptive_expand_pct: float = 75.0  # Adaptive: target farther than this -> fully expanded
@@ -1417,6 +1418,10 @@ def load_config(config_instance: Config, filepath: Optional[str] = None) -> bool
             # (Only here, not in from_dict(): presets and snapshots also go through from_dict and
             # must never flip the user's own view.)
             config_instance.show_advanced_settings = True
+        if _get_path(data, 'aim.fov_reduce.smart_radius') is _MISSING and data:
+            # Same rule for Smart Radius Control: it is on for a fresh install only, an existing file
+            # from before the key keeps the original radius behaviour until the user opts in.
+            config_instance.fov_smart_radius = False
 
         # One-time app state lives in state.json (overrides any legacy inline values).
         load_state(config_instance, _state_path_for(filepath))
