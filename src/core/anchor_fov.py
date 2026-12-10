@@ -7,7 +7,7 @@ radius.  It is pure Python (no numpy/Qt/win32), so it is testable anywhere.
 
 Responsibilities are kept in separate, small pieces:
 
-* mode selection          -- :func:`anchor_fov_active`, :func:`follow_active`
+* mode selection          -- :func:`anchor_fov_active`
 * centre (position)       -- ``core/fov_centre.py``: anchor source resolution
                              (:func:`resolve_detection_anchor`, :func:`resolve_tracker_anchor`,
                              :func:`resolve_manual_anchor`), :func:`anchor_point` and the shared
@@ -22,9 +22,7 @@ Responsibilities are kept in separate, small pieces:
                              (:func:`distance_scale`), rate-limited by the shared FOV
                              shrink / recovery durations (:func:`move_towards`);
                              ``fixed`` -- the FOV Width / 2 with a fixed time constant.
-                             Either way widened by ``afov_search_radius_pct`` while searching.  With the
-                             follow layer the radius is the one ``compute_effective_fov()`` computed
-                             (``ext_radius``) and is never recomputed here.
+                             Either way widened by ``afov_search_radius_pct`` while searching.
 * visualisation           -- :func:`publish_anchor_fov` writes the controller's
                              real state to runtime-only config fields; the
                              overlays read those, never a simulation.
@@ -62,24 +60,10 @@ def anchor_fov_active(config) -> bool:
     return str(getattr(config, 'fov_shrink_mode', '')) == 'anchor'
 
 
-def follow_active(config) -> bool:
-    """True when the follow layer is on: Adaptive/Dynamic keep computing the FOV *size*, and the
-    Anchor FOV controller additionally moves the centre (``fov_follow_enabled``)."""
-    if not bool(getattr(config, 'fov_follow_enabled', False)):
-        return False
-    from .fov_mode import ADAPTIVE, DYNAMIC, mode_from_config
-    return mode_from_config(config) in (ADAPTIVE, DYNAMIC)
-
-
-def fov_controller_active(config) -> bool:
-    """The Anchor FOV controller owns the FOV centre: Anchor mode, or the follow layer."""
-    return anchor_fov_active(config) or follow_active(config)
-
-
 def fov_center(config) -> tuple:
     """(x, y) the FOV is centred on: the Anchor FOV controller's centre while
     it is in control and has published one, else the crosshair."""
-    if fov_controller_active(config):
+    if anchor_fov_active(config):
         x = getattr(config, 'fov_center_x', None)
         y = getattr(config, 'fov_center_y', None)
         if x is not None and y is not None:
@@ -156,8 +140,8 @@ def move_towards(current: float, target: float, step: float) -> float:
 
 class AnchorFovController(FovCentreController):
     """The shared :class:`~core.fov_centre.FovCentreController` plus the Anchor radius: holds the FOV's
-    actual radius and, in follow mode, takes the radius the shrink mode computed."""
-    __slots__ = ('radius', 'scale', 'dist', 'widened')
+    actual radius."""
+    __slots__ = ('radius', 'scale', 'dist')
 
     @staticmethod
     def _new_params() -> AnchorFovParams:
@@ -165,7 +149,6 @@ class AnchorFovController(FovCentreController):
 
     def reset(self) -> None:
         super().reset()
-        self.widened = False           # follow layer: Search has widened the radius beyond the shrink mode's
         self.radius = 0.0              # FOV half width
         self.scale = 1.0               # distance-adaptive radius scale (1 = configured size)
         self.dist = None               # normalised crosshair distance the radius currently responds to
@@ -202,59 +185,37 @@ class AnchorFovController(FovCentreController):
         self.radius = base_r * self.scale
 
     # -- main step ----------------------------------------------------------
-    def step(self, now: float, cross_x: float, cross_y: float, bounds, ext_radius=None) -> None:
+    def step(self, now: float, cross_x: float, cross_y: float, bounds) -> None:
         """Advance one frame using ``self.sample`` (already resolved).
 
         ``bounds`` = (left, top, right, bottom) the FOV centre is kept inside.
-        ``ext_radius`` (follow layer): the half width the Adaptive/Dynamic shrink mode computed this
-        frame; it replaces the radius rule (already slewed there), and only Search widens it.
         """
         p, s = self.params, self.sample
         first = not self.initialised
         dt, searching = self.advance(now, cross_x, cross_y, bounds)     # the centre (core/fov_centre.py)
         if first:
-            self.radius = (max(1.0, float(ext_radius)) if ext_radius is not None
-                           else clamp(p.radius, p.min_radius, p.max_radius))
+            self.radius = clamp(p.radius, p.min_radius, p.max_radius)
         base_r = clamp(p.radius, p.min_radius, p.max_radius)
 
         if dt > 0.0:
             # size
-            if ext_radius is not None:      # follow layer: the shrink mode's radius, widened only by Search
-                ext = max(1.0, float(ext_radius))
-                if searching:
-                    rt = max(ext, p.max_radius)
-                    self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
-                    self.widened = True
-                elif self.widened and self.radius > ext + 0.5:
-                    # leaving Search: ease back instead of snapping. Only after Search widened it - the
-                    # shrink mode's own radius is never lagged or overwritten by the follow layer.
-                    self.radius = max(ext, self.radius + (ext - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S)))
-                else:
-                    self.widened = False
-                    self.radius = ext
-            elif p.radius_mode == 'distance':
+            if p.radius_mode == 'distance':
                 self._step_distance_radius(p, s, base_r, cross_x, cross_y, searching, dt)
             else:       # fixed: the base radius (widened while searching)
                 rt = self._radius_target(p, base_r, searching)
                 self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
-        if ext_radius is not None:
-            self.radius = clamp(self.radius, 1.0, max(p.max_radius, float(ext_radius)))
-        else:
-            self.radius = clamp(self.radius, p.min_radius, p.max_radius)
+        self.radius = clamp(self.radius, p.min_radius, p.max_radius)
 
 
 # ── glue used by the inference loop ──────────────────────────────────────────
 
 def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
-                      region: Optional[dict], now: float, confidences=None, ext_size=None):
+                      region: Optional[dict], now: float, confidences=None):
     """Resolve the anchor, advance the controller and publish its state.
 
     Returns ``(centre_x, centre_y, fov_width, fov_height)`` for this frame's FOV
     filter.  The width/height keep the configured FOV's aspect ratio
     (``fov_height / fov_size``) so a rectangular FOV stays rectangular.
-
-    ``ext_size`` = ``(width, height)`` from ``compute_effective_fov()`` switches to the follow layer:
-    the shrink mode's size is kept (see ``AnchorFovController.step``), only the centre moves.
     """
     ctrl = getattr(state, 'afov', None)
     if ctrl is None:
@@ -262,16 +223,12 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
     p = ctrl.params
     p.load(config)
 
-    ext_r = None
-    if ext_size is not None:
-        ext_r = max(1.0, float(ext_size[0]) * 0.5)
-        p.aspect = (float(ext_size[1]) / float(ext_size[0])) if ext_size[0] > 0 and ext_size[1] > 0 else p.aspect
     if ctrl.initialised:
         fcx, fcy = ctrl.cx, ctrl.cy
         hw = ctrl.radius
         hh = hw * p.aspect
     else:
-        fcx, fcy, hw = float(cross_x), float(cross_y), (ext_r if ext_r is not None else p.radius)
+        fcx, fcy, hw = float(cross_x), float(cross_y), p.radius
         hh = hw * p.aspect
 
     if p.smart:
@@ -287,7 +244,7 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
     else:
         bounds = (cross_x - 4096.0, cross_y - 4096.0, cross_x + 4096.0, cross_y + 4096.0)
 
-    ctrl.step(now, float(cross_x), float(cross_y), bounds, ext_radius=ext_r)
+    ctrl.step(now, float(cross_x), float(cross_y), bounds)
     w = max(1, int(round(ctrl.radius * 2.0)))
     h = max(1, int(round(ctrl.radius * 2.0 * p.aspect)))
     publish_anchor_fov(config, ctrl, w, h)

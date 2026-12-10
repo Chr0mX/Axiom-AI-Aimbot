@@ -13,7 +13,7 @@ from PyQt6.QtCore import Qt, QTimer, QPointF
 import ctypes
 
 # Pure module (no Qt/Windows imports): the FOV centre every drawing/in-FOV test here uses.
-from core.anchor_fov import fov_center, fov_controller_active
+from core.anchor_fov import anchor_fov_active, fov_center
 
 if TYPE_CHECKING:
     pass
@@ -428,7 +428,7 @@ class PyQtOverlay(QWidget):
             fov_color = OverlayColors.get_fov_color()
             _afov_lost = bool(getattr(self.config, 'afov_active', False)
                               and getattr(self.config, 'afov_lost', False)
-                              and fov_controller_active(self.config))
+                              and anchor_fov_active(self.config))
             if _afov_lost:
                 fov_color = OverlayColors.get_anchor_fov_lost_color()
             from core.box_style import fov_thickness
@@ -592,7 +592,7 @@ class PyQtOverlay(QWidget):
         behaviour shown (HOLD / RETURN / SEARCH)."""
         cfg = self.config
         if not (getattr(cfg, 'show_fov', True) and getattr(cfg, 'afov_active', False)
-                and fov_controller_active(cfg)):
+                and anchor_fov_active(cfg)):
             return
         fcx, fcy = fov_center(cfg)
         lost = bool(getattr(cfg, 'afov_lost', False))

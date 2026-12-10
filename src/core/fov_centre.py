@@ -5,9 +5,7 @@ the follow speed cap and the lost-anchor phases.  It never computes or writes a 
 
 * Anchor mode (``core/anchor_fov.py``) adds its own independent radius on top (``AnchorFovController``
   is a subclass);
-* Adaptive / Dynamic + Follow keep the radius ``compute_effective_fov()`` produced (including Smart
-  Radius Control) and hand it to the same controller as ``ext_radius``;
-* Fixed / Off never run it (the FOV stays crosshair centred).
+* Fixed / Adaptive / Dynamic / Off never run it (the FOV stays crosshair centred).
 
 Responsibilities, in separate small pieces:
 

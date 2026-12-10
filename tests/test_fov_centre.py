@@ -26,10 +26,9 @@ _GOLDEN_PATH = os.path.join(os.path.dirname(__file__), "fov_centre_golden.json")
 
 # ── scenario driver (public API only, so it also ran against the pre-extraction code) ──────────
 
-def make_cfg(mode="anchor", follow=False, **kw):
+def make_cfg(mode="anchor", **kw):
     c = SimpleNamespace(
         fov_reduce_on_target_enabled=(mode != "off"), fov_shrink_mode=("fixed" if mode == "off" else mode),
-        fov_follow_enabled=follow,
         fov_size=200, fov_height=200, crosshairX=320, crosshairY=320,
         fov_min_size_pct=50, fov_min_size_duration=0.5, fov_recovery_duration_ms=300,
         fov_expand_delay_ms=0, fov_circle_filter_enabled=False,
@@ -78,9 +77,7 @@ def step(c, s, t, el, *, feed_tracker=True, conf=0.9):
     confs = [conf] * len(boxes)
     if af.anchor_fov_active(c):
         return af.update_anchor_fov(c, s, boxes, CROSS[0], CROSS[1], REGION, t, confidences=confs)
-    size = compute_effective_fov(c, s, t, crosshair=CROSS)
-    if af.follow_active(c):
-        return af.update_anchor_fov(c, s, boxes, CROSS[0], CROSS[1], REGION, t, confidences=confs, ext_size=size)
+    size = compute_effective_fov(c, s, t)
     af.clear_anchor_fov(c, s)
     return CROSS[0], CROSS[1], size[0], size[1]
 
@@ -102,14 +99,9 @@ for _src in ("detection", "tracker", "manual"):
 SCENARIOS["anchor-fixed-radius"] = dict(mode="anchor", afov_radius_mode="fixed", afov_lost_behavior="search")
 SCENARIOS["anchor-top-position"] = dict(mode="anchor", afov_position="top", afov_follow_speed=30.0)
 for _mode in ("adaptive", "dynamic"):
-    for _smart in (False, True):
-        for _src in ("detection", "tracker"):
-            SCENARIOS[f"follow-{_mode}-{_src}-{'smart' if _smart else 'plain'}"] = dict(
-                mode=_mode, follow=True, afov_source=_src, fov_smart_radius=_smart,
-                afov_lost_behavior="search" if _src == "tracker" else "return")
-    SCENARIOS[f"nofollow-{_mode}"] = dict(mode=_mode, follow=False)
-SCENARIOS["fixed"] = dict(mode="fixed", follow=True)
-SCENARIOS["off"] = dict(mode="off", follow=True)
+    SCENARIOS[f"nofollow-{_mode}"] = dict(mode=_mode)
+SCENARIOS["fixed"] = dict(mode="fixed")
+SCENARIOS["off"] = dict(mode="off")
 
 FPS = (30, 60, 144)
 
@@ -159,13 +151,13 @@ def test_anchor_controller_is_the_shared_centre_controller_plus_a_radius():
         assert hasattr(af, name), name
 
 
-def locked_frame(c, s, t, el, *, ext=None):
+def locked_frame(c, s, t, el):
     """Lock present the whole time (so the centre never depends on the radius)."""
     x, y = target_path(el)
     b = box_at(x, y)
     s.locked_box = b
     s.tracker.on_match(t, b, 0.9, same_target=(s.tracker.last_box is not None))
-    return af.update_anchor_fov(c, s, [b], CROSS[0], CROSS[1], REGION, t, ext_size=ext)
+    return af.update_anchor_fov(c, s, [b], CROSS[0], CROSS[1], REGION, t)
 
 
 @pytest.mark.parametrize("fps", FPS)
@@ -200,51 +192,9 @@ def test_anchor_centre_does_not_depend_on_the_radius(variant):
         assert ref[:2] == var[:2]
 
 
-@pytest.mark.parametrize("mode", ["adaptive", "dynamic"])
-@pytest.mark.parametrize("smart", [False, True])
-def test_follow_centre_does_not_depend_on_the_radius_algorithm(mode, smart):
-    """Same centre whatever radius Adaptive/Dynamic/Smart Radius computes: the centre never reads it."""
-    base_c = make_cfg(mode, follow=True)
-    other_c = make_cfg(mode, follow=True, fov_smart_radius=smart, fov_min_size_pct=30)
-    a, b = new_state(), new_state()
-    for i in range(240):
-        t, el = T0 + i / 60.0, i / 60.0
-        sa = compute_effective_fov(base_c, a, t, crosshair=CROSS)
-        sb = compute_effective_fov(other_c, b, t, crosshair=CROSS)
-        x, y = target_path(el)
-        for st in (a, b):
-            st.locked_box = box_at(x, y)
-            st.tracker.on_match(t, st.locked_box, 0.9, same_target=(st.tracker.last_box is not None))
-        ra = af.update_anchor_fov(base_c, a, [box_at(x, y)], CROSS[0], CROSS[1], REGION, t, ext_size=sa)
-        rb = af.update_anchor_fov(other_c, b, [box_at(x, y)], CROSS[0], CROSS[1], REGION, t, ext_size=sb)
-        assert ra[:2] == rb[:2]
-
-
-# ── Follow never touches the radius state ─────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("mode", ["adaptive", "dynamic"])
-@pytest.mark.parametrize("smart", [False, True])
-def test_toggling_follow_never_changes_the_radius_or_its_state(mode, smart):
-    always = make_cfg(mode, follow=True, fov_smart_radius=smart)
-    toggled = make_cfg(mode, follow=True, fov_smart_radius=smart)
-    plain = make_cfg(mode, follow=False, fov_smart_radius=smart)
-    sa, st, sp = new_state(), new_state(), new_state()
-    for i in range(360):
-        t, el = T0 + i / 60.0, i / 60.0
-        toggled.fov_follow_enabled = (i // 25) % 2 == 0
-        ra = step(always, sa, t, el)
-        rt = step(toggled, st, t, el)
-        step(plain, sp, t, el)
-        assert ra[2:] == rt[2:]                       # the radius the loop uses, with Follow on or toggling
-        assert sa.fov_scale == st.fov_scale == sp.fov_scale
-        assert sa.fov_rs.__class__ is st.fov_rs.__class__
-        assert sa.fov_rs.diag.as_dict() == st.fov_rs.diag.as_dict() == sp.fov_rs.diag.as_dict()
-    assert sa.fov_scale == sp.fov_scale
-
-
-def test_follow_off_adaptive_dynamic_stay_crosshair_centred_and_create_no_controller():
+def test_adaptive_dynamic_fixed_off_stay_crosshair_centred_and_create_no_controller():
     for mode in ("adaptive", "dynamic", "fixed", "off"):
-        c, s = make_cfg(mode, follow=False), new_state()
+        c, s = make_cfg(mode), new_state()
         for i in range(120):
             cx, cy, _, _ = step(c, s, T0 + i / 60.0, i / 60.0)
             assert (cx, cy) == CROSS
@@ -252,24 +202,11 @@ def test_follow_off_adaptive_dynamic_stay_crosshair_centred_and_create_no_contro
         assert af.fov_center(c) == CROSS and getattr(c, "afov_active", False) is False
 
 
-@pytest.mark.parametrize("mode", ["fixed", "off"])
-def test_fixed_and_off_ignore_the_follow_switch(mode):
-    c, s = make_cfg(mode, follow=True), new_state()
-    for i in range(120):
-        cx, cy, w, h = step(c, s, T0 + i / 60.0, i / 60.0)
-        assert (cx, cy) == CROSS
-    assert s.afov is None and not af.fov_controller_active(c)
-
-
 def test_mode_switching_resets_and_republishes_cleanly():
     c, s = make_cfg("anchor"), new_state()
     for i in range(60):
         step(c, s, T0 + i / 60.0, i / 60.0)
     assert s.afov.initialised and c.afov_active and c.fov_center_x is not None
-    c.fov_shrink_mode = "adaptive"; c.fov_follow_enabled = True        # anchor -> adaptive + follow
-    for i in range(60, 120):
-        step(c, s, T0 + i / 60.0, i / 60.0)
-    assert c.afov_active and af.follow_active(c)
     c.fov_shrink_mode = "fixed"                                         # -> fixed: controller state cleared
     step(c, s, T0 + 2.0, 2.0)
     assert not s.afov.initialised and c.afov_active is False and c.fov_center_x is None
@@ -390,15 +327,6 @@ def test_centre_lag_is_similar_at_30_60_and_144_fps_for_a_moving_target():
 
 # ── compatibility ────────────────────────────────────────────────────────────────────────────
 
-def test_follow_with_smart_radius_keeps_publishing_the_radius_diagnostics():
-    from core import fov_radius
-    c, s = make_cfg("adaptive", follow=True, fov_smart_radius=True), new_state()
-    for i in range(60):
-        step(c, s, T0 + i / 60.0, i / 60.0)
-    d = fov_radius.diag_dict(c, T0 + 59 / 60.0)
-    assert isinstance(d, dict) and "radius" in d and c.fov_diag is s.fov_rs.diag
-
-
 def test_filter_uses_the_published_centre_and_radius():
     c, s = make_cfg(), new_state()
     for i in range(120):
@@ -416,13 +344,13 @@ import statistics  # noqa: E402
 from core import fov_centre as fc  # noqa: E402
 
 
-def drive(path, fps, secs, smart, *, noise=0.0, source="detection", mode="anchor", follow_speed=12.0, seed=1,
+def drive(path, fps, secs, smart, *, noise=0.0, source="detection", follow_speed=12.0, seed=1,
           gap=None, cfg_kw=None, conf=0.9, hook=None):
     """Closed loop around update_anchor_fov with a (noisy) tracker feed. Returns (state, [(el, tx, ty, cx, cy)])."""
     rnd = random.Random(seed)
     kw = {"afov_radius_mode": "fixed"}
     kw.update(cfg_kw or {})
-    c = make_cfg(mode, follow=(mode != "anchor"), afov_source=source, afov_follow_speed=follow_speed,
+    c = make_cfg("anchor", afov_source=source, afov_follow_speed=follow_speed,
                  afov_smart_tracking=smart, **kw)
     s = new_state()
     out = []
@@ -437,11 +365,7 @@ def drive(path, fps, secs, smart, *, noise=0.0, source="detection", mode="anchor
         else:
             s.locked_box, boxes = b, [b]
             s.tracker.on_match(t, b, conf, same_target=(s.tracker.last_box is not None))
-        if mode == "anchor":
-            r = af.update_anchor_fov(c, s, boxes, CROSS[0], CROSS[1], REGION, t)
-        else:
-            size = compute_effective_fov(c, s, t, crosshair=CROSS)
-            r = af.update_anchor_fov(c, s, boxes, CROSS[0], CROSS[1], REGION, t, ext_size=size)
+        r = af.update_anchor_fov(c, s, boxes, CROSS[0], CROSS[1], REGION, t)
         out.append((el, x, y, r[0], r[1]))
         if hook:
             hook(i, el, c, s, r)
@@ -668,18 +592,6 @@ def test_tracker_source_uses_the_measured_position_so_the_lead_is_applied_once()
     assert (s.afov.sample.x, s.afov.sample.y) == s.tracker.last_center               # not last_center + inst_v * dt
 
 
-@pytest.mark.parametrize("mode", ["adaptive", "dynamic"])
-@pytest.mark.parametrize("smart_radius", [False, True])
-def test_smart_tracking_never_changes_the_radius_in_follow_mode(mode, smart_radius):
-    runs = []
-    for flag in (False, True):
-        sizes, scales = [], []
-        drive(p_sine, 60, 3.0, flag, mode=mode, cfg_kw=dict(fov_smart_radius=smart_radius),
-              hook=lambda i, el, c, s, r: (sizes.append(r[2:]), scales.append((s.fov_scale, s.fov_rs.diag.as_dict()))))
-        runs.append((sizes, scales))
-    assert runs[0] == runs[1]
-
-
 @pytest.mark.parametrize("radius_mode", ["fixed", "distance"])
 def test_smart_tracking_never_changes_the_anchor_radius(radius_mode):
     runs = []
@@ -715,12 +627,6 @@ def test_smart_mode_loss_phases_still_work():
     for behavior, phase in (("hold", af.PH_HOLD), ("return", af.PH_RETURN), ("search", af.PH_SEARCH)):
         s_, _ = drive(p_const, 60, 2.0, True, gap=(1.0, 2.0), cfg_kw=dict(afov_lost_behavior=behavior))
         assert s_.afov.lost and s_.afov.phase == phase
-
-
-@pytest.mark.parametrize("mode", ["adaptive", "dynamic"])
-def test_smart_tracking_in_follow_mode_moves_the_centre(mode):
-    _, out = drive(p_const, 60, 2.2, True, mode=mode)
-    assert abs(_lag(out, 1.4, 2.2)) < 8.0
 
 
 # ── config / web compatibility ──────────────────────────────────────────────────────────────────

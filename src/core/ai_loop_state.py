@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
 from .anchor_prediction import AnchorBank, AnchorView, FovAdjuster
-from .fov_radius import RadiusStabilizer
 from .target_tracking import TargetTracker
 
 
@@ -54,8 +53,6 @@ class LoopState:
     fov_scale: float = 1.0
     fov_last_t: float = 0.0
     fov_lost_since: float = 0.0
-    # Adaptive/Dynamic Radius Control = distance: last accepted crosshair distance (dead-band filter), None = none
-    fov_dist: Optional[float] = None
     retained_last_t: float = 0.0  # last time that stretch was evaluated (stale-gap detection)
     retained_since: float = 0.0   # start of the current track-only (outside control FOV) stretch; 0 = not retained
 
@@ -63,8 +60,6 @@ class LoopState:
     # RELEASED) and the smoothed confidence/stability/motion signals the
     # adaptive and dynamic FOV modes read. See core/target_tracking.py.
     tracker: TargetTracker = field(default_factory=TargetTracker)
-    # Smart Radius Control (core/fov_radius.py): shared stabiliser state for Adaptive/Dynamic.
-    fov_rs: RadiusStabilizer = field(default_factory=RadiusStabilizer)
 
     # Anchor prediction (core/anchor_prediction.py) — only touched while
     # anchor_active(config); `anchor` holds one track per lock id, `anchor_view`

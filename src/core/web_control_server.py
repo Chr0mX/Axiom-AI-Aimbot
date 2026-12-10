@@ -250,13 +250,6 @@ def _build_status(config) -> dict:
             status["pipeline_slowest"] = _ps.slowest(summ)
     except Exception:
         logger.debug("[WebControl] pipeline stats unavailable", exc_info=True)
-    try:
-        from core import fov_radius as _fr
-        fd = _fr.diag_dict(config, time.time())
-        if fd:        # Smart Radius Control's last decision (core/fov_radius.py); absent when off or stale
-            status["fov_diag"] = fd
-    except Exception:
-        logger.debug("[WebControl] FOV diagnostics unavailable", exc_info=True)
     return status
 
 

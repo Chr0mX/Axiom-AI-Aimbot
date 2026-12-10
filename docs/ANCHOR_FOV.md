@@ -166,8 +166,8 @@ Removed as redundant or too fine-grained; old files, presets and scripts still l
 
 The centre is its own piece, `core/fov_centre.py` (`FovCentreController`): anchor source resolution, smoothing, the
 speed cap and the lost phases. It never computes a radius. `AnchorFovController` (`core/anchor_fov.py`) subclasses
-it and adds only the radius (Anchor's distance / fixed radius, Search widening and the Follow radius handoff), so
-Anchor, Adaptive + Follow and Dynamic + Follow run the same centre code. Fixed and Off never run it.
+it and adds only the radius (Anchor's distance / fixed radius and Search widening). Only Anchor mode runs it; Fixed, Adaptive,
+Dynamic and Off keep the FOV centred on the crosshair.
 
 `afov_smart_tracking` (Inference page → *FOV: Movement*, off by default) changes only how the centre moves:
 
@@ -185,21 +185,9 @@ Anchor, Adaptive + Follow and Dynamic + Follow run the same centre code. Fixed a
   so the old track's velocity never applies to a new target.
 - Tracker source: the measured position (the lead is applied once, not on top of the tracker's own extrapolation).
   Detection source: the same lead, only while a lock exists. Manual point and closest-candidate picks: no lead.
-- Radius, `fov_rs` and `fov_scale` are never touched (tested). An explicit acceleration limit was tried and dropped:
+- The radius is never touched (tested). An explicit acceleration limit was tried and dropped:
   with a proportional follow it also limits braking (10000 px/s² overshot a 400 px jump by about 115 px).
 
 Simulation (anchor mode, detection source, Follow Speed 12, 30/60/144 FPS): lag on a 200 px/s target 25-30 px → 1-3 px,
 RMS error on a reversal 31-36 px → 8-10 px, on a 0.7 Hz sweep 43-51 px → 10-14 px, jitter of a still target with 1.5 px
 detector noise unchanged (within 3 %), no overshoot after a stop. Numbers are from the test harness, not a real game.
-
-## Follow layer for Adaptive and Dynamic
-
-`fov_follow_enabled` (Inference page: *Move FOV With Target*, Adaptive/Dynamic only, off by default) lets the
-same controller move the FOV centre while the size keeps coming from the shrink mode:
-
-- **Radius** - Adaptive/Dynamic's own result (`compute_effective_fov()`); the controller takes it unchanged.
-  *FOV: Radius* holds its limits (Min Size, Min Size Duration, Recovery, Dynamic Safeguards).
-- **Movement / Anchor / Lost** - the settings described above (source, position, offsets, follow speed, hold /
-  return / search). Search widens the radius toward the Search Radius and eases back once a target is found.
-- Aiming still uses the real crosshair; lock retention is off while the centre moves (same rule as Anchor mode).
-- Off = bit-identical to before. Fixed mode ignores the switch.

@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import logging
 import math
-import os
 import queue
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from .anchor_fov import DISTANCE_DEADBAND, distance_scale, fov_controller_active
+from .anchor_fov import anchor_fov_active
 from .anchor_prediction import anchor_active
 from .config import EXTERNAL_CAPTURE_METHODS
-from .fov_radius import MAX_DT_S, slew as _slew, smart_active, smart_scale
 from .target_tracking import clamp01, edge_ratio as _edge_ratio, find_continuation, lost_timeout_s
 
 if TYPE_CHECKING:
@@ -248,13 +245,29 @@ def get_effective_detect_range_size(
     # region must contain the whole FOV rectangle, not just its width.
     return max(fov_size, fov_height, min(int(capture_height), int(capture_width), detection_size))
 
-_log = logging.getLogger(__name__)
-_FOV_LOG = os.environ.get('AXIOM_FOV_LOG') == '1'
 
 # A gap longer than this between calls (idle branch, app pause) means the clock
 # is stale: treat it as "no time passed" instead of letting the FOV jump its
 # whole travel in one call.
-_MAX_FOV_DT_S = MAX_DT_S
+_MAX_FOV_DT_S = 1.0
+
+
+def _slew(scale: float, target: float, down_s: float, up_s: float, span: float, dt: float) -> float:
+    """Move ``scale`` toward ``target`` no faster than the configured times.
+
+    ``down_s``/``up_s`` are the seconds a full ``span`` of travel takes when
+    shrinking/growing (<= 0 means instant). Rate-limiting on elapsed time is
+    what keeps the FOV from jumping or oscillating whatever the inference FPS.
+    """
+    if not math.isfinite(dt) or dt < 0.0 or dt > _MAX_FOV_DT_S:
+        dt = 0.0
+    if target < scale:
+        if down_s <= 0.0:
+            return target
+        return max(target, scale - span / down_s * dt)
+    if up_s <= 0.0:
+        return target
+    return min(target, scale + span / up_s * dt)
 
 
 # Dynamic safeguards: speed/turn EMAs start at 0 on a fresh lock, which reads as
@@ -305,51 +318,7 @@ def _fov_tightness(mode: str, config: Config, state: LoopState, now: Optional[fl
     return min(edge_q, clamp01((quality - 0.5) / 0.4))
 
 
-def _smart_off(config, state) -> None:
-    """Smart Radius Control is not in charge: drop its state and published diagnostics (cheap no-op
-    when it never ran). ``fov_scale`` is kept, so switching it off/on never makes the radius jump."""
-    rs = state.fov_rs
-    if rs.active:
-        rs.reset()
-    if getattr(config, 'fov_diag', None) is not None:
-        config.fov_diag = None
-
-
-def _smart_log(state) -> None:
-    """``AXIOM_FOV_LOG=1``: one throttled line with the controller's inputs and decision."""
-    if not _FOV_LOG:
-        return
-    from .logging_config import log_throttled
-    d = state.fov_rs.diag.as_dict()
-    log_throttled(_log, 'fov-radius', logging.INFO,
-                  '[FOV] %s radius=%.3f dist=%.3f radial=%.2f/s conf=%.2f unc=%.2f t_b=%s %s',
-                  d['mode'], d['radius'], d['distance'], d['radial_velocity'], d['confidence'],
-                  d['uncertainty'], d['t_boundary'], d['state'], interval_s=2.0)
-
-
-def _distance_scale_target(config, state, crosshair, min_scale: float) -> Optional[float]:
-    """Radius Control = distance (Adaptive/Dynamic): the scale Anchor's rule gives for the locked
-    target's elliptical crosshair distance, normalised by the *configured* FOV (never the shrunk one,
-    so shrinking cannot feed back into it). ``None`` = distance unknown (no crosshair/centre/NaN): the
-    caller keeps the current scale."""
-    tr = state.tracker
-    if crosshair is None or tr.last_center is None:
-        return None
-    full_w = max(1.0, float(getattr(config, 'fov_size', 0) or 1))
-    full_h = max(1.0, float(getattr(config, 'fov_height', full_w) or full_w))
-    d = math.hypot((tr.last_center[0] - crosshair[0]) / (full_w * 0.5),
-                   (tr.last_center[1] - crosshair[1]) / (full_h * 0.5))
-    if not math.isfinite(d):
-        return None
-    if state.fov_dist is None or abs(d - state.fov_dist) >= DISTANCE_DEADBAND:   # detector-jitter filter
-        state.fov_dist = d
-    start = float(getattr(config, 'afov_shrink_start', 0.10))
-    end = float(getattr(config, 'afov_expand_end', 0.80))
-    return distance_scale(state.fov_dist, start, end, min_scale)
-
-
-def compute_effective_fov(config: Config, state: LoopState, current_time: float,
-                          crosshair: Optional[Tuple[float, float]] = None) -> Tuple[int, int]:
+def compute_effective_fov(config: Config, state: LoopState, current_time: float) -> Tuple[int, int]:
     """FOV width/height actually in effect this frame, applying "Reduce FOV
     on Active Target" (fov_reduce_on_target_enabled) on top of the
     configured fov_size/fov_height.
@@ -374,10 +343,6 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
     ``state.fov_reduce_since`` is still armed exactly once on the None ->
     non-None edge of ``state.locked_box`` (and zeroed when the lock is lost or
     the feature is off) — see LoopState.fov_reduce_since.
-
-    With ``fov_smart_radius`` on (Adaptive/Dynamic only) the lock branch is replaced by
-    ``core/fov_radius.smart_scale()``; ``crosshair`` (capture coordinates) lets it measure the
-    target's distance/velocity physically. The released-lock branch is shared and unchanged.
     """
     full_size = int(getattr(config, 'fov_size', 0) or 0)
     full_height = int(getattr(config, 'fov_height', full_size) or full_size)
@@ -387,14 +352,7 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
         state.fov_scale = 1.0
         state.fov_last_t = 0.0
         state.fov_lost_since = 0.0
-        state.fov_dist = None
-        _smart_off(config, state)
         return full_size, full_height
-
-    if not math.isfinite(current_time):
-        # A NaN/inf clock must neither poison fov_last_t nor the scale: keep the current radius.
-        sc = state.fov_scale if math.isfinite(state.fov_scale) else 1.0
-        return max(1, int(full_size * sc + 1e-6)), max(1, int(full_height * sc + 1e-6))
 
     dt = max(0.0, current_time - state.fov_last_t) if state.fov_last_t > 0.0 else 0.0
     if not math.isfinite(dt) or dt > _MAX_FOV_DT_S:
@@ -414,33 +372,13 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
             state.fov_reduce_since = current_time
         state.fov_lost_since = 0.0
         mode = str(getattr(config, 'fov_shrink_mode', 'fixed'))
-        control = getattr(config, 'fov_radius_control', 'auto') if mode in ('adaptive', 'dynamic') else 'auto'
-        if control == 'fixed':
-            # Radius Control = fixed: no shrinking at all (the full FOV), eased back at the shared
-            # recovery speed if a smaller radius was in effect when it was chosen.
-            _smart_off(config, state)
-            state.fov_dist = None
-            scale = _slew(scale, 1.0, shrink_s, recovery_s, span, dt)
-        elif control == 'distance':
-            _smart_off(config, state)
-            target = _distance_scale_target(config, state, crosshair, min_scale)
-            if target is not None:
-                scale = _slew(scale, target, shrink_s, recovery_s, span, dt)
-        elif smart_active(config):
-            scale = smart_scale(config, state, mode, current_time, dt, crosshair, scale)
-            config.fov_diag = state.fov_rs.diag
-            _smart_log(state)
+        if mode in ('adaptive', 'dynamic'):
+            target = 1.0 - span * _fov_tightness(mode, config, state, current_time)
         else:
-            _smart_off(config, state)
-            if mode in ('adaptive', 'dynamic'):
-                target = 1.0 - span * _fov_tightness(mode, config, state, current_time)
-            else:
-                target = min_scale
-            scale = _slew(scale, target, shrink_s, recovery_s, span, dt)
+            target = min_scale
+        scale = _slew(scale, target, shrink_s, recovery_s, span, dt)
     else:
         state.fov_reduce_since = 0.0
-        state.fov_dist = None
-        state.fov_rs.release()
         if scale < 1.0:
             if state.fov_lost_since == 0.0:
                 state.fov_lost_since = current_time
@@ -579,7 +517,7 @@ def active_retention_fov(config: Config) -> Optional[Tuple[int, int]]:
     if (getattr(config, 'fov_retention_enabled', False)
             and getattr(config, 'sticky_lock_enabled', False)
             and getattr(config, 'fov_reduce_on_target_enabled', False)
-            and not fov_controller_active(config)):   # Anchor FOV / follow layer move the centre: no shrink to retain against
+            and not anchor_fov_active(config)):      # Anchor FOV owns the radius: no shrink to retain against
         return retention_fov_size(config)
     return None
 
@@ -621,7 +559,7 @@ def resolve_retained_lock(
     if (not getattr(config, 'fov_retention_enabled', False)
             or not getattr(config, 'sticky_lock_enabled', False)
             or not getattr(config, 'fov_reduce_on_target_enabled', False)
-            or fov_controller_active(config)
+            or anchor_fov_active(config)
             or state.locked_box is None or len(all_boxes) <= len(boxes)):
         state.retained_since = 0.0
         return None

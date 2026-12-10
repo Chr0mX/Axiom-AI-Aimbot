@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=39">
+  <link rel="stylesheet" href="styles.css?v=40">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -590,7 +590,7 @@
             <div class="field-card" id="inf-fov-mode-card">
               <div class="field-info">
                 <div class="field-title">FOV Mode</div>
-                <div class="field-desc">Off: the FOV does not change while a target is locked. Fixed: always shrink to FOV Min Size. Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its radius is set independently. Adaptive and Dynamic can also move the centre with Move FOV With Target.</div>
+                <div class="field-desc">Off: the FOV does not change while a target is locked. Fixed: always shrink to FOV Min Size. Adaptive: shrink while the target is steady, confident and near the centre; grow when it nears the edge or tracking gets shaky. Dynamic: shrink while steady; grow on fast movement, sudden direction changes or unstable detections. Anchor: the FOV centre follows an anchor and its radius is set independently.</div>
               </div>
               <div class="field-control">
                 <select id="inf-fov_mode" data-key="fov_mode" data-type="choice">
@@ -600,18 +600,6 @@
                   <option value="dynamic">Dynamic</option>
                   <option value="anchor">Anchor</option>
                 </select>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-follow-card">
-              <div class="field-info">
-                <div class="field-title">Move FOV With Target</div>
-                <div class="field-desc">Adaptive and Dynamic only. The FOV centre also follows the target (Anchor, Movement and Lost settings below); its size still comes from the mode. Off = the FOV stays centred on the crosshair.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-fov_follow_enabled" data-key="fov_follow_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
               </div>
             </div>
             <div class="field-card" id="inf-fov-retention-card">
@@ -749,19 +737,6 @@
                 </select>
               </div>
             </div>
-            <div class="field-card hidden" id="inf-fov-radiuscontrol-card">
-              <div class="field-info">
-                <div class="field-title">Radius Control</div>
-                <div class="field-desc">Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: never shrinks, always the FOV Width.</div>
-              </div>
-              <div class="field-control">
-                <select id="inf-fov_radius_control" data-key="fov_radius_control" data-type="choice">
-                  <option value="auto">Automatic</option>
-                  <option value="distance">Distance Adaptive</option>
-                  <option value="fixed">Fixed</option>
-                </select>
-              </div>
-            </div>
             <div class="field-card" id="inf-afov-shrinkstart-card">
               <div class="field-info">
                 <div class="field-title">Shrink Start Distance</div>
@@ -821,68 +796,6 @@
               </div>
               <div class="field-control">
                 <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-advanced="1" data-type="number" min="0" max="3000" step="10">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-smart-card">
-              <div class="field-info">
-                <div class="field-title">Smart Radius Control</div>
-                <div class="field-desc">Adaptive and Dynamic only. A steadier radius: hysteresis against flicker around the thresholds, separate shrink / expand smoothing, a hold during short detection loss, and a radius that never leaves the target outside. Off = the original radius behaviour.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-fov_smart_radius" data-key="fov_smart_radius" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-maxsize-card">
-              <div class="field-info">
-                <div class="field-title">FOV Max Size</div>
-                <div class="field-desc">Largest radius while a target is locked, as a share of the configured FOV. 100 % = no limit (the minimum is FOV Min Size).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_max_size_pct" data-key="fov_max_size_pct" data-advanced="1" data-type="number" min="10" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-adaptshrink-card">
-              <div class="field-info">
-                <div class="field-title">Shrink Zone</div>
-                <div class="field-desc">Adaptive: a target closer to the crosshair than this (share of the configured FOV half-width) lets the FOV shrink fully.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_adaptive_shrink_pct" data-key="fov_adaptive_shrink_pct" data-advanced="1" data-type="number" min="5" max="90" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-adaptexpand-card">
-              <div class="field-info">
-                <div class="field-title">Expand Zone</div>
-                <div class="field-desc">Adaptive: a target farther from the crosshair than this opens the FOV fully. Between the two zones the radius follows the distance.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_adaptive_expand_pct" data-key="fov_adaptive_expand_pct" data-advanced="1" data-type="number" min="10" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-smooth-card">
-              <div class="field-info">
-                <div class="field-title">Radius Smoothing</div>
-                <div class="field-desc">How much the radius target is smoothed before the FOV follows it (shrinking; expanding is about four times quicker). Higher = calmer, lower = more reactive.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_radius_smoothing_ms" data-key="fov_radius_smoothing_ms" data-advanced="1" data-type="number" min="0" max="1000" step="10">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="field-card hidden" id="inf-fov-horizon-card">
-              <div class="field-info">
-                <div class="field-title">Boundary Reaction Time</div>
-                <div class="field-desc">Dynamic: the FOV opens when the target would reach its edge within this time at its outward speed.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_dynamic_horizon_ms" data-key="fov_dynamic_horizon_ms" data-advanced="1" data-type="number" min="100" max="1500" step="10">
                 <span class="field-slider-value">ms</span>
               </div>
             </div>
@@ -3032,6 +2945,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=39"></script>
+  <script src="app.js?v=40"></script>
 </body>
 </html>
