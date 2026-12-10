@@ -33,8 +33,6 @@ per frame, a single reused sample object, no locks, no I/O.
 from __future__ import annotations
 
 import math
-import logging
-import os
 from typing import Optional
 
 from .fov_centre import (  # noqa: F401  (re-exported: the centre code lives in fov_centre.py)
@@ -42,7 +40,6 @@ from .fov_centre import (  # noqa: F401  (re-exported: the centre code lives in 
     LEAD_CAP_FRAC, PHASE_NAMES, POSITIONS, SMOOTHING, SOURCES, AnchorSample, FovCentreController, FovCentreParams,
     _finite, _MAX_DT_S, _MIN_IOU, _num, _priority_key, _SMOOTH_MAX_S, _SWITCH_ADVANTAGE, anchor_point,
     resolve_closest_anchor, resolve_detection_anchor, resolve_manual_anchor, resolve_tracker_anchor)
-from .signal_noise import NoiseGate
 from .target_tracking import clamp
 
 MIN_RADIUS_PX = 25.0         # hard floor of the FOV radius (FOV Width 50 px)
@@ -55,10 +52,6 @@ DISTANCE_DEADBAND = 0.02   # normalised crosshair distance must move this much b
 DEFAULT_SHRINK_START = 0.10
 DEFAULT_EXPAND_END = 0.80
 _MIN_SPAN = 0.05           # Full Expansion Distance must exceed Shrink Start by at least this
-
-
-_log = logging.getLogger(__name__)
-_FOV_LOG = os.environ.get('AXIOM_FOV_LOG') == '1'
 
 
 def anchor_fov_active(config) -> bool:
@@ -148,24 +141,14 @@ def move_towards(current: float, target: float, step: float) -> float:
 class AnchorFovController(FovCentreController):
     """The shared :class:`~core.fov_centre.FovCentreController` plus the Anchor radius: holds the FOV's
     actual radius."""
-    __slots__ = ('radius', 'scale', 'dist', 'tgate')
+    __slots__ = ('radius', 'scale', 'dist')
 
     @staticmethod
     def _new_params() -> AnchorFovParams:
         return AnchorFovParams()
 
-    def __init__(self) -> None:
-        self.tgate = NoiseGate(2)      # noise gate on the tracked target's centre (the radius input)
-        super().__init__()
-
-    def _on_new_lock(self) -> None:
-        super()._on_new_lock()
-        self.tgate.reset()
-        self.dist = None
-
     def reset(self) -> None:
         super().reset()
-        self.tgate.reset()
         self.radius = 0.0              # FOV half width
         self.scale = 1.0               # distance-adaptive radius scale (1 = configured size)
         self.dist = None               # normalised crosshair distance the radius currently responds to
@@ -186,11 +169,7 @@ class AnchorFovController(FovCentreController):
         configured size; searching may grow past it (up to the search radius)."""
         max_scale = max(1.0, p.max_radius / base_r) if searching else 1.0
         if s.has_target:
-            # The distance is measured on the noise-gated target centre: the raw box centre jitters by about a
-            # pixel, which through the smoothstep slope moved the FOV width by 10-17 px on a still target.
-            self.tgate.update(s.tx, s.ty, dt)
-            gx, gy = (self.tgate.x, self.tgate.y) if self.tgate.initialised else (s.tx, s.ty)
-            d = math.hypot((gx - cross_x) / p.base_hw, (gy - cross_y) / p.base_hh)
+            d = math.hypot((s.tx - cross_x) / p.base_hw, (s.ty - cross_y) / p.base_hh)
             if self.dist is None or abs(d - self.dist) >= DISTANCE_DEADBAND:    # jitter filter
                 self.dist = d
             desired = distance_scale(self.dist, p.shrink_start, p.expand_end, p.min_scale)
@@ -226,7 +205,6 @@ class AnchorFovController(FovCentreController):
                 rt = self._radius_target(p, base_r, searching)
                 self.radius += (rt - self.radius) * (1.0 - math.exp(-dt / _RADIUS_TAU_S))
         self.radius = clamp(self.radius, p.min_radius, p.max_radius)
-        self.diag.radius = self.radius
 
 
 # ── glue used by the inference loop ──────────────────────────────────────────
@@ -291,10 +269,6 @@ def publish_anchor_fov(config, ctrl: AnchorFovController, w: int, h: int) -> Non
     config.afov_phase = ctrl.phase
     config.afov_anchor_x = ctrl.ax
     config.afov_anchor_y = ctrl.ay
-    config.afov_diag = ctrl.diag               # raw / conditioned position, noise scale, velocity, lead, centre
-    if _FOV_LOG:
-        from .logging_config import log_throttled
-        log_throttled(_log, 'afov-diag', logging.INFO, '%s', ctrl.diag.line(), interval_s=1.0)
 
 
 def clear_anchor_fov(config, state) -> None:
@@ -309,4 +283,3 @@ def clear_anchor_fov(config, state) -> None:
         config.fov_center_y = None
         config.afov_has_anchor = False
         config.afov_lost = False
-        config.afov_diag = None

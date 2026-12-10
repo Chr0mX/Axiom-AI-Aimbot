@@ -30,7 +30,7 @@ def feed(tr, path, fps, secs, noise=("white", 1.5), er=lambda el: 0.2, seed=3, t
 def test_a_still_box_reads_as_still_at_any_frame_rate(fps, sigma):
     tr = TargetTracker()
     feed(tr, fs.still(380.0, 300.0), fps, 6.0, noise=("white", sigma))
-    assert tr.speed_ema < 30.0 and tr.turn_ema < 0.05
+    assert tr.speed_ema < 30.0 and tr.turn_w_ema < 0.05
 
 
 def test_the_old_per_frame_speed_was_frame_rate_dependent_and_this_is_not():
@@ -82,17 +82,17 @@ def test_a_reversal_raises_the_direction_signal_but_noise_does_not(fps):
         a, b = nz.sample()
         tr.on_match(fs.T0 + el, [x + a - 20, y + b - 40, x + a + 20, y + b + 40], 0.9, edge_ratio=0.2, same_target=i > 0)
         if el > 1.5:
-            peak = max(peak, tr.turn_ema)
+            peak = max(peak, tr.turn_w_ema)
     assert peak > 0.15
     quiet = TargetTracker()
     feed(quiet, fs.constant_velocity(250.0, x0=100.0), fps, 2.0, noise=("white", 1.0))
-    assert quiet.turn_ema < 0.05
+    assert quiet.turn_w_ema < 0.05
 
 
 def test_a_steady_move_has_no_turn_even_with_noise_at_high_frame_rate():
     tr = TargetTracker()
     feed(tr, fs.constant_velocity(150.0, x0=100.0), 144, 3.0, noise=("white", 2.0))
-    assert tr.turn_ema < 0.08
+    assert tr.turn_w_ema < 0.08
 
 
 @pytest.mark.parametrize("sigma", [1.0, 2.0])
@@ -128,7 +128,7 @@ def test_a_new_lock_forgets_the_old_window_and_noise_state():
     feed(tr, fs.constant_velocity(300.0, x0=100.0), 60, 1.5)
     assert tr.speed_ema > 150.0
     tr.on_match(fs.T0 + 5.0, [600, 100, 640, 180], 0.9, edge_ratio=0.5, same_target=False)
-    assert tr.speed_ema == 0.0 and tr.turn_ema == 0.0
+    assert tr.speed_ema == 0.0 and tr.turn_w_ema == 0.0
     t = fs.T0 + 5.0
     for i in range(60):                                    # the new target stands still: no speed carried over
         t += 1 / 60.0

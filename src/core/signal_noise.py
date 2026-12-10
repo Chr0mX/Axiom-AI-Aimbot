@@ -5,8 +5,8 @@ Detector boxes jitter by a pixel or two from frame to frame, and the jitter is r
 to genuine motion, and anything *differentiated* from it (speed, direction) is amplified by ``1 / dt`` --
 the reason a still target looked "fast" to the Dynamic FOV at high frame rates.
 
-``NoiseGate`` is the one small primitive used wherever such a signal drives a decision (the Anchor FOV
-centre, the Anchor radius input, the tracker's speed / direction / edge signals):
+``NoiseGate`` is the one small primitive used wherever such a signal drives a decision (the tracker's
+speed / direction / edge signals that size the Adaptive and Dynamic FOV):
 
 * a robust running estimate of the noise scale ``sigma`` (learned only while *still* and only from
   residuals the estimate can explain, so motion never inflates it);
@@ -43,17 +43,6 @@ TAU_SIGMA = 1.0       # noise-scale estimate time constant (after a quick start)
 SIGMA_GATE = 2.5      # only residuals within this many sigma are noise samples
 MAX_DT_S = 1.0        # a longer gap is a stall, not motion: re-seed
 _PRIOR_N = 10         # pseudo-samples behind the initial sigma (a few lucky small residuals must not collapse it)
-
-
-def velocity_noise_floor(sigma: float, dt: float, tau: float, k: float = 1.5) -> float:
-    """Speed (px/s) that position noise ``sigma`` alone produces in an EMA (time constant ``tau``) of per-frame
-    finite-difference speeds at frame interval ``dt``: ``k`` x the rectified-noise magnitude. It grows with the
-    frame rate (about 1/sqrt(dt)), which is why a fixed speed dead-zone is wrong at 144 FPS."""
-    if not (sigma > 0.0 and dt > 0.0 and tau > 0.0):
-        return 0.0
-    alpha = 1.0 - math.exp(-dt / tau)
-    per_axis = math.sqrt(2.0) * sigma / dt * math.sqrt(alpha / (2.0 - alpha))
-    return k * 1.2533 * per_axis                       # E|2-D Gaussian vector| = sqrt(pi/2) * per-axis std
 
 
 def _fin(v) -> bool:

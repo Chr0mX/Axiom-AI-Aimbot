@@ -603,9 +603,6 @@ class Config:
         # value.
         self.fov_effective_size: float = float(self.fov_size)
         self.fov_effective_height: float = float(self.fov_height)
-        # Anchor FOV centre controller's last frame (core/fov_centre.FovDiag): raw / conditioned position, noise scale,
-        # velocity, lead, centre. Runtime only; None outside Anchor mode.
-        self.afov_diag = None
         # True on frames where the lock is kept outside the control FOV (retention): tracked, not aimed.
         self.lock_track_only: bool = False
         # Bumped once per inference result (ai_loop); the Web ESP broadcaster sends on change.

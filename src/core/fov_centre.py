@@ -16,11 +16,6 @@ Responsibilities, in separate small pieces:
 * anchor point   -- :func:`anchor_point` (box centre / top / bottom + X/Y offsets)
 * the controller -- :class:`FovCentreController` (``resolve()`` picks the sample for the configured
                     source, ``advance()`` moves the centre)
-* noise          -- the resolved anchor goes through one :class:`~core.signal_noise.NoiseGate` before the
-                    smoothing below: detector jitter inside the estimated noise is held still, genuine
-                    motion passes through unchanged (and the same gate sets the Smart Centre Tracking
-                    velocity dead-zone); :class:`FovDiag` publishes raw / conditioned position, noise scale,
-                    state, effective velocity, lead, reliability and the final centre
 
 Pure Python (no numpy/Qt/win32); a handful of float operations per frame, one reused sample, no locks.
 """
@@ -29,9 +24,8 @@ from __future__ import annotations
 import math
 from typing import Sequence
 
-from .signal_noise import NoiseGate, velocity_noise_floor
 from .target_relations import effective_strength
-from .target_tracking import SPEED_TAU_S, TrackState, box_iou, clamp
+from .target_tracking import TrackState, box_iou, clamp
 
 SOURCES = ('detection', 'tracker', 'manual')
 POSITIONS = ('center', 'top', 'bottom')
@@ -67,8 +61,6 @@ BASE_RATE = 0.27         # calm-target follow rate = follow x BASE_RATE x (1 + r
 RATE_GAIN = 2.0            # follow rate rises by up to (1 + RATE_GAIN) for fast targets / big errors
 ERR_LO_PX, ERR_HI_PX = 3.0, 30.0   # tracking error range over which the rate opens (jitter -> real motion)
 DEFAULT_REL = 0.6          # reliability when there is no tracker information
-GATE_RESET_LOST_S = 0.5    # the anchor was gone this long: the noise gate re-seeds on the next sample
-LEAD_RISE_PX_S = 600.0     # the lead may grow no faster than this; cuts (stop, reversal, switch) are immediate
 
 
 def _finite(v) -> bool:
@@ -348,11 +340,10 @@ class TrackMotion:
         self.reacquired = False
 
 
-def fill_motion(m: TrackMotion, tracker, now: float, v_floor: float = 0.0) -> None:
+def fill_motion(m: TrackMotion, tracker, now: float) -> None:
     """Fill ``m`` from a ``TargetTracker`` using only fields it exposes (``getattr`` with safe defaults, so a
-    stub or older tracker just yields no lead). ``v_floor`` (px/s) is the speed detector noise alone produces
-    (``signal_noise.velocity_noise_floor``); the jitter dead-zone is never smaller than it. Never raises;
-    anything non-finite or stale gives ``valid = False``."""
+    stub or older tracker just yields no lead). Never raises; anything non-finite or stale gives
+    ``valid = False``."""
     m.clear()
     if tracker is None or not getattr(tracker, 'locked', False):
         return
@@ -377,7 +368,7 @@ def fill_motion(m: TrackMotion, tracker, now: float, v_floor: float = 0.0) -> No
     f_dec = clamp((ivx * vx + ivy * vy) / (sp * sp), 0.0, 1.0)
     turn = getattr(tracker, 'turn_ema', 0.0)
     f_turn = 1.0 - clamp(TURN_GAIN * (float(turn) if _finite(turn) else 0.0), 0.0, 1.0)
-    eff = max(0.0, sp * f_dec * f_turn - max(V_DEAD_PX_S, v_floor if _finite(v_floor) else 0.0))
+    eff = max(0.0, sp * f_dec * f_turn - V_DEAD_PX_S)
     ld = getattr(tracker, 'lost_duration', None)
     if callable(ld):
         lost = ld(now)
@@ -387,33 +378,6 @@ def fill_motion(m: TrackMotion, tracker, now: float, v_floor: float = 0.0) -> No
     m.vx, m.vy = vx * k, vy * k
 
 
-class FovDiag:
-    """What the centre controller saw and decided on the last frame (one reused instance, runtime only).
-
-    ``raw`` = the resolved anchor point, ``cond`` = after the noise gate, ``sigma`` = the gate's noise scale
-    (px), ``moving`` = its STILL/MOVING state, ``vx, vy`` = effective velocity used for the lead (Smart Centre
-    Tracking, px/s), ``lead`` = the lead added to the target, ``rel`` = tracker reliability 0-1, ``cx, cy`` = the
-    final FOV centre, ``radius`` = the FOV half width (set by the Anchor controller)."""
-    __slots__ = ('t', 'raw_x', 'raw_y', 'cond_x', 'cond_y', 'sigma', 'moving', 'vx', 'vy',
-                 'lead_x', 'lead_y', 'rel', 'cx', 'cy', 'radius', 'phase')
-
-    def __init__(self) -> None:
-        for k in self.__slots__:
-            setattr(self, k, 0.0)
-        self.moving = False
-        self.phase = PH_FOLLOW
-
-    def as_dict(self) -> dict:
-        return {k: getattr(self, k) for k in self.__slots__}
-
-    def line(self) -> str:
-        return ('[AnchorFOV] raw=(%.1f,%.1f) cond=(%.1f,%.1f) sigma=%.2f %s v=(%.0f,%.0f) lead=(%.1f,%.1f) '
-                'rel=%.2f centre=(%.1f,%.1f) r=%.1f %s' % (
-                    self.raw_x, self.raw_y, self.cond_x, self.cond_y, self.sigma,
-                    'MOVING' if self.moving else 'still', self.vx, self.vy, self.lead_x, self.lead_y, self.rel,
-                    self.cx, self.cy, self.radius, PHASE_NAMES[self.phase]))
-
-
 # ── the controller ───────────────────────────────────────────────────────────
 
 class FovCentreController:
@@ -421,15 +385,12 @@ class FovCentreController:
     owned by the caller (Anchor mode's controller, or ``compute_effective_fov()`` for Follow)."""
     __slots__ = ('params', 'sample', 'initialised', 'cx', 'cy', 'sx', 'sy',
                  'last_t', 'ax', 'ay', 'lost_since', 'phase', 'lost', 'pick_box', 'rival_since',
-                 'motion', 'lead_x', 'lead_y', 'lead_w', 'lead_ramp', 'lead_cap_px', 'm_lock_id', 'm_reacq',
-                 'gate', 'diag', 'seen_lock', 'dt_ema')
+                 'motion', 'lead_x', 'lead_y', 'lead_w', 'lead_ramp', 'lead_cap_px', 'm_lock_id', 'm_reacq')
 
     def __init__(self) -> None:
         self.params = self._new_params()
         self.sample = AnchorSample()
         self.motion = TrackMotion()
-        self.gate = NoiseGate(2)          # detector-noise conditioning of the anchor point
-        self.diag = FovDiag()
         self.reset()
 
     @staticmethod
@@ -455,13 +416,6 @@ class FovCentreController:
         self.lead_cap_px = LEAD_MAX_PX  # the caller lowers it to a share of the FOV radius
         self.m_lock_id = 0
         self.m_reacq = False
-        self.gate.reset()
-        self.seen_lock = 0             # lock id the gate was seeded on (a new lock re-seeds it)
-        self.dt_ema = 1.0 / 60.0       # running frame interval (for the velocity noise floor)
-
-    def _on_new_lock(self) -> None:
-        """A different target was locked: forget the noise gate's hold point (subclasses add their own)."""
-        self.gate.reset()
 
     # -- source resolution ----------------------------------------------------
     def resolve(self, state, boxes, confidences, cross_x: float, cross_y: float,
@@ -470,10 +424,6 @@ class FovCentreController:
         candidates must touch (this frame's centre and half extents)."""
         p, s = self.params, self.sample
         locked_box = getattr(state, 'locked_box', None)
-        lid = getattr(getattr(state, 'tracker', None), 'lock_id', 0)
-        if isinstance(lid, int) and lid != self.seen_lock:
-            self.seen_lock = lid
-            self._on_new_lock()
         # Search phase: the anchor has been gone past the lost delay and the behaviour is Search.
         searching = (p.lost_mode == 'search' and p.source != 'manual' and self.phase == PH_SEARCH)
         if p.source == 'tracker':
@@ -499,11 +449,7 @@ class FovCentreController:
             # Only the locked target's own anchor moves with the lock's velocity: not a Manual point, and not a
             # closest-candidate pick that has nothing to do with the lock.
             own = (p.source == 'tracker' or (p.source == 'detection' and locked_box is not None)) and not fallback
-            tr = getattr(state, 'tracker', None) if own else None
-            floor = velocity_noise_floor(self.gate.sigma, self.dt_ema, SPEED_TAU_S) if self.gate.initialised else 0.0
-            fill_motion(self.motion, tr, now, floor)
-            if self.motion.valid and self.gate.initialised and not self.gate.moving:
-                self.motion.vx = self.motion.vy = 0.0      # still: whatever speed the tracker reports is noise
+            fill_motion(self.motion, getattr(state, 'tracker', None) if own else None, now)
 
     # -- centre step ----------------------------------------------------------
     def advance(self, now: float, cross_x: float, cross_y: float, bounds):
@@ -526,22 +472,17 @@ class FovCentreController:
             if not math.isfinite(dt) or dt < 0.0 or dt > _MAX_DT_S:
                 dt = 0.0
         self.last_t = now
-        if dt > 0.0:
-            self.dt_ema += (dt - self.dt_ema) * (1.0 - math.exp(-dt / 1.0))
 
         l, t, r, b = bounds
         searching = False
 
         if s.valid:
-            if self.lost and self.lost_since > 0.0 and now - self.lost_since > GATE_RESET_LOST_S:
-                self.gate.reset()                   # gone for a while: the old hold point means nothing
             self.lost_since = 0.0
             self.lost = False
             self.phase = PH_FOLLOW
             self.ax = clamp(s.x, l, r)
             self.ay = clamp(s.y, t, b)
-            self.gate.update(self.ax, self.ay, dt)
-            tx, ty = (self.gate.x, self.gate.y) if self.gate.initialised else (self.ax, self.ay)
+            tx, ty = self.ax, self.ay
             if p.smart:
                 self._update_lead(dt)
                 tx, ty = clamp(tx + self.lead_x, l, r), clamp(ty + self.lead_y, t, b)
@@ -584,11 +525,6 @@ class FovCentreController:
         else:
             # first/stalled frame: keep the target consistent, move nothing
             self.sx, self.sy = clamp(self.sx, l, r), clamp(self.sy, t, b)
-        d = self.diag
-        d.t, d.raw_x, d.raw_y = now, self.ax, self.ay
-        d.cond_x, d.cond_y, d.sigma, d.moving = self.gate.x, self.gate.y, self.gate.sigma, self.gate.moving
-        d.vx, d.vy, d.lead_x, d.lead_y = self.motion.vx, self.motion.vy, self.lead_x, self.lead_y
-        d.rel, d.cx, d.cy, d.phase = self.motion.rel, self.cx, self.cy, self.phase
         return dt, searching
 
     # -- Smart Centre Tracking (afov_smart_tracking) --------------------------
@@ -618,15 +554,6 @@ class FovCentreController:
         mag = math.hypot(lx, ly)
         if mag > cap:
             lx, ly = lx * cap / mag, ly * cap / mag
-            mag = cap
-        # A lead that jumps up at once reads as the FOV lunging at noise: it may grow at most LEAD_RISE_PX_S,
-        # but a cut (stop, reversal, switch: the target magnitude falls below the current one) is immediate.
-        cur = math.hypot(self.lead_x, self.lead_y)
-        if mag > cur and dt > 0.0:
-            room = cur + LEAD_RISE_PX_S * dt
-            if mag > room:
-                k = room / mag
-                lx, ly = lx * k, ly * k
         self.lead_x, self.lead_y = lx, ly
 
     def _follow_smart(self, dt: float, tx: float, ty: float, l: float, t: float, r: float, b: float) -> None:

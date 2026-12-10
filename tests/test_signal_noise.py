@@ -157,14 +157,6 @@ def test_scalar_gate_uses_only_the_first_component():
     assert st.pstdev(out[120:]) < 0.008 and g.y == 0.0
 
 
-def test_velocity_noise_floor_grows_with_frame_rate_and_sigma():
-    f60 = sn.velocity_noise_floor(1.5, 1 / 60, 0.25)
-    f144 = sn.velocity_noise_floor(1.5, 1 / 144, 0.25)
-    assert f144 > f60 > 0.0
-    assert sn.velocity_noise_floor(3.0, 1 / 60, 0.25) == pytest.approx(2 * f60)
-    assert sn.velocity_noise_floor(0.0, 1 / 60, 0.25) == 0.0 and sn.velocity_noise_floor(1.0, 0.0, 0.25) == 0.0
-
-
 def test_constants_keep_the_hysteresis_consistent():
     # the slowest speed that may leave MOVING must still be re-detected as motion by the still state's own
     # persistence rule only if it is well above it: exit speed < the speed whose hold lag reaches K_PERSIST

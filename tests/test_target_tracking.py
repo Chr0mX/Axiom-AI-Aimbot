@@ -233,7 +233,7 @@ def _state(locked=True):
 def _settle(state, conf=0.95, stab=0.9, hit=1.0, speed=0.0, turn=0.0, edge=0.1):
     tr = state.tracker
     tr.conf_ema, tr.stab_ema, tr.hit_ema = conf, stab, hit
-    tr.speed_ema, tr.turn_ema, tr.edge_ratio = speed, turn, edge
+    tr.speed_ema, tr.turn_w_ema, tr.edge_ratio = speed, turn, edge     # Dynamic reads the noise-aware turn signal
 
 
 class TestFovModes:

@@ -2,8 +2,8 @@
 
 Drives the real ``compute_effective_fov()`` / ``update_anchor_fov()`` and ``TargetTracker`` in the order
 ``ai_loop.py`` uses them: the FOV step runs first (it sees the tracker as of the *previous* frame), then
-``process_aiming`` updates the tracker with this frame's detection.  Used by ``test_anchor_jitter.py`` /
-``test_fov_mode_behaviour.py`` and by ``tools/bench_fov_modes.py`` (which can point it at another checkout's
+``process_aiming`` updates the tracker with this frame's detection.  Used by ``test_fov_mode_behaviour.py`` /
+``test_fov_boundary_hysteresis.py`` / ``test_anchor_unchanged.py`` and by ``tools/bench_fov_modes.py`` (which can point it at another checkout's
 ``src`` to produce a before/after comparison), so it only touches APIs that exist in both.
 """
 from __future__ import annotations

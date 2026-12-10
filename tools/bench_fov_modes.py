@@ -8,7 +8,8 @@
 The traces come from ``tests/fov_sim.py`` (deterministic seeds, the real ``compute_effective_fov()`` /
 ``update_anchor_fov()`` / ``TargetTracker`` in the order ``ai_loop.py`` runs them).  ``--src`` points the
 same harness at another checkout's ``src`` (e.g. a ``git worktree`` of an older commit) so a before/after
-comparison uses identical inputs.  ``--trace FILE`` additionally writes one Anchor stationary trace as CSV
+comparison uses identical inputs.  The boundary rows count how often a detection sitting on the FOV edge enters or
+leaves the candidate list (older checkouts without the hysteresis band report the plain filter).  ``--trace FILE`` additionally writes one Anchor stationary trace as CSV
 (true position, final FOV centre, width) for plotting.  Pure Python, no GPU/Qt.
 """
 from __future__ import annotations
@@ -101,6 +102,43 @@ def run_all(fs):
     tr = fs.simulate("anchor", fs.constant_velocity(150.0, x0=150.0), secs=4.0, dt_jitter=0.4,
                      stalls={90: 0.12, 150: 0.12}, noise=("white", 1.0))
     put("anchor_irregular_dt", "default", lag_px=fs.steady_lag(tr, 2.0, 3.8), max_step=fs.max_step(tr, 0.5))
+    # 6. boundary flicker: a rival detection whose near edge sits at the *current* FOV boundary (+ offset) with white
+    #    detector jitter, next to a locked target (so the radius really shrinks).  flips/s = how often it enters or
+    #    leaves the candidate list.  Runs the filter the way ai_loop.py does: Adaptive / Dynamic through the hysteresis
+    #    band when this checkout has it, every other mode (and older checkouts) through the plain filter.
+    import random
+    from core import ai_loop_utils as alu
+    from core.ai_loop_state import LoopState
+    from core.target_tracking import TargetTracker
+    gate = getattr(alu, "boundary_hysteresis_active", None)
+    hyst = getattr(alu, "filter_boxes_with_hysteresis", None)
+    secs, fps, sigma = 8.0, 60.0, 1.5
+    for offset in (-1.0, 0.0, 1.0, 2.0):
+        for mode in ("fixed", "adaptive", "dynamic"):
+            cfg = fs.make_cfg(mode)
+            st = LoopState()
+            st.tracker = TargetTracker()
+            rnd = random.Random(4)
+            seq = []
+            for i in range(int(secs * fps)):
+                t = fs.T0 + i / fps
+                w, h = alu.compute_effective_fov(cfg, st, t)
+                lx, ly = rnd.gauss(0.0, sigma), rnd.gauss(0.0, sigma)
+                lock = [fs.CROSS[0] - 20 + lx, fs.CROSS[1] - 40 + ly, fs.CROSS[0] + 20 + lx, fs.CROSS[1] + 40 + ly]
+                st.tracker.on_match(t, lock, 0.9, edge_ratio=0.0, same_target=st.locked_box is not None)
+                st.locked_box = lock
+                e = fs.CROSS[0] + w / 2.0 + offset + rnd.gauss(0.0, sigma)
+                rival = [e, fs.CROSS[1] - 40, e + 40, fs.CROSS[1] + 40]
+                args = ([lock, rival], [0.9, 0.9], fs.CROSS[0], fs.CROSS[1], w, cfg)
+                if gate is not None and hyst is not None and gate(cfg):
+                    boxes, _ = hyst(*args, h, st, t)
+                else:
+                    boxes, _ = alu.filter_boxes_by_fov(*args, fov_height=h)
+                seq.append(any(b is rival for b in boxes))
+            seq = seq[int(2.0 * fps):]
+            flips = sum(1 for a, b in zip(seq, seq[1:]) if a != b)
+            put(f"boundary_edge{offset:+g}px_sigma1.5", mode, flips_per_s=flips / (len(seq) / fps),
+                kept_frac=sum(seq) / len(seq))
     return out
 
 

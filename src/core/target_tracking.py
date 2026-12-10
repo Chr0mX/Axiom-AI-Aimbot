@@ -68,7 +68,6 @@ _TAU_CONF = 0.30
 _TAU_HIT = 0.40
 _TAU_STAB = 0.40
 _TAU_SPEED = 0.25
-SPEED_TAU_S = _TAU_SPEED      # public: the time constant of the tracker's speed EMA (noise-floor maths elsewhere)
 _TAU_TURN = 0.30
 _TAU_EDGE = 0.12
 
@@ -151,7 +150,8 @@ class TargetTracker:
         self.hit_ema: float = 0.0
         self.stab_ema: float = 0.0
         self.speed_ema: float = 0.0
-        self.turn_ema: float = 0.0
+        self.turn_ema: float = 0.0      # per-frame direction change (Anchor Smart Centre Tracking reads this one)
+        self.turn_w_ema: float = 0.0    # noise-aware, windowed direction change (Dynamic FOV reads this one)
         self.edge_ratio: float = 0.0
         self.locked_class: Optional[int] = None   # class id of the locked target, when the model reports one
         self.inst_vx: float = 0.0   # un-smoothed velocity of the last frame-to-frame step (px/s)
@@ -236,6 +236,7 @@ class TargetTracker:
             self.stab_ema = 0.5
             self.speed_ema = 0.0
             self.turn_ema = 0.0
+            self.turn_w_ema = 0.0
             self.vx = self.vy = 0.0
             self.inst_vx = self.inst_vy = 0.0
             self.edge_ratio = float(edge_ratio)
@@ -271,17 +272,26 @@ class TargetTracker:
                 # ~4x it, so real motion is not read low.
                 fade = 1.0 - max(0.0, speed_w - noise_v) / (3.0 * noise_v) if noise_v > 0.0 else 0.0
                 speed = max(0.0, speed_w - noise_v * max(0.0, min(1.0, fade)))
-                # Direction change: the last window's direction against the smoothed velocity (as before, but the
-                # un-smoothed per-frame step is replaced by the window), only where both are clear of the noise.
+                # Direction change (``turn_w_ema``, the signal Dynamic reads): the last window's direction against the
+                # smoothed velocity, only where both are clear of the noise.
                 turn_min = max(_MIN_TURN_SPEED_W, _TURN_NOISE_MARGIN * noise_v)
                 old_speed = math.hypot(self.vx, self.vy)
                 if w1 is not None and speed_w > turn_min and old_speed > turn_min:
                     cos = (w1[0] * self.vx + w1[1] * self.vy) / (speed_w * old_speed)
+                    turn_w = (1.0 - max(-1.0, min(1.0, cos))) * 0.5
+                    self.turn_w_ema = _ema(self.turn_w_ema, turn_w, dt, _TAU_TURN)
+                else:
+                    self.turn_w_ema = _ema(self.turn_w_ema, 0.0, dt, _TAU_TURN)
+                self.speed_ema = _ema(self.speed_ema, speed, dt, _TAU_SPEED)
+                # ``turn_ema`` keeps its original per-frame definition on purpose: the Anchor FOV's Smart Centre
+                # Tracking (core/fov_centre.py fill_motion) reads it, and Anchor must behave exactly as before.
+                step_speed = math.hypot(nvx, nvy)
+                if step_speed > _MIN_TURN_SPEED and old_speed > _MIN_TURN_SPEED:
+                    cos = (nvx * self.vx + nvy * self.vy) / (step_speed * old_speed)
                     turn = (1.0 - max(-1.0, min(1.0, cos))) * 0.5
                     self.turn_ema = _ema(self.turn_ema, turn, dt, _TAU_TURN)
                 else:
                     self.turn_ema = _ema(self.turn_ema, 0.0, dt, _TAU_TURN)
-                self.speed_ema = _ema(self.speed_ema, speed, dt, _TAU_SPEED)
                 # Velocity itself is lightly smoothed so one noisy box does
                 # not fling the reacquisition prediction.
                 self.vx = _ema(self.vx, nvx, dt, _TAU_SPEED)

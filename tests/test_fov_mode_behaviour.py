@@ -108,10 +108,10 @@ def test_detector_noise_does_not_pulse_or_bias_a_centred_target(mode, fps, sigma
     assert hi - lo <= 3.0 and mean == pytest.approx(MIN_W, abs=3.0)
 
 
-@pytest.mark.parametrize("mode", ["adaptive", "anchor"])
+@pytest.mark.parametrize("mode", ["adaptive"])
 def test_a_mid_fov_target_does_not_make_the_radius_pulse(mode):
     _, lo, hi = width_stats(mode, fs.still(370.0, 320.0), noise=("white", 1.5))
-    assert hi - lo <= 4.0                                  # baseline: Adaptive 4, Anchor 13
+    assert hi - lo <= 4.0                                  # baseline (before the noise-aware tracker): Adaptive 4
 
 
 # ── mode switching ────────────────────────────────────────────────────────────────────────────
@@ -143,8 +143,8 @@ def test_leaving_anchor_clears_its_state_and_the_crosshair_takes_the_centre_back
         af.update_anchor_fov(c, s, [b], 320.0, 320.0, fs.REGION, fs.T0 + i / 60.0)
         s.tracker.on_match(fs.T0 + i / 60.0, b, 0.9, same_target=i > 0)
         s.locked_box = b
-    assert c.afov_active and c.afov_diag is not None
+    assert c.afov_active
     c.fov_shrink_mode = "adaptive"
     af.clear_anchor_fov(c, s)
-    assert c.afov_active is False and c.afov_diag is None and af.fov_center(c) == fs.CROSS
+    assert c.afov_active is False and af.fov_center(c) == fs.CROSS
     assert not s.afov.initialised

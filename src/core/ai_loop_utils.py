@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from .anchor_fov import anchor_fov_active
 from .anchor_prediction import anchor_active
 from .config import EXTERNAL_CAPTURE_METHODS
-from .target_tracking import clamp01, edge_ratio as _edge_ratio, find_continuation, lost_timeout_s
+from .target_tracking import box_iou, clamp, clamp01, edge_ratio as _edge_ratio, find_continuation, lost_timeout_s
 
 if TYPE_CHECKING:
     from .config import Config
@@ -289,11 +289,11 @@ def _fov_tightness(mode: str, config: Config, state: LoopState, now: Optional[fl
     # The tracker's smoothed edge/speed/turn signals. With Anchor Prediction on,
     # they are nudged by what the predicted box says is about to happen
     # (core/anchor_prediction.py FovAdjuster); off, they are the raw values.
-    edge_r, speed_e, turn_e = tr.edge_ratio, tr.speed_ema, tr.turn_ema
+    edge_r, speed_e, turn_e = tr.edge_ratio, tr.speed_ema, tr.turn_w_ema
     if now is not None and anchor_active(config):
         fov_ref_a = max(1.0, float(getattr(config, 'fov_size', 0) or 1))
         adj = state.anchor_fov
-        adj.update(state.anchor_view, tr.edge_ratio, tr.speed_ema, tr.turn_ema, fov_ref_a,
+        adj.update(state.anchor_view, tr.edge_ratio, tr.speed_ema, tr.turn_w_ema, fov_ref_a,
                    float(getattr(config, 'anchor_fov_influence_adaptive', 0.5)),
                    float(getattr(config, 'anchor_fov_influence_dynamic', 0.5)), now)
         edge_r += adj.edge_adj                  # Adaptive influence (also the Dynamic Safeguards edge cap)
@@ -497,6 +497,134 @@ def filter_boxes_by_fov(
                 filtered_confidences.append(confidences[i])
 
     return filtered_boxes, filtered_confidences
+
+
+# --- Boundary hysteresis (Adaptive / Dynamic FOV only) -------------------------------------------
+# filter_boxes_by_fov() is a hard geometric test: a detection whose box edge sits within detector jitter
+# of the FOV boundary toggles in and out of the candidate list every few frames (~28 flips/s at 1.5 px
+# of jitter), whatever the radius does. A Schmitt trigger fixes that without enlarging the FOV: a box
+# that was inside is kept for up to BOUNDARY_BAND_HOLD_S while it is within a small margin outside the
+# boundary; a box that was never inside is never admitted by the margin.
+BOUNDARY_BAND_HOLD_S = 0.3      # longest a box may stay in the band without being inside again
+BOUNDARY_ENTRY_TTL_S = 0.5      # a remembered inclusion expires this long after the box was last inside
+BOUNDARY_MATCH_IOU = 0.3        # overlap with last frame's kept box that counts as 'the same detection'
+BOUNDARY_MARGIN_MIN_PX = 3.0
+BOUNDARY_MARGIN_MAX_PX = 10.0
+_BOUNDARY_MAX_ENTRIES = 32
+
+
+def boundary_hysteresis_active(config) -> bool:
+    """True only for FOV Mode Adaptive or Dynamic. Fixed, Off and Anchor never use the band, so they
+    run exactly the plain filter_boxes_by_fov() call."""
+    from .fov_mode import ADAPTIVE, DYNAMIC, mode_from_config
+    return mode_from_config(config) in (ADAPTIVE, DYNAMIC)
+
+
+def boundary_margin_px(pos_sigma: float, fov_w: float, fov_h: float) -> float:
+    """Width of the hysteresis band: four times the tracker's learned position noise plus 4 % of the
+    smaller FOV half-axis, clamped to 3..10 px. A Schmitt trigger only suppresses jitter when the band
+    is several sigma wide (measured: ~2 sigma still flickers at the outer edge; 4x the centre sigma
+    covers independent per-corner jitter too), and the cap keeps it from ever becoming a visible
+    enlargement of the FOV."""
+    sigma = pos_sigma if isinstance(pos_sigma, (int, float)) and math.isfinite(pos_sigma) else 0.0
+    half = 0.5 * min(float(fov_w), float(fov_h))
+    return clamp(4.0 * max(0.0, sigma) + 0.04 * half, BOUNDARY_MARGIN_MIN_PX, BOUNDARY_MARGIN_MAX_PX)
+
+
+def _box_in_fov(box, cx: float, cy: float, half_x: float, half_y: float, use_circle: bool) -> bool:
+    # The same test filter_boxes_by_fov() applies (rectangle overlap, or ellipse/box intersection).
+    x1, y1, x2, y2 = box
+    if use_circle:
+        return _ellipse_intersects_bbox(cx, cy, half_x, half_y, x1, y1, x2, y2)
+    return x1 < cx + half_x and x2 > cx - half_x and y1 < cy + half_y and y2 > cy - half_y
+
+
+def _take_match(entries, used, box) -> int:
+    """Index of the unused remembered box that overlaps ``box`` most (>= BOUNDARY_MATCH_IOU), else -1."""
+    best, best_iou = -1, BOUNDARY_MATCH_IOU
+    for k, (b, _t) in enumerate(entries):
+        if k in used:
+            continue
+        iou = box_iou(b, box)
+        if iou >= best_iou:
+            best, best_iou = k, iou
+    return best
+
+
+def filter_boxes_with_hysteresis(
+    boxes: List[List[float]],
+    confidences: List[float],
+    crosshair_x: float,
+    crosshair_y: float,
+    fov_size: float,
+    config,
+    fov_height: Optional[float],
+    state,
+    now: float,
+    margin_px: Optional[float] = None,
+) -> Tuple[List[List[float]], List[float]]:
+    """filter_boxes_by_fov() with a Schmitt-trigger boundary (Adaptive / Dynamic only).
+
+    Inner FOV = the unchanged test. A box outside it but inside the outer FOV (size + 2 x margin,
+    same rectangle/ellipse test) is kept only if it overlaps a box that was inside within the last
+    BOUNDARY_BAND_HOLD_S. Anything beyond the outer edge is dropped at once, and a box that was never
+    inside is never admitted by the band, so a newcomer needs to truly cross the real boundary.
+    ``state.fov_incl`` holds ``(box, last_inside_time)``; entries expire after BOUNDARY_ENTRY_TTL_S.
+    Output keeps the input order, like filter_boxes_by_fov()."""
+    prev = [e for e in getattr(state, 'fov_incl', ()) if now - e[1] <= BOUNDARY_ENTRY_TTL_S and now >= e[1]]
+    if not boxes:
+        state.fov_incl = prev
+        return [], []
+
+    use_circle = bool(getattr(config, 'fov_circle_filter_enabled', False))
+    if fov_height is None:
+        fov_height = int(getattr(config, 'fov_height', fov_size) or fov_size)
+    if margin_px is None:
+        tracker = getattr(state, 'tracker', None)
+        margin_px = boundary_margin_px(float(getattr(tracker, 'pos_sigma', 0.0) or 0.0), fov_size, fov_height)
+    half_x, half_y = fov_size / 2.0, fov_height / 2.0
+    cx, cy = float(crosshair_x), float(crosshair_y)
+
+    inner = [_box_in_fov(b, cx, cy, half_x, half_y, use_circle) for b in boxes]
+    used: set = set()
+    entries: list = []
+    keep = list(inner)
+
+    # 1) boxes truly inside refresh (or create) their entry
+    for i, b in enumerate(boxes):
+        if inner[i]:
+            k = _take_match(prev, used, b)
+            if k >= 0:
+                used.add(k)
+            entries.append((b, now))
+    # 2) boxes in the band survive only as continuations of a recent inclusion; a box beyond the outer
+    #    edge has really left, so its inclusion is forgotten (re-entry needs a true crossing of the inner
+    #    boundary, which is what makes every kept stretch contain at least one plain 'inside' frame and so
+    #    never flips more often than the plain filter)
+    outer_x, outer_y = half_x + margin_px, half_y + margin_px
+    for i, b in enumerate(boxes):
+        if inner[i]:
+            continue
+        k = _take_match(prev, used, b)
+        if not _box_in_fov(b, cx, cy, outer_x, outer_y, use_circle):
+            if k >= 0:
+                used.add(k)                              # consumed, not carried over: forgotten
+            continue
+        if k >= 0 and now - prev[k][1] <= BOUNDARY_BAND_HOLD_S:
+            used.add(k)
+            keep[i] = True
+            entries.append((b, prev[k][1]))             # moves with the box, keeps its last-inside time
+    # 3) remembered boxes nothing matched this frame (a missed detection) carry over until they expire
+    entries.extend(e for k, e in enumerate(prev) if k not in used)
+    state.fov_incl = entries[-_BOUNDARY_MAX_ENTRIES:]
+
+    out_boxes, out_confs = [], []
+    for i, b in enumerate(boxes):
+        if keep[i]:
+            out_boxes.append(b)
+            if i < len(confidences):
+                out_confs.append(confidences[i])
+    return out_boxes, out_confs
 
 
 def retention_fov_size(config: Config) -> Tuple[int, int]:
