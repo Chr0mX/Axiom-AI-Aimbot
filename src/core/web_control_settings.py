@@ -131,6 +131,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "fov_dynamic_safeguards": {"type": "bool"},
         # Smart Radius Control (core/fov_radius.py): shown in FOV: Radius for Adaptive/Dynamic
         "fov_smart_radius": {"type": "bool"},
+        "fov_radius_control": {"type": "choice", "choices": ["auto", "distance"]},
         "fov_max_size_pct": {"type": "float", "min": 10, "max": 100},
         "fov_adaptive_shrink_pct": {"type": "float", "min": 5, "max": 90},
         "fov_adaptive_expand_pct": {"type": "float", "min": 10, "max": 100},

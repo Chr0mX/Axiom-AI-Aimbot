@@ -6,7 +6,7 @@ import os
 import queue
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from .anchor_fov import fov_controller_active
+from .anchor_fov import DISTANCE_DEADBAND, distance_scale, fov_controller_active
 from .anchor_prediction import anchor_active
 from .config import EXTERNAL_CAPTURE_METHODS
 from .fov_radius import MAX_DT_S, slew as _slew, smart_active, smart_scale
@@ -327,6 +327,27 @@ def _smart_log(state) -> None:
                   d['uncertainty'], d['t_boundary'], d['state'], interval_s=2.0)
 
 
+def _distance_scale_target(config, state, crosshair, min_scale: float) -> Optional[float]:
+    """Radius Control = distance (Adaptive/Dynamic): the scale Anchor's rule gives for the locked
+    target's elliptical crosshair distance, normalised by the *configured* FOV (never the shrunk one,
+    so shrinking cannot feed back into it). ``None`` = distance unknown (no crosshair/centre/NaN): the
+    caller keeps the current scale."""
+    tr = state.tracker
+    if crosshair is None or tr.last_center is None:
+        return None
+    full_w = max(1.0, float(getattr(config, 'fov_size', 0) or 1))
+    full_h = max(1.0, float(getattr(config, 'fov_height', full_w) or full_w))
+    d = math.hypot((tr.last_center[0] - crosshair[0]) / (full_w * 0.5),
+                   (tr.last_center[1] - crosshair[1]) / (full_h * 0.5))
+    if not math.isfinite(d):
+        return None
+    if state.fov_dist is None or abs(d - state.fov_dist) >= DISTANCE_DEADBAND:   # detector-jitter filter
+        state.fov_dist = d
+    start = float(getattr(config, 'afov_shrink_start', 0.10))
+    end = float(getattr(config, 'afov_expand_end', 0.80))
+    return distance_scale(state.fov_dist, start, end, min_scale)
+
+
 def compute_effective_fov(config: Config, state: LoopState, current_time: float,
                           crosshair: Optional[Tuple[float, float]] = None) -> Tuple[int, int]:
     """FOV width/height actually in effect this frame, applying "Reduce FOV
@@ -366,6 +387,7 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
         state.fov_scale = 1.0
         state.fov_last_t = 0.0
         state.fov_lost_since = 0.0
+        state.fov_dist = None
         _smart_off(config, state)
         return full_size, full_height
 
@@ -392,7 +414,12 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
             state.fov_reduce_since = current_time
         state.fov_lost_since = 0.0
         mode = str(getattr(config, 'fov_shrink_mode', 'fixed'))
-        if smart_active(config):
+        if mode in ('adaptive', 'dynamic') and getattr(config, 'fov_radius_control', 'auto') == 'distance':
+            _smart_off(config, state)
+            target = _distance_scale_target(config, state, crosshair, min_scale)
+            if target is not None:
+                scale = _slew(scale, target, shrink_s, recovery_s, span, dt)
+        elif smart_active(config):
             scale = smart_scale(config, state, mode, current_time, dt, crosshair, scale)
             config.fov_diag = state.fov_rs.diag
             _smart_log(state)
@@ -405,6 +432,7 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
             scale = _slew(scale, target, shrink_s, recovery_s, span, dt)
     else:
         state.fov_reduce_since = 0.0
+        state.fov_dist = None
         state.fov_rs.release()
         if scale < 1.0:
             if state.fov_lost_since == 0.0:

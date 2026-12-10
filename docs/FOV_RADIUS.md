@@ -42,6 +42,15 @@ jump) and `cap = FOV Max Size`.
 `fov_radius_smoothing_ms` (150), `fov_dynamic_horizon_ms` (350). Everything else (dead-bands, margins, time constants) is
 a constant in `fov_radius.py`. The tuning cards are Advanced and only shown while the switch is on.
 
+## Radius Control (Adaptive / Dynamic)
+
+`fov_radius_control` (`aim.fov_reduce.radius_control`, aim-preset eligible), one choice for Adaptive and Dynamic:
+
+- **Automatic** (default): everything above, or the original radius code while Smart Radius Control is off. Bit-identical to before.
+- **Distance**: Anchor's rule. The radius follows the locked target's elliptical distance from the crosshair (normalised by the *configured* FOV, never the shrunk one) through a smoothstep between Shrink Start Distance (`afov_shrink_start`) and Full Expansion Distance (`afov_expand_end`), from Minimum Size up to the full FOV. Speed, direction and confidence play no part. Timing is the shared Min Size Duration (shrink) and Recovery Duration (recover) through the same `slew()`, a 0.02 dead-band filters detector jitter, and an unknown crosshair or distance leaves the radius where it is. Smart Radius Control and Dynamic Safeguards do not apply in this choice (their cards are hidden; the saved values are kept), and the Follow layer still never touches the radius.
+
+It is a separate field from Anchor FOV's own `afov_radius_mode`, so an Anchor config set to Fixed cannot freeze Adaptive/Dynamic. There is deliberately no Fixed choice here: it would equal FOV Mode = Fixed or Off.
+
 ## Move FOV With Target
 
 The stabiliser runs inside `compute_effective_fov()`, upstream of `update_anchor_fov(..., ext_size=)`. The Follow layer only
@@ -63,6 +72,6 @@ handed to the controller as is and never changed by either (tested with the swit
 
 ## Tests
 
-`tests/test_fov_radius.py` (time-series: stationary jitter, threshold straddling, inward / outward / rapid boundary
+`tests/test_fov_radius_control.py` (Radius Control: near/far/in-between, dead-band, FPS independence, durations, bad crosshair/clock, Smart Radius and Follow independence, config/schema) and `tests/test_fov_radius.py` (time-series: stationary jitter, threshold straddling, inward / outward / rapid boundary
 approach, box-size jump, flicker and occlusion, target switch, mode and switch toggling, 30/60/144 FPS and jittered
 timing, bad timestamps and tracker data, min/max, Follow compatibility, config/schema) and `tests/test_fov_follow.py`.

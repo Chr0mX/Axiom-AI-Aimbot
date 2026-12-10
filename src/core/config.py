@@ -129,6 +129,7 @@ _FIELD_MAP = {
     'fov_recovery_duration_ms':   'aim.fov_reduce.recovery_ms',
     'fov_dynamic_safeguards':     'aim.fov_reduce.dynamic_safeguards',
     'fov_smart_radius':           'aim.fov_reduce.smart_radius',
+    'fov_radius_control':         'aim.fov_reduce.radius_control',
     'fov_max_size_pct':           'aim.fov_reduce.max_size_pct',
     'fov_adaptive_shrink_pct':    'aim.fov_reduce.adaptive_shrink_pct',
     'fov_adaptive_expand_pct':    'aim.fov_reduce.adaptive_expand_pct',
@@ -575,6 +576,9 @@ class Config:
         # velocity, time to boundary within the horizon). On for a fresh install; load_config() keeps
         # it off for an existing config file that predates the key, so nobody's feel changes.
         self.fov_smart_radius: bool = True
+        # Adaptive/Dynamic Radius Control: 'auto' = the mode's own radius (original code or Smart Radius),
+        # 'distance' = Anchor's crosshair-distance radius (afov_shrink_start / afov_expand_end).
+        self.fov_radius_control: str = 'auto'
         self.fov_max_size_pct: float = 100.0       # largest radius while locked, % of the configured FOV
         self.fov_adaptive_shrink_pct: float = 25.0  # Adaptive: target closer than this -> fully shrunk
         self.fov_adaptive_expand_pct: float = 75.0  # Adaptive: target farther than this -> fully expanded
@@ -1697,6 +1701,8 @@ def _validate_tracking(config: Config) -> None:
     config.fov_min_size_duration = float(max(0.0, min(30.0, _finite(getattr(config, 'fov_min_size_duration', 1.0), 1.0))))
     config.fov_dynamic_safeguards = bool(getattr(config, 'fov_dynamic_safeguards', False))
     config.fov_smart_radius = bool(getattr(config, 'fov_smart_radius', False))
+    if getattr(config, 'fov_radius_control', 'auto') not in ('auto', 'distance'):
+        config.fov_radius_control = 'auto'
     config.fov_max_size_pct = float(max(config.fov_min_size_pct, min(100.0, _finite(
         getattr(config, 'fov_max_size_pct', 100.0), 100.0))))
     config.fov_adaptive_shrink_pct = float(max(5.0, min(90.0, _finite(

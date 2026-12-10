@@ -54,6 +54,8 @@ class LoopState:
     fov_scale: float = 1.0
     fov_last_t: float = 0.0
     fov_lost_since: float = 0.0
+    # Adaptive/Dynamic Radius Control = distance: last accepted crosshair distance (dead-band filter), None = none
+    fov_dist: Optional[float] = None
     retained_last_t: float = 0.0  # last time that stretch was evaluated (stale-gap detection)
     retained_since: float = 0.0   # start of the current track-only (outside control FOV) stretch; 0 = not retained
 
