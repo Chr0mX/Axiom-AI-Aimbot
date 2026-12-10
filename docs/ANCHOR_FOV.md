@@ -191,3 +191,88 @@ Dynamic and Off keep the FOV centred on the crosshair.
 Simulation (anchor mode, detection source, Follow Speed 12, 30/60/144 FPS): lag on a 200 px/s target 25-30 px → 1-3 px,
 RMS error on a reversal 31-36 px → 8-10 px, on a 0.7 Hz sweep 43-51 px → 10-14 px, jitter of a still target with 1.5 px
 detector noise unchanged (within 3 %), no overshoot after a stop. Numbers are from the test harness, not a real game.
+
+## Jitter and detector noise (core/signal_noise.py)
+
+### The four modes, side by side
+
+| Mode | Centre | Radius |
+|---|---|---|
+| Off | crosshair | constant |
+| Fixed | crosshair | slews to `fov_min_size_pct` once locked, back after release (a *fixed target size*; Off is the literally constant one) |
+| Adaptive | crosshair | boundary distance (`tracker.edge_ratio`) combined with confidence / stability / hit rate |
+| Dynamic | crosshair | speed (`tracker.speed_ema`), direction change (`tracker.turn_ema`) combined with confidence / stability / hit rate |
+| Anchor | `FovCentreController` (the only mode with a moving centre) | `AnchorFovController`: crosshair-distance rule on the target centre, or fixed |
+
+Adaptive and Dynamic read different signals (an edge-distance term against motion terms) and are pinned as distinct by
+`tests/test_fov_mode_behaviour.py`: a still target near the edge opens Adaptive (194 px) and not Dynamic (100 px); a fast
+swing through the middle opens Dynamic (117-150 px) and not Adaptive (100 px).
+
+### What jitters, measured
+
+`tests/fov_sim.py` drives the real code in the real call order (the FOV step runs *before* the tracker update); numbers
+below are for a still target and detector noise sigma 1.5 px (`python tools/bench_fov_modes.py`):
+
+| Source | Effect before | Cause |
+|---|---|---|
+| Anchor radius | FOV width swung 10-17 px | the distance rule read the raw box centre; its 2 % dead-band (2 px) is below 1 sigma and the smoothstep slope turns 1 px into ~4 px of width |
+| Anchor centre, white noise | 0.40 px std, 0.09 px/frame (60 FPS) | two cascaded low-passes already attenuate white noise ~4x |
+| Anchor centre, correlated wander (AR(1), rho 0.9) | 1.16 px std | wander is slower than the low-passes can reject without adding lag |
+| Anchor, tracker source | width 17 px, step 0.145 px/frame | the source extrapolated one frame of the last raw step (`2*x[n-1] - x[n-2]`, noise x2.2) |
+| Anchor + Smart Centre Tracking | step 0.18 px/frame (2x the default) | one adaptive stage instead of two poles |
+| Dynamic radius | width 100 -> up to 150 px on a **still** target, depending on the FPS | `speed_ema` / `turn_ema` came from per-frame finite differences: a still box read 107 px/s at 60 FPS and 258 px/s at 144 FPS (noise / dt), and random directions |
+| Adaptive radius | 4 px pulse mid-FOV | the raw `edge_ratio` EMA (slope 2.2 per unit) |
+
+Not sources (measured and rejected): irregular frame intervals (every filter uses the real `dt`), confidence fluctuation
+(sigma 0.05 vs 0.2 gives the same centre to 0.5 px), the Smart Centre Tracking lead on white noise.
+
+### The fix: one primitive, three places
+
+`NoiseGate` (a robust noise-scale estimate learned only while still; an adaptive soft dead-zone that holds deviations
+inside ~0.8 sigma; STILL/MOVING hysteresis; measurement passes through untouched while MOVING; continuous blend back) is
+used by
+
+1. the **Anchor centre** (`FovCentreController.advance`): the resolved anchor goes through it before the existing input
+   low-pass / follow (unchanged); re-seeded on a new lock id and after the anchor was gone 0.5 s;
+2. the **Anchor radius** (`AnchorFovController._step_distance_radius`): the distance uses a second gate on the target centre;
+3. the **tracker** (`TargetTracker.on_match`): `speed_ema` is a windowed (100 ms) displacement minus the gate's noise floor,
+   `turn_ema` is the last window's direction against the smoothed velocity (only clear of the noise), and `edge_ratio` goes
+   through a scalar gate. These feed Dynamic and Adaptive (and the Anchor Prediction FOV influence).
+
+Smart Centre Tracking also gets a noise-aware velocity dead-zone (`velocity_noise_floor`, grows with the frame rate), a
+STILL gate on the tracker velocity and a rise limit on the lead (`LEAD_RISE_PX_S`; a cut on stop / reversal / switch stays
+immediate). No settings were added or removed.
+
+### Result (before = 1f774e0, after = this change; same traces, `tools/bench_fov_modes.py --compare`)
+
+| Scenario (60 FPS unless noted) | Fixed | Adaptive | Dynamic | Anchor |
+|---|---|---|---|---|
+| Still, white noise, mid-FOV: width range px | 0 -> 0 | 4 -> 2 | 19 -> 0 | 13 -> 0 |
+| Still, white noise, centre std / step per frame px | 0 | 0 | 0 | 0.40 / 0.09 -> 0.18 / 0.02 |
+| Still, AR(1) wander: centre std px | 0 | 0 | 0 | 1.16 -> 0.69 |
+| Still, centred, 144 FPS, sigma 1: mean width px | 100 | 100 | **150 -> 100** | 100 |
+| Dynamic: still centred target, sigma 1-3 px, 30/60/144 FPS: width | 100 | 100 | up to 165 -> **100 at every rate** | - |
+| Sustained 250 px/s: steady lag px | - | - | - | 39.9 -> 39.9 (smart 17.1 -> 16.9) |
+| Reversal at 250 px/s: latency s / peak error px | - | - | - | 0.13 / 35.8 -> same (smart 0.03 / 16.4 -> 16.3) |
+| Target switch 170 px: settle s | - | - | - | 0.40 -> 0.40 (smart 0.25 -> 0.25) |
+| 0.8 Hz x 60 px sweep: mean width px | 100 | 133 -> 133 | 172 -> 136 | 149 -> 149 |
+
+Fixed is bit-identical (its golden digests did not change). Genuine motion is unchanged because the gate passes MOVING
+measurements through.
+
+### Limits and trade-offs
+
+* **Slow motion from rest** is held for a moment: worst extra lag 4.8 px at 10 px/s (was 1.9), 3.9 at 20, 8.3 at 50
+  (was 7.5), none above ~120 px/s. The gate can only hide deviations inside the noise (about 1.5 sigma persistently).
+* **Slow wander and box flipping** (a persistent +-3 px jump that lasts ~0.2 s) look like slow motion, so they are passed
+  through, i.e. no better than before (AR(1): 1.16 -> 0.69 px; bimodal flipping: unchanged at 2.06 px). A detector that
+  jitters like that needs a better model or a steadier capture, not a filter.
+* **Dynamic opens less for moderately fast targets than it used to**: it no longer counts detector noise as speed (the old
+  value overstated it by ~160 px/s at 60 FPS and ~380 px/s at 144 FPS). The documented rule is unchanged (a target moving
+  1.5 FOV widths per second reads as rapid); a 300 px/s sweep now gives a mean width of 136 px instead of 172.
+  Direction changes register about half as strongly (peak `turn_ema` 0.2-0.36 instead of 0.4-0.5) and the same at every
+  frame rate. Anchor Prediction's FOV influence on Dynamic oscillates under extreme (+-25 px) flicker, which the old noisy
+  speed used to mask by keeping Dynamic fully open.
+* Verified on synthetic traces only; no real-game recording was available. `AXIOM_FOV_LOG=1` logs one line per second
+  (raw / conditioned anchor, noise scale, state, velocity, lead, centre, radius) and `config.afov_diag` carries the same
+  numbers for a debugger; `python tools/bench_fov_modes.py --trace out.csv` writes a plottable synthetic trace.

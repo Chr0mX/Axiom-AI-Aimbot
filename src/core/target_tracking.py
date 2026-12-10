@@ -30,6 +30,8 @@ import math
 from enum import Enum
 from typing import List, Optional, Sequence, Tuple
 
+from .signal_noise import NoiseGate
+
 
 class TrackState(str, Enum):
     SEARCHING = "searching"
@@ -48,12 +50,25 @@ _MAX_EMA_DT_S = 0.5
 _MAX_EXTRAPOLATE_S = 0.5
 # Speeds below this (px/s) give no meaningful direction for the turn signal.
 _MIN_TURN_SPEED = 30.0
+# Speed and direction of the tracked box are measured over this window (s), not frame to frame: per-frame
+# finite differences of a jittery box grow as 1/dt (a still target read 100-250 px/s and random directions),
+# so Dynamic FOV tightness depended on the frame rate. A window keeps the noise at sqrt(2) * sigma / W whatever
+# the frame rate, and the noise floor estimated by the centre's NoiseGate (``pos_sigma``) is subtracted, so a
+# still box reads ~0 while real motion (and its reversals) are not held back by the gate's hold state.
+_SPEED_WINDOW_S = 0.10
+_MIN_TURN_SPEED_W = 30.0
+# Speed that detector noise sigma alone puts into a windowed speed: E|2-D Gaussian| * sqrt(2) * sigma / W.
+_NOISE_SPEED_K = 1.7725 / _SPEED_WINDOW_S
+# A direction change only counts above this many times that noise speed (a +-3 px box flip is not a zig-zag).
+_TURN_NOISE_MARGIN = 1.5
+_RING_N = 96            # samples kept for the window (>= 2 windows at 480 FPS)
 
 # EMA time constants (seconds).
 _TAU_CONF = 0.30
 _TAU_HIT = 0.40
 _TAU_STAB = 0.40
 _TAU_SPEED = 0.25
+SPEED_TAU_S = _TAU_SPEED      # public: the time constant of the tracker's speed EMA (noise-floor maths elsewhere)
 _TAU_TURN = 0.30
 _TAU_EDGE = 0.12
 
@@ -109,6 +124,13 @@ class TargetTracker:
         # it (e.g. anchor prediction history) can never leak between targets.
         self._lock_seq = 0
         self.lock_id = 0
+        # Detector-noise conditioning (core/signal_noise.py): the box centre feeds speed/direction, the edge ratio
+        # feeds Adaptive. Preallocated; reset with the lock.
+        self._cgate = NoiseGate(2)
+        self._egate = NoiseGate(1, sigma_init=0.02, sigma_min=0.004, sigma_max=0.15, big_min=0.06)
+        self._rt = [0.0] * _RING_N
+        self._rx = [0.0] * _RING_N
+        self._ry = [0.0] * _RING_N
         self.reset()
 
     # ── lifecycle ────────────────────────────────────────────────────────
@@ -134,11 +156,53 @@ class TargetTracker:
         self.locked_class: Optional[int] = None   # class id of the locked target, when the model reports one
         self.inst_vx: float = 0.0   # un-smoothed velocity of the last frame-to-frame step (px/s)
         self.inst_vy: float = 0.0
+        self._cgate.reset()
+        self._egate.reset()
+        self._rn = 0      # samples in the window ring (newest at index (_rh - 1) % _RING_N)
+        self._rh = 0
 
     def _set_state(self, state: TrackState, now: float) -> None:
         if state is not self.state:
             self.state = state
             self.state_since = now
+
+    @property
+    def pos_sigma(self) -> float:
+        """Estimated detector noise on the box centre (px)."""
+        return self._cgate.sigma
+
+    def _push(self, t: float, x: float, y: float) -> None:
+        i = self._rh
+        self._rt[i], self._rx[i], self._ry[i] = t, x, y
+        self._rh = (i + 1) % _RING_N
+        if self._rn < _RING_N:
+            self._rn += 1
+
+    def _window_velocity(self, back_s: float):
+        """Velocity (px/s) of the box centre over one ``_SPEED_WINDOW_S`` window ending ``back_s`` seconds
+        before the newest sample (``(vx, vy)``), or None while the history is too short for it."""
+        n = self._rn
+        if n < 2:
+            return None
+        newest = (self._rh - 1) % _RING_N
+        t_new = self._rt[newest]
+        t_end = t_new - back_s
+
+        def index_at(t_target: float):
+            """Newest sample at or before ``t_target`` (None if the ring does not reach back that far)."""
+            for k in range(n):
+                j = (newest - k) % _RING_N
+                if self._rt[j] <= t_target + 1e-9:
+                    return j
+            return None
+        j1 = index_at(t_end)
+        j0 = index_at(t_end - _SPEED_WINDOW_S)
+        if j1 is None or j0 is None:
+            return None
+        span = self._rt[j1] - self._rt[j0]
+        if span < 0.6 * _SPEED_WINDOW_S:
+            return None
+        return (self._rx[j1] - self._rx[j0]) / span, (self._ry[j1] - self._ry[j0]) / span
 
     def _dt(self, now: float) -> float:
         return max(0.0, now - self.last_update_t) if self.last_update_t > 0.0 else 0.0
@@ -176,6 +240,12 @@ class TargetTracker:
             self.inst_vx = self.inst_vy = 0.0
             self.edge_ratio = float(edge_ratio)
             self.locked_class = None
+            self._cgate.reset()
+            self._egate.reset()
+            self._rn = self._rh = 0
+            self._cgate.update(cx, cy, 0.0)
+            self._egate.update(float(edge_ratio), 0.0, 0.0)
+            self._push(now, cx, cy)
             self._set_state(TrackState.ACQUIRED, now)
         else:
             prev_box = self.last_box
@@ -183,15 +253,30 @@ class TargetTracker:
             self.conf_ema = _ema(self.conf_ema, float(conf), dt, _TAU_CONF)
             self.hit_ema = _ema(self.hit_ema, 1.0, dt, _TAU_HIT)
             self.stab_ema = _ema(self.stab_ema, iou, dt, _TAU_STAB)
-            self.edge_ratio = _ema(self.edge_ratio, float(edge_ratio), dt, _TAU_EDGE)
+            self._egate.update(float(edge_ratio), 0.0, dt)
+            self.edge_ratio = _ema(self.edge_ratio, self._egate.x, dt, _TAU_EDGE)
+            if was_lost:
+                self._rn = self._rh = 0               # the window would span the gap: start it again
+            self._cgate.update(cx, cy, dt)          # only for its noise scale (pos_sigma); speed uses the raw window
+            self._push(now, cx, cy)
             if dt > 1e-3 and self.last_center is not None and not was_lost:
                 nvx = (cx - self.last_center[0]) / dt
                 nvy = (cy - self.last_center[1]) / dt
                 self.inst_vx, self.inst_vy = nvx, nvy
-                speed = math.hypot(nvx, nvy)
+                # Speed and direction change come from the windowed centre minus the noise floor (see _SPEED_WINDOW_S).
+                w1 = self._window_velocity(0.0)
+                speed_w = math.hypot(w1[0], w1[1]) if w1 is not None else 0.0
+                noise_v = _NOISE_SPEED_K * self._cgate.sigma
+                # The floor is subtracted in full from speeds at/below it (a still box reads 0) and fades out above
+                # ~4x it, so real motion is not read low.
+                fade = 1.0 - max(0.0, speed_w - noise_v) / (3.0 * noise_v) if noise_v > 0.0 else 0.0
+                speed = max(0.0, speed_w - noise_v * max(0.0, min(1.0, fade)))
+                # Direction change: the last window's direction against the smoothed velocity (as before, but the
+                # un-smoothed per-frame step is replaced by the window), only where both are clear of the noise.
+                turn_min = max(_MIN_TURN_SPEED_W, _TURN_NOISE_MARGIN * noise_v)
                 old_speed = math.hypot(self.vx, self.vy)
-                if speed > _MIN_TURN_SPEED and old_speed > _MIN_TURN_SPEED:
-                    cos = (nvx * self.vx + nvy * self.vy) / (speed * old_speed)
+                if w1 is not None and speed_w > turn_min and old_speed > turn_min:
+                    cos = (w1[0] * self.vx + w1[1] * self.vy) / (speed_w * old_speed)
                     turn = (1.0 - max(-1.0, min(1.0, cos))) * 0.5
                     self.turn_ema = _ema(self.turn_ema, turn, dt, _TAU_TURN)
                 else:
