@@ -51,6 +51,9 @@ _AFOV_CARDS = (
     ("afovFollowCard", "afovMoveGroup", "slider", "afov_follow_speed", "afov_follow_speed", "Follow Speed",
      "How quickly the FOV centre closes in on the anchor (per second). Higher = tighter, lower = floatier.",
      (1, 100, "/s", 1)),
+    # Smart Centre Tracking (core/fov_centre.py): the centre only, never the radius.
+    ("afovSmartTrackCard", "afovMoveGroup", "switch", "afov_smart_tracking", "afov_smart_tracking", "Smart Centre Tracking",
+     "A steadier, lower-lag FOV centre: one adaptive follow stage (calmer on a still or unreliable target, quicker on a fast one) and a small bounded lead from the tracker's velocity that fades on stops, reversals, target switches and reacquisition. Never changes the FOV size. Off = the original centre movement.", None),
     ("afovRadiusModeCard", "afovRadiusGroup", "combo", "afov_radius_mode", "afov_radius_mode", "Radius Control",
      "Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: always the FOV Width.",
      (("distance", "afov_radius_distance", "Distance Adaptive"), ("fixed", "afov_radius_fixed", "Fixed"))),

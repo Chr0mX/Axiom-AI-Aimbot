@@ -56,6 +56,11 @@ fresh: `mode, radius, distance, radial_velocity, t_boundary, urgency, confidence
 (hold/shrink/expand/grace), floor, cap`. `AXIOM_FOV_LOG=1` logs one throttled line every 2 s. No per-frame allocation or
 logging otherwise.
 
+## Centre vs radius
+
+The Follow layer and Smart Centre Tracking (`core/fov_centre.py`) only move the FOV *centre*; the radius computed here is
+handed to the controller as is and never changed by either (tested with the switch on and off).
+
 ## Tests
 
 `tests/test_fov_radius.py` (time-series: stationary jitter, threshold straddling, inward / outward / rapid boundary

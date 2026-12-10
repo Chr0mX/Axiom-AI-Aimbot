@@ -204,6 +204,7 @@ _FIELD_MAP = {
     'afov_offset_x':              'aim.fov_anchor.offset_x',
     'afov_offset_y':              'aim.fov_anchor.offset_y',
     'afov_follow_speed':          'aim.fov_anchor.follow_speed',
+    'afov_smart_tracking':        'aim.fov_anchor.smart_tracking',
     'afov_lost_behavior':         'aim.fov_anchor.lost.behavior',
     'afov_search_radius_pct':     'aim.fov_anchor.lost.search_radius_pct',
     'afov_radius_mode':           'aim.fov_anchor.radius.mode',
@@ -594,6 +595,7 @@ class Config:
         self.afov_offset_x: int = 0              # px added to the anchor point (manual source: from the crosshair)
         self.afov_offset_y: int = 0
         self.afov_follow_speed: float = 12.0     # 1/s approach rate (higher = tighter)
+        self.afov_smart_tracking: bool = False   # Smart Centre Tracking (core/fov_centre.py): bounded tracker lead + one adaptive follow stage
         self.afov_lost_behavior: str = 'hold'    # 'hold' / 'return' / 'search'
         self.afov_search_radius_pct: int = 150   # Search: how far the FOV grows, as a % of its own size
         self.afov_radius_mode: str = 'distance'  # 'distance' (crosshair-distance adaptive) / 'fixed'
@@ -1662,6 +1664,7 @@ def _validate_anchor_fov(config: Config) -> None:
     num('afov_offset_x', 0, -1000, 1000, int)
     num('afov_offset_y', 0, -1000, 1000, int)
     num('afov_follow_speed', 12.0, 0.5, 100.0)
+    config.afov_smart_tracking = bool(getattr(config, 'afov_smart_tracking', False))
     num('afov_search_radius_pct', 150, 100, 400, int)
     num('afov_shrink_start', 0.10, 0.0, 2.0)
     num('afov_expand_end', 0.80, 0.05, 2.0)

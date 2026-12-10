@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=37">
+  <link rel="stylesheet" href="styles.css?v=38">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -717,6 +717,18 @@
               <div class="field-control">
                 <input type="number" id="inf-afov_follow_speed" data-key="afov_follow_speed" data-type="number" min="1" max="100" step="0.5">
                 <span class="field-slider-value">/s</span>
+              </div>
+            </div>
+            <div class="field-card" id="inf-afov-smarttrack-card">
+              <div class="field-info">
+                <div class="field-title">Smart Centre Tracking</div>
+                <div class="field-desc">A steadier, lower-lag FOV centre: one adaptive follow stage (calmer on a still or unreliable target, quicker on a fast one) and a small bounded lead from the tracker's velocity that fades on stops, reversals, target switches and reacquisition. Never changes the FOV size. Off = the original centre movement.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="inf-afov_smart_tracking" data-key="afov_smart_tracking" data-type="bool">
+                  <span class="slider"></span>
+                </label>
               </div>
             </div>
           </div>
@@ -3007,6 +3019,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=37"></script>
+  <script src="app.js?v=38"></script>
 </body>
 </html>

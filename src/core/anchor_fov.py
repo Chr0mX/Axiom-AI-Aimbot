@@ -39,7 +39,7 @@ from typing import Optional
 
 from .fov_centre import (  # noqa: F401  (re-exported: the centre code lives in fov_centre.py)
     LOST_DELAY_S, LOST_MODES, MAX_SPEED_PX_S, PH_FOLLOW, PH_GRACE, PH_HOLD, PH_RETURN, PH_SEARCH,
-    PHASE_NAMES, POSITIONS, SMOOTHING, SOURCES, AnchorSample, FovCentreController, FovCentreParams,
+    LEAD_CAP_FRAC, PHASE_NAMES, POSITIONS, SMOOTHING, SOURCES, AnchorSample, FovCentreController, FovCentreParams,
     _finite, _MAX_DT_S, _MIN_IOU, _num, _priority_key, _SMOOTH_MAX_S, _SWITCH_ADVANTAGE, anchor_point,
     resolve_closest_anchor, resolve_detection_anchor, resolve_manual_anchor, resolve_tracker_anchor)
 from .target_tracking import clamp
@@ -274,6 +274,8 @@ def update_anchor_fov(config, state, boxes, cross_x: float, cross_y: float,
         fcx, fcy, hw = float(cross_x), float(cross_y), (ext_r if ext_r is not None else p.radius)
         hh = hw * p.aspect
 
+    if p.smart:
+        ctrl.lead_cap_px = LEAD_CAP_FRAC * hw      # the lead can never push the FOV off its target
     ctrl.resolve(state, boxes, confidences, float(cross_x), float(cross_y), fcx, fcy, hw, hh, now)
 
     if region:

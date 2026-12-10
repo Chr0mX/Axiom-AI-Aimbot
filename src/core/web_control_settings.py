@@ -122,6 +122,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "afov_offset_x": {"type": "int", "min": -1000, "max": 1000},
         "afov_offset_y": {"type": "int", "min": -1000, "max": 1000},
         "afov_follow_speed": {"type": "float", "min": 1, "max": 100},
+        "afov_smart_tracking": {"type": "bool"},
         "afov_lost_behavior": {"type": "choice", "choices": ["hold", "return", "search"]},
         "afov_search_radius_pct": {"type": "int", "min": 100, "max": 400},
         "afov_radius_mode": {"type": "choice", "choices": ["distance", "fixed"]},
