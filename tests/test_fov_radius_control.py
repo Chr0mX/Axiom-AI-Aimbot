@@ -215,6 +215,45 @@ def test_fixed_and_off_ignore_the_setting():
         assert a.log == b.log
 
 
+# ── Radius Control = fixed ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize("mode", ["adaptive", "dynamic"])
+@pytest.mark.parametrize("x", [322.0, 365.0, 415.0])
+def test_fixed_never_shrinks_wherever_the_target_is(mode, x):
+    sim = run(make_cfg(mode, fov_radius_control="fixed"), lambda el: (x, 320.0), 3.0)
+    assert all(v == 1.0 for _t, v in sim.log)
+    assert sim.eff == (200.0, 200.0)
+
+
+@pytest.mark.parametrize("mode", ["adaptive", "dynamic"])
+def test_fixed_ignores_smart_radius_and_publishes_no_diagnostics(mode):
+    c = make_cfg(mode, fov_radius_control="fixed", fov_smart_radius=True, fov_diag=None)
+    sim = run(c, lambda el: (322.0, 320.0), 2.0)
+    assert not sim.s.fov_rs.active and c.fov_diag is None
+    assert sim.eff[0] == 200.0
+
+
+def test_switching_to_fixed_mid_lock_eases_back_at_the_recovery_speed():
+    c = make_cfg("adaptive", fov_radius_control="distance", fov_recovery_duration_ms=400)
+    sim = Sim(c)
+    for i in range(240):
+        sim.frame(T0 + i / 60, (322.0, 320.0))
+    assert sim.eff[0] == pytest.approx(100, abs=2)
+    c.fov_radius_control = "fixed"
+    start = sim.log[-1][0]
+    for i in range(1, 61):
+        sim.frame(T0 + start + i / 60, (322.0, 320.0))
+    assert at(sim, start + 0.2) < 0.5 + 0.5 / 0.4 * 0.2 + 0.05       # no faster than the shared recovery
+    assert sim.eff[0] == pytest.approx(200, abs=1)
+    assert sim.s.fov_dist is None
+
+
+def test_fixed_is_only_for_adaptive_and_dynamic():
+    a = run(make_cfg("fixed", fov_radius_control="fixed"), lambda el: (322.0, 320.0), 2.0)
+    b = run(make_cfg("fixed", fov_radius_control="auto"), lambda el: (322.0, 320.0), 2.0)
+    assert a.log == b.log and a.eff[0] < 200                   # FOV Mode Fixed still shrinks
+
+
 # ── config / schema ──────────────────────────────────────────────────────────
 
 def _real_config():
@@ -245,19 +284,22 @@ def test_field_is_persisted_preset_eligible_and_defaults_to_auto():
 def test_validator_rejects_unknown_values():
     c = _real_config()
     from core.config import validate_config
-    c.fov_radius_control = "fixed"
+    c.fov_radius_control = "bogus"
     validate_config(c)
     assert c.fov_radius_control == "auto"
-    c.fov_radius_control = "distance"
-    validate_config(c)
-    assert c.fov_radius_control == "distance"
+    for ok in ("distance", "fixed"):
+        c.fov_radius_control = ok
+        validate_config(c)
+        assert c.fov_radius_control == ok
 
 
-def test_web_schema_accepts_only_the_two_choices():
+def test_web_schema_accepts_only_the_three_choices():
     from core import web_control_settings as ws
     c = _real_config()
     assert ws.get_tab_settings(c, "inference")["fov_radius_control"] == "auto"
     assert ws.apply_tab_settings(c, "inference", {"fov_radius_control": "distance"})["ok"]
     assert c.fov_radius_control == "distance"
-    assert not ws.apply_tab_settings(c, "inference", {"fov_radius_control": "fixed"})["ok"]
-    assert c.fov_radius_control == "distance"
+    assert ws.apply_tab_settings(c, "inference", {"fov_radius_control": "fixed"})["ok"]
+    assert c.fov_radius_control == "fixed"
+    assert not ws.apply_tab_settings(c, "inference", {"fov_radius_control": "bogus"})["ok"]
+    assert c.fov_radius_control == "fixed"

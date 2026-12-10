@@ -752,12 +752,13 @@
             <div class="field-card hidden" id="inf-fov-radiuscontrol-card">
               <div class="field-info">
                 <div class="field-title">Radius Control</div>
-                <div class="field-desc">Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed).</div>
+                <div class="field-desc">Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: never shrinks, always the FOV Width.</div>
               </div>
               <div class="field-control">
                 <select id="inf-fov_radius_control" data-key="fov_radius_control" data-type="choice">
                   <option value="auto">Automatic</option>
                   <option value="distance">Distance Adaptive</option>
+                  <option value="fixed">Fixed</option>
                 </select>
               </div>
             </div>

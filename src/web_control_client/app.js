@@ -869,24 +869,25 @@
     show("inf-afov-radiusmode-card", anchor);
     // Adaptive/Dynamic Radius Control: Distance reuses Anchor's distance rule (no Smart Radius Control).
     var ad = mode === "adaptive" || mode === "dynamic";
-    var adDist = ad && val("fov_radius_control", "auto") === "distance";
+    var rcv = ad ? val("fov_radius_control", "auto") : "auto";
+    var adDist = rcv === "distance", adFixed = rcv === "fixed";
     show("inf-fov-radiuscontrol-card", ad);
     show("inf-afov-shrinkstart-card", (anchor && dist) || adDist);
     show("inf-afov-expandend-card", (anchor && dist) || adDist);
     // Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)
-    var reuse = shrink || (anchor && dist);
+    var reuse = (shrink && !adFixed) || (anchor && dist);
     show("inf-fov-min-size-card", reuse);
     show("inf-fov-min-duration-card", reuse);
     show("inf-fov-recovery-card", reuse);
     // Smart Radius Control (core/fov_radius.py): the switch for Adaptive/Dynamic in Automatic, its tuning only while on.
-    var auto = ad && !adDist;
+    var auto = ad && rcv === "auto";
     var smart = auto && !!val("fov_smart_radius", false);
     show("inf-fov-smart-card", auto);
     show("inf-fov-maxsize-card", smart);
     show("inf-fov-smooth-card", smart);
     show("inf-fov-adaptshrink-card", smart && mode === "adaptive");
     show("inf-fov-adaptexpand-card", smart && mode === "adaptive");
-    show("inf-fov-dynsafe-card", mode === "dynamic" && !adDist);
+    show("inf-fov-dynsafe-card", mode === "dynamic" && auto);
     show("inf-fov-horizon-card", smart && mode === "dynamic");
   }
 

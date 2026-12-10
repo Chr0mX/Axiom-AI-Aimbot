@@ -59,8 +59,9 @@ _AFOV_CARDS = (
      (("distance", "afov_radius_distance", "Distance Adaptive"), ("fixed", "afov_radius_fixed", "Fixed"))),
     # Adaptive / Dynamic only (core/ai_loop_utils.py): Automatic = their own radius logic, Distance = Anchor's rule.
     ("afovRadiusControlCard", "afovRadiusGroup", "combo", "fov_radius_control", "fov_radius_control", "Radius Control",
-     "Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed).",
-     (("auto", "fov_radius_control_auto", "Automatic"), ("distance", "fov_radius_control_distance", "Distance Adaptive"))),
+     "Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: never shrinks, always the FOV Width.",
+     (("auto", "fov_radius_control_auto", "Automatic"), ("distance", "fov_radius_control_distance", "Distance Adaptive"),
+      ("fixed", "fov_radius_control_fixed", "Fixed"))),
     ("afovShrinkStartCard", "afovRadiusGroup", "slider", "afov_shrink_start", "afov_shrink_start", "Shrink Start Distance",
      "Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.", (0, 200, "%", 100)),
     ("afovExpandEndCard", "afovRadiusGroup", "slider", "afov_expand_end", "afov_expand_end", "Full Expansion Distance",
@@ -582,21 +583,25 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         dist = str(getattr(self._config, 'afov_radius_mode', 'distance')) == 'distance'
         search = str(getattr(self._config, 'afov_lost_behavior', 'hold')) == 'search'
         adaptive_dynamic = mode in (_fov_mode.ADAPTIVE, _fov_mode.DYNAMIC)
-        # Adaptive/Dynamic Radius Control: Distance reuses Anchor's distance rule (no Smart Radius Control).
-        ad_dist = adaptive_dynamic and str(getattr(self._config, 'fov_radius_control', 'auto')) == 'distance'
+        # Adaptive/Dynamic Radius Control: Distance Adaptive reuses Anchor's distance rule, Fixed never
+        # shrinks; both replace Smart Radius Control and its tuning (Automatic only).
+        rc = str(getattr(self._config, 'fov_radius_control', 'auto')) if adaptive_dynamic else 'auto'
+        ad_dist = rc == 'distance'
+        ad_fixed = rc == 'fixed'
         self.afovSearchRadiusCard.setVisible(ctl and search)
         self.afovRadiusModeCard.setVisible(anchor)
         self.afovRadiusControlCard.setVisible(adaptive_dynamic)
         self.afovShrinkStartCard.setVisible((anchor and dist) or ad_dist)
         self.afovExpandEndCard.setVisible((anchor and dist) or ad_dist)
-        # Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)
-        reuse = shrink or (anchor and dist)
+        # Distance Adaptive reuses the shared shrink settings (minimum size and the two durations);
+        # Fixed has no shrinking, so none of them applies.
+        reuse = (shrink and not ad_fixed) or (anchor and dist)
         self.fovMinSizeCard.setVisible(reuse)
         self.fovMinSizeDurationCard.setVisible(reuse)
         self.fovRecoveryCard.setVisible(reuse)
-        # Smart Radius Control: the switch for Adaptive/Dynamic in Automatic, its tuning only while it is on
+        # Smart Radius Control: the switch for Adaptive/Dynamic in Automatic, its tuning only while on
         # (Shrink/Expand Zone are Adaptive's distance thresholds, the Boundary Reaction Time is Dynamic's).
-        auto = adaptive_dynamic and not ad_dist
+        auto = adaptive_dynamic and rc == 'auto'
         smart = auto and bool(getattr(self._config, 'fov_smart_radius', False))
         self.afovSmartCard.setVisible(auto)
         self.afovMaxSizeCard.setVisible(smart)
@@ -604,7 +609,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.afovAdaptShrinkCard.setVisible(smart and mode == _fov_mode.ADAPTIVE)
         self.afovAdaptExpandCard.setVisible(smart and mode == _fov_mode.ADAPTIVE)
         self.afovHorizonCard.setVisible(smart and mode == _fov_mode.DYNAMIC)
-        self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC and not ad_dist)
+        self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC and auto)
 
     def _onFovMoveTargetChanged(self, checked):
         self._setCfg('fov_follow_enabled', bool(checked))

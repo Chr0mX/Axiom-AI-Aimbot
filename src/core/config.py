@@ -577,7 +577,8 @@ class Config:
         # it off for an existing config file that predates the key, so nobody's feel changes.
         self.fov_smart_radius: bool = True
         # Adaptive/Dynamic Radius Control: 'auto' = the mode's own radius (original code or Smart Radius),
-        # 'distance' = Anchor's crosshair-distance radius (afov_shrink_start / afov_expand_end).
+        # 'distance' = Anchor's crosshair-distance radius (afov_shrink_start / afov_expand_end),
+        # 'fixed' = never shrinks (the full FOV; useful with Move FOV With Target).
         self.fov_radius_control: str = 'auto'
         self.fov_max_size_pct: float = 100.0       # largest radius while locked, % of the configured FOV
         self.fov_adaptive_shrink_pct: float = 25.0  # Adaptive: target closer than this -> fully shrunk
@@ -1701,7 +1702,7 @@ def _validate_tracking(config: Config) -> None:
     config.fov_min_size_duration = float(max(0.0, min(30.0, _finite(getattr(config, 'fov_min_size_duration', 1.0), 1.0))))
     config.fov_dynamic_safeguards = bool(getattr(config, 'fov_dynamic_safeguards', False))
     config.fov_smart_radius = bool(getattr(config, 'fov_smart_radius', False))
-    if getattr(config, 'fov_radius_control', 'auto') not in ('auto', 'distance'):
+    if getattr(config, 'fov_radius_control', 'auto') not in ('auto', 'distance', 'fixed'):
         config.fov_radius_control = 'auto'
     config.fov_max_size_pct = float(max(config.fov_min_size_pct, min(100.0, _finite(
         getattr(config, 'fov_max_size_pct', 100.0), 100.0))))

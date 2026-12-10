@@ -414,7 +414,14 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float,
             state.fov_reduce_since = current_time
         state.fov_lost_since = 0.0
         mode = str(getattr(config, 'fov_shrink_mode', 'fixed'))
-        if mode in ('adaptive', 'dynamic') and getattr(config, 'fov_radius_control', 'auto') == 'distance':
+        control = getattr(config, 'fov_radius_control', 'auto') if mode in ('adaptive', 'dynamic') else 'auto'
+        if control == 'fixed':
+            # Radius Control = fixed: no shrinking at all (the full FOV), eased back at the shared
+            # recovery speed if a smaller radius was in effect when it was chosen.
+            _smart_off(config, state)
+            state.fov_dist = None
+            scale = _slew(scale, 1.0, shrink_s, recovery_s, span, dt)
+        elif control == 'distance':
             _smart_off(config, state)
             target = _distance_scale_target(config, state, crosshair, min_scale)
             if target is not None:
