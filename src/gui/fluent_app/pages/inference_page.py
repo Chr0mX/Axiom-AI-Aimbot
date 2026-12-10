@@ -59,8 +59,8 @@ _AFOV_CARDS = (
      (("distance", "afov_radius_distance", "Distance Adaptive"), ("fixed", "afov_radius_fixed", "Fixed"))),
     # Adaptive / Dynamic only (core/ai_loop_utils.py): Automatic = their own radius logic, Distance = Anchor's rule.
     ("afovRadiusControlCard", "afovRadiusGroup", "combo", "fov_radius_control", "fov_radius_control", "Radius Control",
-     "Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed).",
-     (("auto", "fov_radius_control_auto", "Automatic"), ("distance", "fov_radius_control_distance", "Distance"))),
+     "Automatic: the Adaptive / Dynamic radius as before (see Smart Radius Control). Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed).",
+     (("auto", "fov_radius_control_auto", "Automatic"), ("distance", "fov_radius_control_distance", "Distance Adaptive"))),
     ("afovShrinkStartCard", "afovRadiusGroup", "slider", "afov_shrink_start", "afov_shrink_start", "Shrink Start Distance",
      "Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.", (0, 200, "%", 100)),
     ("afovExpandEndCard", "afovRadiusGroup", "slider", "afov_expand_end", "afov_expand_end", "Full Expansion Distance",
