@@ -65,7 +65,7 @@ trt_cache/
 *.trt
 *.plan
 
-# Model files (compiled engines only — keep in external storage)
+# Model files (compiled engines only â€” keep in external storage)
 Model/*.engine
 
 # Runtime / crash artifacts
