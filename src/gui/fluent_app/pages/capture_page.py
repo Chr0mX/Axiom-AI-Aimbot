@@ -572,6 +572,25 @@ class CapturePage(BasePage):
             parent=self.udpGroup,
         )
 
+        # Dedicated UDP stream for OCR1 (V1 weapon-name reader): the OBS
+        # "UDP Stream (Weapon HUD)" filter sends the weapon text crop here.
+        self.ocrUdpEnabledCard = SwitchSettingCard(
+            FluentIcon.WIFI,
+            "OCR UDP Stream",
+            "Read the weapon text for OCR from its own UDP stream/port "
+            "(OBS \"UDP Stream (Weapon HUD)\" filter) instead of cropping the capture frame",
+            parent=self.udpGroup,
+        )
+
+        self.ocrUdpPortCard = SliderSpinCard(
+            FluentIcon.CONNECT,
+            "OCR UDP Port",
+            1, 65535,
+            suffix="",
+            description="Port the Weapon HUD filter sends its OCR crop to (default 5602)",
+            parent=self.udpGroup,
+        )
+
         # === Preview ===
         self.previewGroup = SettingCardGroup(t("preview_group", "Preview"), self.scrollWidget)
 
@@ -719,6 +738,8 @@ class CapturePage(BasePage):
         self.udpGroup.addSettingCard(self.udpRefreshCard)
         self.udpGroup.addSettingCard(self.hudUdpEnabledCard)
         self.udpGroup.addSettingCard(self.hudUdpPortCard)
+        self.udpGroup.addSettingCard(self.ocrUdpEnabledCard)
+        self.udpGroup.addSettingCard(self.ocrUdpPortCard)
         self.addContent(self.udpGroup)
         self.udpGroup.setVisible(False)
 
@@ -748,6 +769,7 @@ class CapturePage(BasePage):
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
 uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
+            ocrUdpEnabledCard ocrUdpPortCard
             previewCropCard uvcAlwaysOnTopCard previewFpsCapCard ocrFpsCard
             """.split())
 
@@ -777,6 +799,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.udpRefreshBtn.clicked.connect(self._onUdpRefreshClicked)
         self.hudUdpEnabledCard.checkedChanged.connect(self._onHudUdpEnabledChanged)
         self.hudUdpPortCard.valueChanged.connect(self._onHudUdpPortChanged)
+        self.ocrUdpEnabledCard.checkedChanged.connect(self._onOcrUdpEnabledChanged)
+        self.ocrUdpPortCard.valueChanged.connect(self._onOcrUdpPortChanged)
         self.ocrFpsCard.valueChanged.connect(self._onOcrFpsChanged)
         self.ocrScanBtn.clicked.connect(self._onOcrScanClicked)
 
@@ -890,6 +914,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             self.udpPortCard.setValue(int(getattr(self._config, 'udp_bind_port', 5600)))
             self.hudUdpEnabledCard.setChecked(bool(getattr(self._config, 'hud_udp_enabled', False)))
             self.hudUdpPortCard.setValue(int(getattr(self._config, 'hud_udp_bind_port', 5601)))
+            self.ocrUdpEnabledCard.setChecked(bool(getattr(self._config, 'ocr_udp_enabled', False)))
+            self.ocrUdpPortCard.setValue(int(getattr(self._config, 'ocr_udp_bind_port', 5602)))
 
             self.ocrFpsCard.setValue(int(getattr(self._config, 'second_inference_fps', 2)))
 
@@ -947,9 +973,12 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             self.weaponStatusWidget.setVisible(False)
         self.hudUdpEnabledCard.setVisible(mode == 'v2_onnx')
         self.hudUdpPortCard.setVisible(mode == 'v2_onnx' and hud_udp)
+        ocr_udp = bool(getattr(cfg, 'ocr_udp_enabled', False)) if cfg else False
+        self.ocrUdpEnabledCard.setVisible(mode == 'v1_ocr')
+        self.ocrUdpPortCard.setVisible(mode == 'v1_ocr' and ocr_udp)
         # Weapon scans read the preview frame; with the preview off (and no dedicated HUD stream) they get nothing.
         preview_on = bool(getattr(cfg, 'uvc_show_window', True)) if cfg else True
-        starved = active and not preview_on and not (mode == 'v2_onnx' and hud_udp)
+        starved = active and not preview_on and not (mode == 'v2_onnx' and hud_udp) and not (mode == 'v1_ocr' and ocr_udp)
         self.uvcPreviewCard.contentLabel.setText(_PREVIEW_DESC_NEEDED if starved else _PREVIEW_DESC)
         # The preview's own options only exist while the preview is on (hidden, values kept).
         for card in (self.previewCropCard, self.uvcAlwaysOnTopCard, self.previewFpsCapCard):
@@ -1476,6 +1505,16 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             return
         self._config.hud_udp_bind_port = int(value)
 
+    def _onOcrUdpEnabledChanged(self, checked):
+        if self._config:
+            self._config.ocr_udp_enabled = bool(checked)
+            self._updateWeaponDetectVisibility()
+
+    def _onOcrUdpPortChanged(self, value):
+        if self._isLoadingConfig or not self._config:
+            return
+        self._config.ocr_udp_bind_port = int(value)
+
     def _onOcrFpsChanged(self, value: int):
         if self._isLoadingConfig or not self._config:
             return
@@ -1685,6 +1724,12 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             "itself a center crop that excludes the HUD"
         )
         self.hudUdpPortCard.titleLabel.setText("HUD UDP Port")
+        self.ocrUdpEnabledCard.titleLabel.setText("OCR UDP Stream")
+        self.ocrUdpEnabledCard.contentLabel.setText(
+            "Read the weapon text for OCR from its own UDP stream/port "
+            "(OBS \"UDP Stream (Weapon HUD)\" filter) instead of cropping the capture frame"
+        )
+        self.ocrUdpPortCard.titleLabel.setText("OCR UDP Port")
         self.udpRefreshBtn.setText(t("refresh"))
         self.previewGroup.titleLabel.setText(t("preview_group", "Preview"))
         self.uvcPreviewCard.titleLabel.setText("Capture Preview Window")

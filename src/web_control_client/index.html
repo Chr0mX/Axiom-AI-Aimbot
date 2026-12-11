@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=44">
+  <link rel="stylesheet" href="styles.css?v=45">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -511,6 +511,27 @@
               </div>
               <div class="field-control">
                 <input type="number" id="cap-hud_udp_bind_port" data-key="hud_udp_bind_port" data-advanced="1" data-type="number" min="1" max="65535" step="1">
+              </div>
+            </div>
+            <div class="field-card hidden" id="cap-ocr-udp-enable-card">
+              <div class="field-info">
+                <div class="field-title">OCR UDP Stream</div>
+                <div class="field-desc">Read the weapon text for OCR from its own UDP port (OBS "UDP Stream (Weapon HUD)" filter).</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="cap-ocr_udp_enabled" data-key="ocr_udp_enabled" data-advanced="1" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card hidden" id="cap-ocr-udp-port-card">
+              <div class="field-info">
+                <div class="field-title">OCR UDP Port</div>
+                <div class="field-desc">Default 5602 — must differ from the other stream ports.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="cap-ocr_udp_bind_port" data-key="ocr_udp_bind_port" data-advanced="1" data-type="number" min="1" max="65535" step="1">
               </div>
             </div>
           </div>
@@ -3052,6 +3073,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=44"></script>
+  <script src="app.js?v=45"></script>
 </body>
 </html>

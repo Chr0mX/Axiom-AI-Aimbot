@@ -355,6 +355,10 @@ _FIELD_MAP = {
     'hud_udp_enabled':            'weapon_detection.hud_udp_enabled',
     'hud_udp_bind_ip':            'weapon_detection.hud_udp_bind_ip',
     'hud_udp_bind_port':          'weapon_detection.hud_udp_bind_port',
+    'ocr_udp_enabled':            'weapon_detection.ocr_udp_enabled',
+    'ocr_udp_bind_ip':            'weapon_detection.ocr_udp_bind_ip',
+    'ocr_udp_bind_port':          'weapon_detection.ocr_udp_bind_port',
+    'ocr_roi_coords':             'weapon_detection.ocr_roi_coords',
 }
 
 
@@ -1113,6 +1117,14 @@ class Config:
         self.hud_udp_enabled: bool = False
         self.hud_udp_bind_ip: str = "0.0.0.0"
         self.hud_udp_bind_port: int = 5601
+        # Same idea for OCR1 (V1): its own UDP stream from the OBS "Weapon HUD"
+        # filter, already cropped to the weapon HUD. Port differs from the
+        # main (5600) and V2 HUD (5601) streams. ocr_roi_coords is the crop
+        # applied to the shared capture frame when this stream is off.
+        self.ocr_udp_enabled: bool = False
+        self.ocr_udp_bind_ip: str = "0.0.0.0"
+        self.ocr_udp_bind_port: int = 5602
+        self.ocr_roi_coords: str = "1500,954,1869,1057"  # OCR1 crop "x1,y1,x2,y2"
 
         # Humanization post-processing layer (operates only on final dx/dy output)
         self.humanization: HumanizationConfig = HumanizationConfig()
@@ -1369,6 +1381,7 @@ def validate_config(config_instance: Config) -> None:
     _validate_refine(config_instance)
     _validate_box_style(config_instance)
     _validate_web_esp(config_instance)
+    _validate_ocr_stream(config_instance)
     _validate_gpu_monitor(config_instance)
     _validate_ui_look(config_instance)
 
@@ -1553,6 +1566,16 @@ def _validate_box_style(config: Config) -> None:
 def _validate_web_esp(config: Config) -> None:
     """web_esp_fps: the Web ESP broadcast rate cap, 15-240 Hz (the server clamps the same range)."""
     config.web_esp_fps = int(max(15, min(240, _finite(getattr(config, 'web_esp_fps', 60), 60))))
+
+
+def _validate_ocr_stream(config: Config) -> None:
+    """OCR1 stream: port 1-65535, and an ocr_roi_coords string that parses (else the default crop)."""
+    from .roi_utils import OCR_ROI_DEFAULT, parse_roi
+    config.ocr_udp_bind_port = int(max(1, min(65535, _finite(getattr(config, 'ocr_udp_bind_port', 5602), 5602))))
+    if parse_roi(getattr(config, 'ocr_roi_coords', None)) is None:
+        config.ocr_roi_coords = OCR_ROI_DEFAULT
+    if not str(getattr(config, 'ocr_udp_bind_ip', '') or '').strip():
+        config.ocr_udp_bind_ip = "0.0.0.0"
 
 
 DEFAULT_ACCENT_COLOR = '#7c6cf0'

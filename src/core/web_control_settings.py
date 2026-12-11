@@ -98,6 +98,10 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "hud_udp_enabled": {"type": "bool"},
         "hud_udp_bind_ip": {"type": "str"},
         "hud_udp_bind_port": {"type": "int", "min": 1, "max": 65535},
+        # Dedicated OCR1 UDP stream (OBS "UDP Stream (Weapon HUD)" filter).
+        "ocr_udp_enabled": {"type": "bool"},
+        "ocr_udp_bind_ip": {"type": "str"},
+        "ocr_udp_bind_port": {"type": "int", "min": 1, "max": 65535},
         "second_inference_fps": {"type": "int", "min": 1, "max": 10},
     },
     "inference": {

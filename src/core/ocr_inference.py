@@ -12,13 +12,15 @@ To guarantee OCR never hurts main inference or capture, the heavy work runs in a
 separate child *process* (its own GIL, its own core, below-normal OS priority).
 The main process only runs a tiny "feeder" thread that:
   * reads screen_capture.get_preview_frame() (shared capture, zero extra grab),
-  * crops the fixed _OCR_ROI (~36 KB),
+  * crops config.ocr_roi_coords from the shared frame, or - with
+    config.ocr_udp_enabled - takes the frame from its own UDP stream (the
+    OBS "Weapon HUD" filter already sends exactly the crop),
   * stores the crop for the GUI preview,
   * ships the crop to the child over a queue (keeps only the newest frame),
   * drains finished result lines back from the child.
 That feeder work is microseconds per cycle, so the main loop is never blocked.
 
-All scans (continuous and manual) always use _OCR_ROI.
+All scans (continuous and manual) use the same source.
 
 Public API (unchanged):
   start(config)     — spawn the OCR process + feeder thread (no-op if running)
@@ -42,6 +44,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .weapon_state import WeaponStateTracker
+
 _EN_FILTER = re.compile(r"[^A-Za-z0-9 .,:;/\-_%()\[\]']")
 
 if TYPE_CHECKING:
@@ -49,8 +53,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Absolute pixel coords within the game/capture frame (1080p reference)
-_OCR_ROI: dict[str, int] = {"left": 1515, "top": 1031, "width": 314, "height": 29}
+# Default crop (absolute pixel coords in the 1080p game frame) used when
+# config.ocr_roi_coords is missing/invalid; the real value is config-driven.
+_OCR_ROI: dict[str, int] = {"left": 1500, "top": 954, "width": 369, "height": 103}
 _IDLE_TEARDOWN_S = 5.0  # seconds before releasing an idle child process
 _OCR_RETRY_S = 30.0     # wait between PaddleOCR (re)load attempts after a failure
 _OCR_MISSING_MSG = "OCR unavailable: PaddleOCR is not installed - run 'Install PaddleOCR.bat', then restart Axiom"
@@ -177,6 +182,7 @@ def stop() -> None:
     if _feeder_thread is not None and _feeder_thread.is_alive():
         _feeder_thread.join(timeout=2.0)
     _kill_proc()
+    _kill_ocr_udp_receiver()
     _stop_event = None
     _feeder_thread = None
 
@@ -190,17 +196,91 @@ def _to_rgb(frame: np.ndarray) -> np.ndarray:
     return frame[:, :, ::-1]                  # BGR  → RGB
 
 
-def _crop_roi(frame: np.ndarray, log_once: list) -> np.ndarray:
-    """Always crop to _OCR_ROI, clamping to frame bounds."""
+def _roi_from_config(config) -> dict[str, int]:
+    """OCR1 crop from config.ocr_roi_coords ("x1,y1,x2,y2"); the default crop if unusable."""
+    from .roi_utils import OCR_ROI_DEFAULT, parse_roi
+    parsed = parse_roi(getattr(config, "ocr_roi_coords", None)) or parse_roi(OCR_ROI_DEFAULT)
+    x1, y1, x2, y2 = parsed
+    return {"left": x1, "top": y1, "width": x2 - x1, "height": y2 - y1}
+
+
+def _crop_roi(frame: np.ndarray, roi: dict[str, int], log_once: list) -> np.ndarray | None:
+    """Crop ``roi`` out of ``frame``, clamped to the frame; None if nothing is left."""
+    from .roi_utils import clamp_roi
     h, w = frame.shape[:2]
-    l, t = _OCR_ROI["left"], _OCR_ROI["top"]
-    rw, rh = _OCR_ROI["width"], _OCR_ROI["height"]
-    x1, y1 = min(l, w), min(t, h)
-    x2, y2 = min(l + rw, w), min(t + rh, h)
+    l, t = roi["left"], roi["top"]
+    clamped = clamp_roi((l, t, l + roi["width"], t + roi["height"]), w, h)
+    if clamped is None:
+        if not log_once:
+            logger.warning("[OCR] ROI %s lies outside the %dx%d frame - nothing to scan", roi, w, h)
+            log_once.append(True)
+        return None
+    x1, y1, x2, y2 = clamped
     if not log_once:
-        logger.info("[OCR] Frame %dx%d → ROI crop [x:%d-%d, y:%d-%d]", w, h, x1, x2, y1, y2)
+        logger.info("[OCR] Frame %dx%d -> ROI crop [x:%d-%d, y:%d-%d]", w, h, x1, x2, y1, y2)
         log_once.append(True)
     return frame[y1:y2, x1:x2]
+
+
+# ── Dedicated OCR1 UDP stream (config.ocr_udp_enabled) ───────────────────────
+# The OBS "Weapon HUD" filter sends the weapon HUD crop on its own port, so
+# OCR1 works even when the main stream is a pre-cropped 320/640 square. The
+# frame is already the crop: ocr_roi_coords is not applied to it.
+
+_ocr_udp_receiver = None                    # UdpJpegReceiver | None
+_ocr_udp_signature: tuple | None = None     # (bind_ip, bind_port) the receiver was built with
+_ocr_udp_last_id: int | None = None         # frame id of the last decoded frame (skip repeats)
+
+
+def _ensure_ocr_udp_receiver(config: Config) -> None:
+    """(Re)build the OCR1 UDP receiver when missing or when the bind address changed."""
+    global _ocr_udp_receiver, _ocr_udp_signature
+    bind_ip = str(getattr(config, "ocr_udp_bind_ip", "0.0.0.0"))
+    bind_port = int(getattr(config, "ocr_udp_bind_port", 5602))
+    signature = (bind_ip, bind_port)
+    if _ocr_udp_receiver is not None and _ocr_udp_signature == signature:
+        return
+    _kill_ocr_udp_receiver()
+    try:
+        from .udp_receiver import UdpJpegReceiver
+        _ocr_udp_receiver = UdpJpegReceiver(bind_ip=bind_ip, bind_port=bind_port)
+        _ocr_udp_receiver.start()
+        _ocr_udp_signature = signature
+        logger.info("[OCR] dedicated UDP receiver bound to %s:%d", bind_ip, bind_port)
+    except Exception as exc:
+        logger.error("[OCR] Failed to start dedicated OCR UDP receiver: %s", exc)
+        _ocr_udp_receiver = None
+        _ocr_udp_signature = None
+
+
+def _kill_ocr_udp_receiver() -> None:
+    global _ocr_udp_receiver, _ocr_udp_signature, _ocr_udp_last_id
+    if _ocr_udp_receiver is not None:
+        try:
+            _ocr_udp_receiver.stop()
+        except Exception:
+            pass
+    _ocr_udp_receiver = None
+    _ocr_udp_signature = None
+    _ocr_udp_last_id = None
+
+
+def _get_udp_ocr_frame() -> np.ndarray | None:
+    """Decode the newest frame from the OCR1 stream, or None when there is no new one.
+
+    Skipping an already-seen frame id avoids decoding and re-running OCR on an
+    identical image while the sender is idle or slower than the scan rate.
+    """
+    global _ocr_udp_last_id
+    import cv2
+    rx = _ocr_udp_receiver
+    if rx is None:
+        return None
+    jpeg_bytes, frame_id = rx.get_latest_frame_with_id()
+    if jpeg_bytes is None or (frame_id is not None and frame_id == _ocr_udp_last_id):
+        return None
+    _ocr_udp_last_id = frame_id
+    return cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
 
 
 def _extract_texts(result) -> list[str]:
@@ -406,8 +486,8 @@ def _drain(q) -> None:
         pass
 
 
-def _collect_results() -> None:
-    """Pull the newest result list from the child and publish it."""
+def _collect_results() -> list[str] | None:
+    """Pull the newest result list from the child and publish it; None if nothing new arrived."""
     latest = None
     try:
         while True:
@@ -415,10 +495,39 @@ def _collect_results() -> None:
     except queue.Empty:
         pass
     except Exception:
-        return
+        return None
     if latest is not None:
         with _results_lock:
             _ocr_results[:] = latest
+    return latest
+
+
+# ── Weapon state (OCR text -> confirmed weapon per slot; see core/weapon_state.py) ──
+_weapon_lock = threading.Lock()
+_weapon_tracker = WeaponStateTracker()
+
+
+def get_weapon_state() -> dict:
+    """Confirmed weapon state: ``{"weapons": {slot: name}, "active", "optic", "version"}`` (thread-safe)."""
+    with _weapon_lock:
+        return _weapon_tracker.snapshot()
+
+
+def _step_weapon_state(config, lines: list[str] | None, unchanged: bool) -> None:
+    """Feed new OCR lines (if any) and advance the clock; publish the snapshot to ``config.weapon_state``."""
+    now = time.monotonic()
+    with _weapon_lock:
+        before = _weapon_tracker.version
+        if lines is not None:
+            _weapon_tracker.update(lines, now)
+        _weapon_tracker.tick(now, unchanged=unchanged)
+        changed = _weapon_tracker.version != before
+        snap = _weapon_tracker.snapshot() if changed else None
+    if snap is not None:
+        try:
+            config.weapon_state = snap          # runtime-only, never persisted
+        except Exception:
+            pass
 
 
 def _feeder(config: Config, stop_event: threading.Event) -> None:
@@ -432,6 +541,7 @@ def _feeder(config: Config, stop_event: threading.Event) -> None:
     global _roi_image
     log_once: list = []
     _idle_since: float | None = None
+    last_sent: np.ndarray | None = None   # last crop shipped to the child
 
     while not stop_event.is_set():
         t0 = time.perf_counter()
@@ -442,6 +552,8 @@ def _feeder(config: Config, stop_event: threading.Event) -> None:
             _scan_flag.clear()
 
         active = enabled or forced
+        if not active:
+            last_sent = None          # first scan after re-enabling always goes through
 
         if active:
             # Detect and log child crashes before respawning
@@ -457,12 +569,34 @@ def _feeder(config: Config, stop_event: threading.Event) -> None:
             elif (t0 - _idle_since) > _IDLE_TEARDOWN_S:
                 _kill_proc()
                 _idle_since = None
-
-        if active:
-            frame = get_preview_frame()
-            if frame is not None:
+                with _weapon_lock:
+                    _weapon_tracker.reset()
                 try:
-                    roi = _crop_roi(frame, log_once)
+                    config.weapon_state = _weapon_tracker.snapshot()
+                except Exception:
+                    pass
+
+        use_udp = active and bool(getattr(config, "ocr_udp_enabled", False))
+        if use_udp:
+            _ensure_ocr_udp_receiver(config)
+        elif _ocr_udp_receiver is not None:
+            _kill_ocr_udp_receiver()
+
+        unchanged = False
+        if active:
+            if use_udp:
+                roi = _get_udp_ocr_frame()
+            else:
+                frame = get_preview_frame()
+                roi = _crop_roi(frame, _roi_from_config(config), log_once) if frame is not None else None
+            # An unchanged crop gives the same text, so don't re-run OCR on it
+            # (a forced scan always goes through).
+            if roi is not None and not forced and last_sent is not None and np.array_equal(roi, last_sent):
+                roi = None
+                unchanged = True
+            if roi is not None:
+                try:
+                    last_sent = roi.copy()
                     with _roi_image_lock:
                         _roi_image = roi.copy()
                     # Keep only the freshest frame in the 1-slot queue.
@@ -475,8 +609,9 @@ def _feeder(config: Config, stop_event: threading.Event) -> None:
                 except Exception as exc:
                     logger.warning("[OCR] feed error: %s", exc)
 
-        if _result_q is not None:
-            _collect_results()
+        new_lines = _collect_results() if _result_q is not None else None
+        if active or new_lines is not None:
+            _step_weapon_state(config, new_lines, unchanged)
 
         fps = max(1, min(10, int(getattr(config, "second_inference_fps", 2))))
         elapsed = time.perf_counter() - t0

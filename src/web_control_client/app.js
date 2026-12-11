@@ -804,7 +804,7 @@
         if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
         if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
-        if (tab === "capture" && key === "hud_udp_enabled") updateWeaponDetectVisibility();
+        if (tab === "capture" && (key === "hud_udp_enabled" || key === "ocr_udp_enabled")) updateWeaponDetectVisibility();
         if (tab === "inference" && key === "detect_mode") updateDetectModeVisibility();
         if (tab === "aim" && HUMANIZATION_TOGGLE_KEYS.indexOf(key) !== -1) updateHumanizationVisibility();
         if (tab === "aim" && AIM_TUNING_TOGGLE_KEYS.indexOf(key) !== -1) updateAimTuningVisibility();
@@ -925,9 +925,12 @@
       if (el) el.classList.toggle("hidden", !show);
     }
     var hudUdp = document.getElementById("cap-hud_udp_enabled");
+    var ocrUdp = document.getElementById("cap-ocr_udp_enabled");
     toggle("cap-weapon-module", active);
     toggle("cap-hud-udp-enable-card", onnx);
     toggle("cap-hud-udp-port-card", onnx && !!(hudUdp && hudUdp.checked));
+    toggle("cap-ocr-udp-enable-card", weaponMode === "v1_ocr");
+    toggle("cap-ocr-udp-port-card", weaponMode === "v1_ocr" && !!(ocrUdp && ocrUdp.checked));
     toggle("model-hud-module", onnx);
   }
 
@@ -3014,7 +3017,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "44") return;
+    if (cssVer !== "45") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

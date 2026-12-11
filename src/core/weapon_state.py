@@ -1,0 +1,196 @@
+"""
+Weapon-state recognition on top of OCR1's text (pure Python, no Qt/cv2/paddle).
+
+Three separate steps so each can change on its own:
+
+1. ``parse_ocr_lines()``   - OCR1's ``"Weapon N: slot , name"`` lines -> raw tokens per line
+                             (text extraction already happened in ``ocr_inference``).
+2. ``classify_token()``    - one token -> a weapon / optic / unknown, reusing
+                             ``hud_categories`` (the shared Apex weapon + optic taxonomy) and
+                             ``weapon_context.normalise``. Ambiguous text is never guessed.
+3. ``WeaponStateTracker``  - N-of-M confirmation, switch detection and stale clearing, so a
+                             misread frame cannot flip the state and a weapon that is no
+                             longer read does not linger.
+
+Limits (stated, not hidden): the text alone says which weapons are *carried*, not which one is
+in hand, so ``active`` is only set when exactly one slot is readable. Games/HUD layouts other
+than Apex need their own taxonomy; ``classify_token`` takes the name tables as arguments.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+
+from .hud_categories import _WEAPON_NAMES, classify_hud_name
+from .weapon_context import normalise
+
+CONFIRM_READINGS = 2        # identical readings in a row before a slot changes
+CLEAR_AFTER_S = 3.0         # a slot that is not read for this long is cleared
+_MIN_PREFIX = 4             # shortest OCR text allowed to match by prefix
+_LINE_RE = re.compile(r"^\s*Weapon\s+\d+\s*:\s*(.*)$", re.IGNORECASE)
+
+
+def parse_ocr_lines(lines) -> list[list[str]]:
+    """OCR1 lines -> one token list per line (``"Weapon 1: 2 , ALTERNATOR"`` -> ``["2", "ALTERNATOR"]``)."""
+    out: list[list[str]] = []
+    for line in lines or []:
+        m = _LINE_RE.match(str(line))
+        body = m.group(1) if m else str(line)
+        toks = [t.strip() for t in body.split(" , ") if t.strip()]
+        if len(toks) == 1 and "," in toks[0]:
+            toks = [t.strip() for t in toks[0].split(",") if t.strip()]
+        if toks:
+            out.append(toks)
+    return out
+
+
+def _weapon_index(names=_WEAPON_NAMES) -> dict[str, str]:
+    return {normalise(n): n for n in names}
+
+
+_INDEX = _weapon_index()
+
+
+def match_weapon(text: str, index: dict[str, str] | None = None) -> str | None:
+    """Canonical weapon name for OCR text, or None.
+
+    Exact (normalised) match first; otherwise the text must be a prefix of exactly one name
+    ("ALTERNATOR" -> "Alternator SMG"). Two candidates, or text shorter than 4 characters,
+    is ambiguous and returns None.
+    """
+    idx = index if index is not None else _INDEX
+    key = normalise(text)
+    if not key:
+        return None
+    if key in idx:
+        return idx[key]
+    if len(key) < _MIN_PREFIX:
+        return None
+    hits = {name for k, name in idx.items() if k.startswith(key)}
+    return next(iter(hits)) if len(hits) == 1 else None
+
+
+def classify_token(text: str):
+    """``("weapon"|"optic", canonical_name)`` or None for a number / unknown / ambiguous token."""
+    if not text or text.strip().isdigit():
+        return None
+    weapon = match_weapon(text)
+    if weapon is not None:
+        return "weapon", weapon
+    category, _rarity, value = classify_hud_name(text.strip())
+    if category == "optic":
+        return "optic", value
+    return None
+
+
+def read_line(tokens: list[str]) -> tuple[str, str | None, str | None]:
+    """One OCR line -> ``(slot, weapon, optic)``; weapon/optic None when not recognised.
+
+    The slot is the line's own number token when present, so a swapped token order does not matter.
+    """
+    slot = next((t.strip() for t in tokens if t.strip().isdigit()), "")
+    weapon = optic = None
+    for tok in tokens:
+        hit = classify_token(tok)
+        if hit is None:
+            continue
+        if hit[0] == "weapon" and weapon is None:
+            weapon = hit[1]
+        elif hit[0] == "optic" and optic is None:
+            optic = hit[1]
+    return slot, weapon, optic
+
+
+@dataclass
+class _Slot:
+    confirmed: str | None = None
+    pending: str | None = None
+    pending_n: int = 0
+    last_read_t: float = 0.0
+    present: bool = False       # was read in the latest reading
+
+
+@dataclass
+class WeaponStateTracker:
+    """Keeps the confirmed weapon per slot (and the optic) across noisy OCR readings."""
+
+    confirm: int = CONFIRM_READINGS
+    clear_after_s: float = CLEAR_AFTER_S
+    version: int = 0                                # bumped on every visible change
+    slots: dict[str, _Slot] = field(default_factory=dict)
+    _optic: _Slot = field(default_factory=_Slot)
+
+    def _feed(self, slot: _Slot, value: str | None, now: float) -> bool:
+        """Apply one reading to one slot; True if its confirmed value changed."""
+        changed = False
+        slot.present = value is not None
+        if value is None:
+            if slot.confirmed is not None and now - slot.last_read_t > self.clear_after_s:
+                slot.confirmed = None
+                changed = True
+            slot.pending, slot.pending_n = None, 0
+            return changed
+        slot.last_read_t = now
+        if value == slot.confirmed:
+            slot.pending, slot.pending_n = None, 0
+            return False
+        if value == slot.pending:
+            slot.pending_n += 1
+        else:
+            slot.pending, slot.pending_n = value, 1
+        if slot.pending_n >= self.confirm:
+            slot.confirmed, slot.pending, slot.pending_n = value, None, 0
+            changed = True
+        return changed
+
+    def update(self, lines, now: float | None = None) -> bool:
+        """Feed one OCR result (the list of lines). Returns True if the visible state changed."""
+        t = time.monotonic() if now is None else now
+        seen_slots: dict[str, str | None] = {}
+        optic = None
+        for i, toks in enumerate(parse_ocr_lines(lines), start=1):
+            slot, weapon, opt = read_line(toks)
+            key = slot or f"#{i}"
+            if weapon is not None or key not in seen_slots:
+                seen_slots[key] = weapon
+            optic = optic or opt
+        changed = False
+        for key in set(self.slots) | set(seen_slots):
+            changed |= self._feed(self.slots.setdefault(key, _Slot()), seen_slots.get(key), t)
+        changed |= self._feed(self._optic, optic, t)
+        if changed:
+            self.version += 1
+        return changed
+
+    def tick(self, now: float | None = None, unchanged: bool = False) -> bool:
+        """Time-only step between readings. ``unchanged`` means the OCR input did not change, so
+        everything seen in the last reading is still there (refresh it); anything not in the last
+        reading is cleared once it has been missing for ``clear_after_s``."""
+        t = time.monotonic() if now is None else now
+        changed = False
+        for slot in [*self.slots.values(), self._optic]:
+            if slot.present:
+                if unchanged:
+                    slot.last_read_t = t
+            elif slot.confirmed is not None and t - slot.last_read_t > self.clear_after_s:
+                slot.confirmed = None
+                changed = True
+        if changed:
+            self.version += 1
+        return changed
+
+    def reset(self) -> None:
+        """Forget everything (OCR switched off, model changed)."""
+        if any(s.confirmed for s in self.slots.values()) or self._optic.confirmed:
+            self.version += 1
+        self.slots.clear()
+        self._optic = _Slot()
+
+    def snapshot(self) -> dict:
+        """Plain-dict view: ``weapons`` (slot -> name), ``active``, ``optic``, ``version``."""
+        weapons = {k: s.confirmed for k, s in sorted(self.slots.items()) if s.confirmed}
+        active = next(iter(weapons.values())) if len(weapons) == 1 else None
+        return {"weapons": weapons, "active": active, "optic": self._optic.confirmed,
+                "version": self.version}

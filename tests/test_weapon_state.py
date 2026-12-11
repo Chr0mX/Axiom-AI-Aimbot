@@ -1,0 +1,102 @@
+"""core.weapon_state: OCR1 text -> confirmed weapon state (pure Python)."""
+
+from core import weapon_state as ws
+from core.weapon_state import WeaponStateTracker, classify_token, match_weapon, parse_ocr_lines, read_line
+
+
+class TestParse:
+    def test_pairs_and_single_token_lines(self):
+        lines = ["Weapon 1: 2 , ALTERNATOR", "Weapon 2: R-301"]
+        assert parse_ocr_lines(lines) == [["2", "ALTERNATOR"], ["R-301"]]
+
+    def test_empty_and_garbage_input(self):
+        assert parse_ocr_lines(None) == []
+        assert parse_ocr_lines([]) == []
+        assert parse_ocr_lines(["", "Weapon 1:"]) == []
+
+
+class TestMatch:
+    def test_exact_and_prefix(self):
+        assert match_weapon("R-301") == "R301"
+        assert match_weapon("ALTERNATOR") == "Alternator"
+        assert match_weapon("p2020") == "p2020" or match_weapon("P2020") == "P2020"
+
+    def test_ambiguous_or_short_text_is_none(self):
+        assert match_weapon("Moz") is None          # < 4 chars
+        assert match_weapon("Hem") is None
+        assert match_weapon("") is None
+        assert match_weapon("zzzzzz") is None
+
+    def test_numbers_and_unknowns_are_not_classified(self):
+        assert classify_token("2") is None
+        assert classify_token("hello world") is None
+
+    def test_optic_is_classified(self):
+        assert classify_token("2x HCOG Bruiser") == ("optic", "2x HCOG Bruiser")
+
+    def test_read_line_ignores_token_order(self):
+        assert read_line(["ALTERNATOR", "2"])[:2] == ("2", "Alternator")
+        assert read_line(["2", "ALTERNATOR"])[:2] == ("2", "Alternator")
+
+
+LINES_A = ["Weapon 1: 2 , ALTERNATOR"]
+LINES_B = ["Weapon 1: 2 , WINGMAN"]
+
+
+class TestTracker:
+    def test_needs_confirm_readings(self):
+        t = WeaponStateTracker()
+        assert t.update(LINES_A, 0.0) is False
+        assert t.snapshot()["weapons"] == {}
+        assert t.update(LINES_A, 0.5) is True
+        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+        assert t.snapshot()["active"] == "Alternator"
+
+    def test_single_misread_does_not_switch(self):
+        t = WeaponStateTracker()
+        t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
+        assert t.update(LINES_B, 1.0) is False
+        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+        t.update(LINES_A, 1.5)
+        assert t.update(LINES_B, 2.0) is False        # pending count restarted by the good read
+
+    def test_switch_replaces_old_weapon(self):
+        t = WeaponStateTracker()
+        t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
+        t.update(LINES_B, 1.0)
+        assert t.update(LINES_B, 1.5) is True
+        assert t.snapshot()["weapons"] == {"2": "Wingman"}   # no stale Alternator
+
+    def test_unreadable_keeps_state_then_clears(self):
+        t = WeaponStateTracker()
+        t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
+        t.update([], 1.0)                                     # empty OCR: no invention, no clear yet
+        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+        t.tick(5.0)
+        assert t.snapshot()["weapons"] == {}
+
+    def test_unchanged_input_does_not_expire(self):
+        t = WeaponStateTracker()
+        t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
+        for i in range(1, 40):                                # same crop for 20 s: still the same weapon
+            t.tick(0.5 + i * 0.5, unchanged=True)
+        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+
+    def test_two_slots_have_no_active_weapon(self):
+        t = WeaponStateTracker()
+        both = ["Weapon 1: 2 , ALTERNATOR", "Weapon 2: 3 , WINGMAN"]
+        t.update(both, 0.0), t.update(both, 0.5)
+        snap = t.snapshot()
+        assert snap["weapons"] == {"2": "Alternator", "3": "Wingman"}
+        assert snap["active"] is None                          # text alone cannot say which is in hand
+
+    def test_reset_and_version(self):
+        t = WeaponStateTracker()
+        t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
+        v = t.snapshot()["version"]
+        t.reset()
+        assert t.snapshot()["weapons"] == {}
+        assert t.snapshot()["version"] == v + 1
+
+    def test_module_constants_sane(self):
+        assert ws.CONFIRM_READINGS >= 1 and ws.CLEAR_AFTER_S > 0
