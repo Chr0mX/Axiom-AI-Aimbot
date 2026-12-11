@@ -62,7 +62,7 @@ _AFOV_CARDS = (
     ("afovExpandEndCard", "afovRadiusGroup", "slider", "afov_expand_end", "afov_expand_end", "Full Expansion Distance",
      "Target distance from the crosshair at which the FOV is back at its full configured size.", (5, 200, "%", 100)),
     # Adaptive + Dynamic (core/ai_loop_utils.fov_old_active): New = noise-aware signals, Old = the original 1f774e0 behaviour.
-    ("fovDynVariantCard", "afovRadiusGroup", "combo", "fov_dynamic_variant", "fov_dynamic_variant", "FOV Behaviour",
+    ("fovDynVariantCard", "fovShrinkGroup", "combo", "fov_dynamic_variant", "fov_dynamic_variant", "FOV Behaviour",
      "Adaptive and Dynamic. New: noise-aware signals and a steady FOV edge. Old: the original Adaptive/Dynamic from before the noise handling (per-frame signals, no boundary hold).",
      (("new", "fov_dynamic_variant_new", "New"), ("old", "fov_dynamic_variant_old", "Old"))),
     ("afovLostCard", "afovLostGroup", "combo", "afov_lost_behavior", "afov_lost_behavior", "Lost Target Behaviour",
@@ -374,7 +374,12 @@ class InferencePage(BasePage):
         self.fovGroup.addSettingCard(self.detectRangeCard)
         self.addContent(self.fovGroup)
 
-        self.fovShrinkGroup.addSettingCard(self.fovModeCard)
+        # FOV Shrinking: the cards Fixed / Adaptive / Dynamic use (FOV: Radius below is Anchor-only).
+        for card in (self.fovModeCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard):
+            self.fovShrinkGroup.addSettingCard(card)
+        for attr, cg, *_rest in _AFOV_CARDS:
+            if cg == "fovShrinkGroup":
+                self.fovShrinkGroup.addSettingCard(getattr(self, attr))
         self.addContent(self.fovShrinkGroup)
 
         for gattr, _gk, _gt in _AFOV_GROUPS:
@@ -382,11 +387,6 @@ class InferencePage(BasePage):
             for attr, cg, *_rest in _AFOV_CARDS:
                 if cg == gattr:
                     group.addSettingCard(getattr(self, attr))
-            if gattr == "afovRadiusGroup":
-                # FOV: Radius also holds the size limits every shrinking mode uses (Fixed / Adaptive / Dynamic).
-                for card in (self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
-                             self.fovRecoveryCard):
-                    group.addSettingCard(card)
             self.addContent(group)
 
         for card in (self.anchorEnableCard, self.anchorHorizonCard, self.anchorEstHintCard,
@@ -394,6 +394,7 @@ class InferencePage(BasePage):
             self.anchorGroup.addSettingCard(card)
         self.addContent(self.anchorGroup)
 
+        self.advFovGroup.addSettingCard(self.fovRecoveryCard)
         self.advFovGroup.addSettingCard(self.fovRetentionCard)
         self.advFovGroup.addSettingCard(self.fovRetentionPctCard)
         self.advFovGroup.addSettingCard(self.stickyHintCard)
@@ -528,15 +529,17 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovModeCard.setVisible(True)
         self.fovDynSafeCard.setVisible(mode == 'dynamic')
         self.fovDynVariantCard.setVisible(mode in ('adaptive', 'dynamic'))
-        # Min Size / Durations / Recovery live in the FOV: Radius group (_updateAnchorFovVisibility).
+        # Min Size / Durations / Recovery are FOV Shrinking / Advanced FOV cards (_updateAnchorFovVisibility).
         self._updateTrackingVisibility()
         self._updateAnchorVisibility()
         self._updateAnchorFovVisibility()
 
     def _updateAnchorFovVisibility(self):
-        """The FOV groups, per mode (hidden, not greyed out). Anchor: all four. FOV: Radius also shows
-        for every shrinking mode (Min Size / Durations / Recovery / Dynamic Safeguards); the position
-        needs a box source (Manual is a point from the crosshair; the offsets apply to every source)."""
+        """The FOV groups, per mode (hidden, not greyed out). Anchor: all four (FOV: Radius is
+        Anchor-only). The shrink cards (Min Size / Duration / Recovery / Dynamic Safeguards /
+        Behaviour) live in FOV Shrinking / Advanced FOV; Anchor's Distance Adaptive reuses Min Size,
+        Duration and Recovery. The position needs a box source (Manual is a point from the crosshair;
+        the offsets apply to every source)."""
         if not self._config:
             return
         mode = _fov_mode.mode_from_config(self._config)
@@ -545,7 +548,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         manual = str(getattr(self._config, 'afov_source', 'detection')) == 'manual'
         for gattr in ("afovAnchorGroup", "afovMoveGroup", "afovLostGroup"):
             getattr(self, gattr).setVisible(anchor)
-        self.afovRadiusGroup.setVisible(anchor or shrink)
+        self.afovRadiusGroup.setVisible(anchor)
         self.afovPositionCard.setVisible(anchor and not manual)
         dist = str(getattr(self._config, 'afov_radius_mode', 'distance')) == 'distance'
         search = str(getattr(self._config, 'afov_lost_behavior', 'hold')) == 'search'
@@ -558,6 +561,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeCard.setVisible(reuse)
         self.fovMinSizeDurationCard.setVisible(reuse)
         self.fovRecoveryCard.setVisible(reuse)
+        self.advFovGroup.setVisible(reuse)
         self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC)
         self.fovDynVariantCard.setVisible(mode in (_fov_mode.ADAPTIVE, _fov_mode.DYNAMIC))
 
@@ -595,7 +599,10 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         ret_on = bool(getattr(self._config, 'fov_retention_enabled', False)) if self._config else False
         self.fovRetentionCard.setVisible(sticky and fov_on_)
         self.fovRetentionPctCard.setVisible(sticky and fov_on_ and ret_on)
-        self.advFovGroup.setVisible(fov_on_)   # hide the group when none of its cards apply
+        # Recovery (also used by Anchor's Distance Adaptive) keeps the group when none of the lock cards apply
+        anchor_dist = bool(self._config) and _fov_mode.mode_from_config(self._config) == _fov_mode.ANCHOR \
+            and str(getattr(self._config, 'afov_radius_mode', 'distance')) == 'distance'
+        self.advFovGroup.setVisible(fov_on_ or anchor_dist)
         self.stickyHintCard.setVisible(fov_on_ and not sticky)
 
     @staticmethod

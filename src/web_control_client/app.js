@@ -846,9 +846,10 @@
     show("inf-sticky-hint-card", shrink && !sticky);
   }
 
-  // Mirrors inference_page.py's _updateAnchorFovVisibility(): Anchor mode shows all four FOV groups;
-  // FOV: Radius also shows for every shrinking mode (Min Size / Durations / Recovery / Dynamic
-  // Safeguards). Position needs a box source (Manual is a point from the crosshair).
+  // Mirrors inference_page.py's _updateAnchorFovVisibility(): Anchor mode shows all four FOV groups
+  // (FOV: Radius is Anchor-only). Min Size / Duration / Recovery sit next to FOV Mode and show for the
+  // shrinking modes and Anchor's distance radius. Position needs a box source (Manual is a point from
+  // the crosshair).
   function updateAnchorFovVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
@@ -859,7 +860,7 @@
     var src = val("afov_source", "detection");
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
     ["anchor", "move", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
-    show("inf-afov-sec-radius", anchor || shrink);
+    show("inf-afov-sec-radius", anchor);
     show("inf-afov-position-card", anchor && src !== "manual");
     var dist = val("afov_radius_mode", "distance") === "distance";
     show("inf-afov-searchradius-card", anchor && val("afov_lost_behavior", "hold") === "search");
@@ -2989,7 +2990,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "42") return;
+    if (cssVer !== "43") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
