@@ -1,4 +1,4 @@
-# Python bytecode
+﻿# Python bytecode
 __pycache__/
 *.py[cod]
 *.pyo
@@ -24,7 +24,7 @@ env/
 Thumbs.db
 
 # Logs and local config
-# All user data (config.json, state.json, presets/, configs/, ...) — see src/core/paths.py
+# All user data (config.json, state.json, presets/, configs/, ...) â€” see src/core/paths.py
 user/
 *.log
 presets/*.json
@@ -33,6 +33,16 @@ configs/*.json
 config.json
 user_config.json
 settings.json
+
+# Local Claude settings & private keys
+.claude/settings.local.json
+.env
+.env.*
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
 
 # Test / lint / type-check caches
 .pytest_cache/
