@@ -129,6 +129,7 @@ _FIELD_MAP = {
     'fov_recovery_duration_ms':   'aim.fov_reduce.recovery_ms',
     'fov_dynamic_safeguards':     'aim.fov_reduce.dynamic_safeguards',
     'fov_dynamic_variant':        'aim.fov_reduce.dynamic_variant',
+    'fov_radius_control_enabled': 'aim.fov_reduce.radius_control',
     'fov_retention_enabled':      'aim.fov_reduce.retention_enabled',
     'fov_retention_pct':          'aim.fov_reduce.retention_pct',
     'max_move_per_frame_px':      'aim.max_move_per_frame_px',
@@ -562,6 +563,7 @@ class Config:
         # Dynamic mode only: (1) cap tightness by boundary proximity like Adaptive does,
         # (2) don't trust speed/direction until the lock has settled. Off = original feel.
         self.fov_dynamic_safeguards: bool = False
+        self.fov_radius_control_enabled: bool = True  # Adaptive/Dynamic only: False keeps the FOV at full size (no shrink/grow)
         self.fov_dynamic_variant: str = 'new'        # Dynamic Signals: 'new' (noise-aware) / 'old' (the original per-frame signals)
         # Lock retention: a locked target that falls outside the shrunk FOV keeps its identity
         # (tracked, not aimed at) while inside the retention FOV = configured FOV * pct. Needs
@@ -1671,6 +1673,7 @@ def _validate_tracking(config: Config) -> None:
     config.fov_min_size_duration = float(max(0.0, min(30.0, _finite(getattr(config, 'fov_min_size_duration', 1.0), 1.0))))
     config.fov_dynamic_safeguards = bool(getattr(config, 'fov_dynamic_safeguards', False))
     config.fov_dynamic_variant = 'old' if str(getattr(config, 'fov_dynamic_variant', 'new')).lower() == 'old' else 'new'
+    config.fov_radius_control_enabled = bool(getattr(config, 'fov_radius_control_enabled', True))
     config.fov_retention_enabled = bool(getattr(config, 'fov_retention_enabled', False))
     config.fov_retention_pct = float(max(100.0, min(400.0, _finite(getattr(config, 'fov_retention_pct', 100.0), 100.0))))
     config.fov_expand_delay_ms = int(max(0, min(5000, _finite(getattr(config, 'fov_expand_delay_ms', 200), 200))))

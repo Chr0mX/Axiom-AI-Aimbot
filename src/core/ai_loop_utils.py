@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from .anchor_fov import anchor_fov_active
 from .anchor_prediction import anchor_active
 from .config import EXTERNAL_CAPTURE_METHODS
+from .fov_mode import radius_control_off
 from .target_tracking import box_iou, clamp, clamp01, edge_ratio as _edge_ratio, find_continuation, lost_timeout_s
 
 if TYPE_CHECKING:
@@ -352,7 +353,7 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float)
     full_size = int(getattr(config, 'fov_size', 0) or 0)
     full_height = int(getattr(config, 'fov_height', full_size) or full_size)
 
-    if not getattr(config, 'fov_reduce_on_target_enabled', False):
+    if not getattr(config, 'fov_reduce_on_target_enabled', False) or radius_control_off(config):
         state.fov_reduce_since = 0.0
         state.fov_scale = 1.0
         state.fov_last_t = 0.0
@@ -660,6 +661,7 @@ def active_retention_fov(config: Config) -> Optional[Tuple[int, int]]:
     if (getattr(config, 'fov_retention_enabled', False)
             and getattr(config, 'sticky_lock_enabled', False)
             and getattr(config, 'fov_reduce_on_target_enabled', False)
+            and not radius_control_off(config)
             and not anchor_fov_active(config)):      # Anchor FOV owns the radius: no shrink to retain against
         return retention_fov_size(config)
     return None
@@ -702,6 +704,7 @@ def resolve_retained_lock(
     if (not getattr(config, 'fov_retention_enabled', False)
             or not getattr(config, 'sticky_lock_enabled', False)
             or not getattr(config, 'fov_reduce_on_target_enabled', False)
+            or radius_control_off(config)
             or anchor_fov_active(config)
             or state.locked_box is None or len(all_boxes) <= len(boxes)):
         state.retained_since = 0.0

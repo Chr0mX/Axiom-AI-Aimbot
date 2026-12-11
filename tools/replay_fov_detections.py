@@ -93,7 +93,7 @@ def _iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def build_config(core_config, preset_path, mode, screen, dynamic_variant=None):
+def build_config(core_config, preset_path, mode, screen, dynamic_variant=None, radius_control=None):
     """A ``Config`` from a preset / config file (any layout ``from_dict`` reads), optionally with another FOV mode."""
     with mock.patch.object(core_config, "_get_screen_size", return_value=screen):
         cfg = core_config.Config()
@@ -102,6 +102,8 @@ def build_config(core_config, preset_path, mode, screen, dynamic_variant=None):
     if mode:
         from core import fov_mode
         fov_mode.apply_mode(cfg, mode)
+    if radius_control is not None:
+        cfg.fov_radius_control_enabled = bool(radius_control)   # Adaptive/Dynamic only; an older checkout ignores it
     if dynamic_variant:
         cfg.fov_dynamic_variant = dynamic_variant      # only read in Dynamic; an older checkout simply ignores it
     return cfg
@@ -116,7 +118,8 @@ def replay(args) -> int:
     det = json.load(open(args.detections))
     cx, cy = det.get("crosshair", [320.0, 320.0])
     fs = det.get("frame_size") or [int(cx * 2), int(cy * 2)]
-    cfg = build_config(core_config, args.preset, args.mode, (int(fs[0]), int(fs[1])), getattr(args, "dynamic_variant", None))
+    cfg = build_config(core_config, args.preset, args.mode, (int(fs[0]), int(fs[1])), getattr(args, "dynamic_variant", None),
+                       {"on": True, "off": False}.get(getattr(args, "radius_control", None)))
     hyst = getattr(U, "filter_boxes_with_hysteresis", None)
     use_hyst = hyst is not None and getattr(U, "boundary_hysteresis_active", lambda c: False)(cfg)
     st = LoopState()
@@ -246,6 +249,7 @@ def main() -> int:
     p.add_argument("--detections", required=True)
     p.add_argument("--preset", help="preset or config JSON (default: built-in defaults)")
     p.add_argument("--mode", choices=("off", "fixed", "adaptive", "dynamic"), help="override the FOV mode")
+    p.add_argument("--radius-control", choices=("on", "off"), help="FOV Radius switch (Adaptive/Dynamic only; off = full-size FOV)")
     p.add_argument("--dynamic-variant", choices=("new", "old"), help="Dynamic Signals override (Dynamic mode only)")
     p.add_argument("--src", default=default_src, help="src directory of the checkout to replay with")
     p.add_argument("--json")
