@@ -839,7 +839,7 @@
     var shrink = on;
     show("inf-fov-mode-card", true);
     show("inf-fov-dynsafe-card", shrink && mode === "dynamic");
-    show("inf-fov-dynvariant-card", shrink && mode === "dynamic");
+    show("inf-fov-dynvariant-card", shrink && (mode === "adaptive" || mode === "dynamic"));
     show("inf-fov-retention-card", shrink && sticky);
     show("inf-fov-retention-pct-card", shrink && sticky && ret);
     updateAnchorFovVisibility();
@@ -2989,7 +2989,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "41") return;
+    if (cssVer !== "42") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

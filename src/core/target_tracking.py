@@ -153,7 +153,7 @@ class TargetTracker:
         self.turn_ema: float = 0.0      # per-frame direction change (Anchor Smart Centre Tracking reads this one)
         self.turn_w_ema: float = 0.0    # noise-aware, windowed direction change (Dynamic FOV reads this one)
         self.edge_ratio: float = 0.0
-        # The original (1f774e0) per-frame signals, kept only for the FOV "Dynamic Signals: Old" variant:
+        # The original (1f774e0) per-frame signals, kept only for the "FOV Behaviour: Old" setting (Adaptive + Dynamic):
         # per-frame finite-difference speed and the edge ratio without the noise gate.
         self.speed_frame_ema: float = 0.0
         self.edge_ratio_raw: float = 0.0

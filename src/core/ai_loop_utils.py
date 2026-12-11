@@ -289,8 +289,9 @@ def _fov_tightness(mode: str, config: Config, state: LoopState, now: Optional[fl
     # The tracker's smoothed edge/speed/turn signals. With Anchor Prediction on,
     # they are nudged by what the predicted box says is about to happen
     # (core/anchor_prediction.py FovAdjuster); off, they are the raw values.
-    if mode == 'dynamic' and dynamic_old_active(config):
-        # "Dynamic Signals: Old" - the original per-frame signals (no window, no noise floor, no edge gate).
+    if fov_old_active(config):
+        # "FOV Behaviour: Old" (Adaptive / Dynamic) - the original 1f774e0 signals: per-frame speed/turn (Dynamic
+        # only reads those) and the edge ratio without the noise gate.
         sig_edge, sig_speed, sig_turn = tr.edge_ratio_raw, tr.speed_frame_ema, tr.turn_ema
     else:
         sig_edge, sig_speed, sig_turn = tr.edge_ratio, tr.speed_ema, tr.turn_w_ema
@@ -523,16 +524,21 @@ def boundary_hysteresis_active(config) -> bool:
     run exactly the plain filter_boxes_by_fov() call."""
     from .fov_mode import ADAPTIVE, DYNAMIC, mode_from_config
     mode = mode_from_config(config)
-    if mode == DYNAMIC and dynamic_old_active(config):
-        return False                      # "Dynamic Signals: Old" is the original Dynamic, with no boundary hold
+    if fov_old_active(config):
+        return False                      # "FOV Behaviour: Old" is the original Adaptive/Dynamic, with no boundary hold
     return mode in (ADAPTIVE, DYNAMIC)
 
 
-def dynamic_old_active(config) -> bool:
-    """True while FOV Mode is Dynamic and "Dynamic Signals" is set to Old (the 1f774e0 behaviour: per-frame
-    speed/turn that read detector jitter as motion, and the plain FOV filter). Any other value means New."""
-    from .fov_mode import DYNAMIC, mode_from_config
-    return str(getattr(config, 'fov_dynamic_variant', 'new')) == 'old' and mode_from_config(config) == DYNAMIC
+def fov_old_active(config) -> bool:
+    """True while FOV Mode is Adaptive or Dynamic and "FOV Behaviour" is set to Old: the 1f774e0 behaviour, i.e.
+    the tracker's original un-gated edge ratio (and, for Dynamic, its per-frame speed/turn that read detector
+    jitter as motion) and the plain FOV filter with no boundary hold. Fixed, Off and Anchor never use it."""
+    from .fov_mode import ADAPTIVE, DYNAMIC, mode_from_config
+    return (str(getattr(config, 'fov_dynamic_variant', 'new')) == 'old'
+            and mode_from_config(config) in (ADAPTIVE, DYNAMIC))
+
+
+dynamic_old_active = fov_old_active      # earlier name (it used to be Dynamic only); kept for old callers
 
 
 def boundary_margin_px(pos_sigma: float, fov_w: float, fov_h: float) -> float:

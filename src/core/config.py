@@ -562,7 +562,7 @@ class Config:
         # Dynamic mode only: (1) cap tightness by boundary proximity like Adaptive does,
         # (2) don't trust speed/direction until the lock has settled. Off = original feel.
         self.fov_dynamic_safeguards: bool = False
-        self.fov_dynamic_variant: str = 'new'        # Dynamic Signals: 'new' (noise-aware) / 'old' (the original per-frame signals)
+        self.fov_dynamic_variant: str = 'new'        # FOV Behaviour (Adaptive + Dynamic): 'new' (noise-aware) / 'old' (the original 1f774e0 signals)
         # Lock retention: a locked target that falls outside the shrunk FOV keeps its identity
         # (tracked, not aimed at) while inside the retention FOV = configured FOV * pct. Needs
         # Sticky Target Lock + Reduce FOV. Off = the lock is dropped as soon as the FOV excludes it.

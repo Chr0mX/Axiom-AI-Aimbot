@@ -1,11 +1,12 @@
-"""FOV Mode Dynamic has two signal variants (``fov_dynamic_variant``): ``new`` (the default, noise-aware windowed
-speed/turn plus boundary hysteresis) and ``old`` (the original Dynamic, commit 1f774e0: per-frame speed that reads
-detector jitter as motion, the original edge ratio, and the plain FOV filter).
+"""FOV Modes Adaptive and Dynamic have two behaviours (``fov_dynamic_variant``, shown as "FOV Behaviour"): ``new``
+(the default, noise-aware windowed signals plus boundary hysteresis) and ``old`` (the original Adaptive/Dynamic,
+commit 1f774e0: per-frame signals that read detector jitter as motion, the original edge ratio, and the plain FOV
+filter).
 
-``dynamic_variant_golden.json`` holds sha256 digests of Dynamic FOV width/height trajectories recorded by running
-``record_all()`` against a checkout of 1f774e0 (``old``) and of the commit before this setting existed (``new``), see
-``write_golden``.  A pass means ``old`` reproduces the original Dynamic bit for bit and ``new`` is unchanged.
-Fixed, Adaptive and Anchor must not depend on the setting at all.
+``dynamic_variant_golden.json`` holds sha256 digests of Dynamic and Adaptive FOV width/height trajectories recorded by
+running ``record_all()`` against a checkout of 1f774e0 (``old``) and of the commit before the setting reached Adaptive
+(``new``), see ``write_golden``.  A pass means ``old`` reproduces the original behaviour bit for bit and ``new`` is
+unchanged.  Fixed and Anchor must not depend on the setting at all.  Keys without a mode segment are Dynamic.
 """
 import hashlib
 import json
@@ -45,6 +46,7 @@ def _burst(el):
 
 
 PATHS = {"still": _still, "burst": _burst}
+ADAPTIVE_CONFIGS = {k: v for k, v in CONFIGS.items() if k != "safeguards"}   # Dynamic Safeguards is Dynamic only
 
 
 def _digest(values):
@@ -70,12 +72,15 @@ def _digest_run(mode, variant, path, fps, noise, cfg_kw):
 def record_all(variants=("old", "new")):
     out = {}
     for variant in variants:
-        for name, kw in CONFIGS.items():
-            for path in PATHS:
-                for kind, sigma in NOISES:
-                    for fps in FPS:
-                        out[f"{variant}/{name}/{path}/{kind}/{fps}"] = _digest_run(
-                            "dynamic", variant, path, fps, (kind, sigma), kw)
+        for mode, configs in (("dynamic", CONFIGS), ("adaptive", ADAPTIVE_CONFIGS)):
+            for name, kw in configs.items():
+                for path in PATHS:
+                    for kind, sigma in NOISES:
+                        for fps in FPS:
+                            key = f"{variant}/{name}/{path}/{kind}/{fps}"
+                            if mode != "dynamic":
+                                key = f"{mode}/{key}"
+                            out[key] = _digest_run(mode, variant, path, fps, (kind, sigma), kw)
     return out
 
 
@@ -94,13 +99,17 @@ GOLD = json.load(open(_GOLDEN, encoding="utf-8")) if os.path.exists(_GOLDEN) els
 
 
 @pytest.mark.parametrize("key", sorted(GOLD))
-def test_dynamic_trajectory_matches_the_reference_bit_for_bit(key):
-    variant, name, path, kind, fps = key.split("/")
-    assert _digest_run("dynamic", variant, path, int(fps), (kind, dict(NOISES)[kind]), CONFIGS[name]) == GOLD[key]
+def test_trajectory_matches_the_reference_bit_for_bit(key):
+    parts = key.split("/")
+    mode = parts.pop(0) if len(parts) == 6 else "dynamic"
+    variant, name, path, kind, fps = parts
+    configs = CONFIGS if mode == "dynamic" else ADAPTIVE_CONFIGS
+    assert _digest_run(mode, variant, path, int(fps), (kind, dict(NOISES)[kind]), configs[name]) == GOLD[key]
 
 
 def test_the_golden_covers_every_scenario():
-    assert len(GOLD) == 2 * len(CONFIGS) * len(PATHS) * len(NOISES) * len(FPS)
+    per = len(PATHS) * len(NOISES) * len(FPS)
+    assert len(GOLD) == 2 * (len(CONFIGS) + len(ADAPTIVE_CONFIGS)) * per
 
 
 def test_old_and_new_really_differ_on_a_still_jittery_target():
@@ -113,7 +122,15 @@ def test_old_and_new_really_differ_on_a_still_jittery_target():
     assert mean(old.w[k:]) > mean(new.w[k:]) + 15.0         # Old stays visibly wider on detector noise
 
 
-@pytest.mark.parametrize("mode", ["fixed", "adaptive", "anchor"])
+def test_adaptive_old_and_new_really_differ_on_a_jittery_target():
+    """Old keeps the raw edge ratio and the plain FOV filter, so detector jitter moves the Adaptive FOV differently."""
+    kw = ADAPTIVE_CONFIGS["tight"]
+    new = _run("adaptive", "new", "still", 60, ("white", 1.5), kw)
+    old = _run("adaptive", "old", "still", 60, ("white", 1.5), kw)
+    assert new.w != old.w
+
+
+@pytest.mark.parametrize("mode", ["fixed", "anchor"])
 def test_other_modes_ignore_the_setting(mode):
     a = _run(mode, "new", "burst", 60, ("white", 1.5), {})
     b = _run(mode, "old", "burst", 60, ("white", 1.5), {})
@@ -127,9 +144,9 @@ def test_the_default_is_new_and_a_missing_or_unknown_value_means_new():
     assert a.w == b.w == c.w
 
 
-def test_hysteresis_is_off_only_for_dynamic_old():
+def test_hysteresis_is_off_only_for_old_in_adaptive_and_dynamic():
     cases = {
-        ("dynamic", "old"): False, ("dynamic", "new"): True, ("adaptive", "old"): True, ("adaptive", "new"): True,
+        ("dynamic", "old"): False, ("dynamic", "new"): True, ("adaptive", "old"): False, ("adaptive", "new"): True,
         ("fixed", "old"): False, ("fixed", "new"): False, ("anchor", "old"): False, ("off", "old"): False,
     }
     from core import config as core_config
@@ -141,7 +158,7 @@ def test_hysteresis_is_off_only_for_dynamic_old():
         fov_mode.apply_mode(cfg, mode)
         cfg.fov_dynamic_variant = variant
         assert U.boundary_hysteresis_active(cfg) is expect, (mode, variant)
-        assert U.dynamic_old_active(cfg) is (mode == "dynamic" and variant == "old")
+        assert U.fov_old_active(cfg) is (mode in ("adaptive", "dynamic") and variant == "old")
 
 
 def test_tracker_keeps_the_original_per_frame_signals():

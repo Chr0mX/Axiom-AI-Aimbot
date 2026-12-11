@@ -103,7 +103,7 @@ def build_config(core_config, preset_path, mode, screen, dynamic_variant=None):
         from core import fov_mode
         fov_mode.apply_mode(cfg, mode)
     if dynamic_variant:
-        cfg.fov_dynamic_variant = dynamic_variant      # only read in Dynamic; an older checkout simply ignores it
+        cfg.fov_dynamic_variant = dynamic_variant      # read by Adaptive and Dynamic; an older checkout simply ignores it
     return cfg
 
 
@@ -246,7 +246,7 @@ def main() -> int:
     p.add_argument("--detections", required=True)
     p.add_argument("--preset", help="preset or config JSON (default: built-in defaults)")
     p.add_argument("--mode", choices=("off", "fixed", "adaptive", "dynamic"), help="override the FOV mode")
-    p.add_argument("--dynamic-variant", choices=("new", "old"), help="Dynamic Signals override (Dynamic mode only)")
+    p.add_argument("--dynamic-variant", choices=("new", "old"), help="FOV Behaviour override (Adaptive and Dynamic)")
     p.add_argument("--src", default=default_src, help="src directory of the checkout to replay with")
     p.add_argument("--json")
     c = sub.add_parser("compare")
