@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=43">
+  <link rel="stylesheet" href="styles.css?v=44">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1770,6 +1770,101 @@
           </div>
           </section>
 
+          <section class="module hidden" id="aim-refine-sec">
+          <div class="field-group-title">Aim Refinements</div>
+          <div class="field-group">
+            <div class="field-card" id="aim-refine-stabilise-card">
+              <div class="field-info">
+                <div class="field-title">Aim Point Stabilisation</div>
+                <div class="field-desc">Steadies the aim point against detector jitter without lagging real movement. Noise Gate holds the point still while it only jitters; One-Euro smooths harder the slower the target moves.</div>
+              </div>
+              <div class="field-control">
+                <select id="aim-refine_stabilise_mode" data-key="refine_stabilise_mode" data-type="choice">
+                  <option value="off">Off</option>
+                  <option value="gate">Noise Gate</option>
+                  <option value="one_euro">One-Euro</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-point-card">
+              <div class="field-info">
+                <div class="field-title">Target Point Consistency</div>
+                <div class="field-desc">Replaces the hard crouch switch with a hysteresis band and a smooth blend to centre mass, and leans toward centre mass while the detection is unsure. Otherwise the aim point is unchanged.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-refine_point_enabled" data-key="refine_point_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-band-card">
+              <div class="field-info">
+                <div class="field-title">Vertical Dead-Zone</div>
+                <div class="field-desc">Ignores vertical errors that are only detector jitter, so the crosshair stops twitching on a still target. It closes while the target really moves and never exceeds 6% of the box height.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-refine_band_enabled" data-key="refine_band_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-vlead-card">
+              <div class="field-info">
+                <div class="field-title">Vertical Aim Lead</div>
+                <div class="field-desc">Refines the vertical part of the Aim Lead. Shrink removes the lead that jitter alone would create; Kalman uses a separate vertical filter that adapts to jumps and crouches.</div>
+              </div>
+              <div class="field-control">
+                <select id="aim-refine_vlead_mode" data-key="refine_vlead_mode" data-type="choice">
+                  <option value="off">Off</option>
+                  <option value="shrink">Shrink</option>
+                  <option value="kalman">Kalman</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-guard-card">
+              <div class="field-info">
+                <div class="field-title">Overshoot Guard</div>
+                <div class="field-desc">Stops ringing when the aim loop reacts late: subtracts the moves already sent but not yet visible in the frame, limits the P gain to what the measured delay allows, and brakes after an overshoot.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-refine_guard_enabled" data-key="refine_guard_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-comp-card">
+              <div class="field-info">
+                <div class="field-title">Compensation Strength</div>
+                <div class="field-desc">How much of the moves still in flight is subtracted from the aim error. 0 = none, 100% = all of it.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-refine_guard_comp_pct" data-key="refine_guard_comp_pct" data-advanced="1" data-type="number" min="0" max="100" step="5">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-latency-card">
+              <div class="field-info">
+                <div class="field-title">Extra Latency</div>
+                <div class="field-desc">Display and game latency Axiom cannot measure, counted as in flight. 0 counts only the measured part.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-refine_guard_latency_ms" data-key="refine_guard_latency_ms" data-advanced="1" data-type="number" min="0" max="200" step="5">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-diag-card">
+              <div class="field-info">
+                <div class="field-title">Refinement Diagnostics</div>
+                <div class="field-desc">Measures aim error, detector noise, overshoots and dead-zone use while you aim.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-refine_diag_enabled" data-key="refine_diag_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="aim-refine-stats-card">
+              <div class="field-info">
+                <div class="field-title">Measured</div>
+                <div class="field-desc">Measured while you aim.</div>
+                <pre class="field-desc speed-result" id="aim-refine-stats-text">No data yet.</pre>
+              </div>
+            </div>
+          </div>
+          </section>
+
           <section class="module">
           <div class="field-group-title">Target Point Tracking</div>
           <div class="field-group">
@@ -2957,6 +3052,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=43"></script>
+  <script src="app.js?v=44"></script>
 </body>
 </html>

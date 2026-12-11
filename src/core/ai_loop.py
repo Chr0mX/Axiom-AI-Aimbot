@@ -1326,6 +1326,8 @@ def ai_logic_loop(
                         config.display_locked_box_is_decaying = False
                         config.aim_prediction_active = False
                         anchor_reset(config, state)
+                        if state.am is not None:
+                            state.am.reset()
                         config.lock_track_only = False
                         # Target lost — clear stale prediction/Kalman state so a
                         # newly-acquired target isn't corrupted by the old one's history.

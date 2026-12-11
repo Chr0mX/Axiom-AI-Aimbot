@@ -228,6 +228,15 @@ _FIELD_MAP = {
     'proximity_strength':         'tracking.proximity.strength',
     'proximity_compete_pct':      'tracking.proximity.compete_pct',
     'proximity_dwell_ms':         'tracking.proximity.dwell_ms',
+    # Aim refinements for the Adaptive / Dynamic FOV modes (core/aim_refine.py); every switch off by default
+    'refine_guard_enabled':       'tracking.refine.guard.enabled',
+    'refine_guard_comp_pct':      'tracking.refine.guard.comp_pct',
+    'refine_guard_latency_ms':    'tracking.refine.guard.latency_ms',
+    'refine_point_enabled':       'tracking.refine.point.enabled',
+    'refine_stabilise_mode':      'tracking.refine.stabilise_mode',
+    'refine_vlead_mode':          'tracking.refine.vlead_mode',
+    'refine_band_enabled':        'tracking.refine.band.enabled',
+    'refine_diag_enabled':        'tracking.refine.diag',
 
     # --- performance ---
     'thread_priority':            'performance.thread_priority',
@@ -711,6 +720,17 @@ class Config:
         self.proximity_strength: int = 50          # % (0-100): how strongly it shifts the composite score
         self.proximity_compete_pct: int = 150      # % of a box width within which two detections compete
         self.proximity_dwell_ms: int = 120         # a near/far swap must hold this long
+        # Aim refinements (core/aim_refine.py). Reached only while the FOV mode is Adaptive or Dynamic; all off.
+        self.refine_guard_enabled: bool = False    # overshoot guard: in-flight compensation, Kp bound, brake, anti-windup
+        self.refine_guard_comp_pct: int = 60       # % of the moves still in flight that are subtracted from the error
+        self.refine_guard_latency_ms: int = 0      # extra display/game latency counted as "in flight" (0 = provable only)
+        self.refine_point_enabled: bool = False    # target-point consistency (posture band, latched fraction, ...)
+        self.refine_stabilise_mode: str = 'off'    # aim-point stabilisation: 'off' / 'gate' / 'one_euro'
+        self.refine_vlead_mode: str = 'off'        # vertical Aim Lead: 'off' / 'shrink' / 'kalman'
+        self.refine_band_enabled: bool = False     # vertical soft dead-zone with hysteresis
+        self.refine_diag_enabled: bool = False     # publish aim-error telemetry (aim_refine_stats)
+        self.aim_refine_stats: dict = {}           # runtime: telemetry published by core/aim_refine.py
+        self.aim_refine_stats_t: float = 0.0       # runtime: perf_counter() when it was published
 
         # Confidence box color theme
         self.box_color_theme: str = "default"  # "default" | "cyan" | "red" | "yellow" | "white" | "purple"
@@ -1346,6 +1366,7 @@ def validate_config(config_instance: Config) -> None:
     _validate_anchor(config_instance)
     _validate_anchor_fov(config_instance)
     _validate_tracking(config_instance)
+    _validate_refine(config_instance)
     _validate_box_style(config_instance)
     _validate_web_esp(config_instance)
     _validate_gpu_monitor(config_instance)
@@ -1689,6 +1710,18 @@ def _validate_tracking(config: Config) -> None:
     tc = max(0.0, min(1.0, _finite(getattr(config, 'tracking_confidence', 0.0), 0.0)))
     mc = _finite(getattr(config, 'min_confidence', 0.8), 0.8)
     config.tracking_confidence = 0.0 if tc <= 0.0 else min(tc, mc)
+
+
+def _validate_refine(config: Config) -> None:
+    """Clamp the aim-refinement switches and knobs (core/aim_refine.py)."""
+    for _name in ('refine_guard_enabled', 'refine_point_enabled', 'refine_band_enabled', 'refine_diag_enabled'):
+        setattr(config, _name, bool(getattr(config, _name, False)))
+    config.refine_guard_comp_pct = int(max(0, min(100, _finite(getattr(config, 'refine_guard_comp_pct', 60), 60))))
+    config.refine_guard_latency_ms = int(max(0, min(200, _finite(getattr(config, 'refine_guard_latency_ms', 0), 0))))
+    if getattr(config, 'refine_stabilise_mode', 'off') not in ('off', 'gate', 'one_euro'):
+        config.refine_stabilise_mode = 'off'
+    if getattr(config, 'refine_vlead_mode', 'off') not in ('off', 'shrink', 'kalman'):
+        config.refine_vlead_mode = 'off'
 
 
 def _validate_mouse_method(config: Config) -> None:

@@ -78,6 +78,9 @@ class LoopState:
     # Target relationship analysis (core/target_relations.py), created lazily, only used while
     # proximity_enabled.
     relations: Any = None
+    # Aim refinements for Adaptive/Dynamic (core/aim_refine.py), created lazily, None while every switch is off or the
+    # FOV mode is anything else.
+    am: Any = None
     # Weapon/optic context for the projectile lead (core/weapon_context.py): tracker + last poll time.
     weapon_ctx: Any = None
     weapon_ctx_t: float = 0.0

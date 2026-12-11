@@ -212,6 +212,16 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "proximity_strength": {"type": "int", "min": 0, "max": 100},
         "proximity_compete_pct": {"type": "int", "min": 100, "max": 300},
         "proximity_dwell_ms": {"type": "int", "min": 40, "max": 500},
+        # Aim Refinements (aim_page.py's Aim Refinements group; core/aim_refine.py). Adaptive / Dynamic FOV
+        # Mode only: the group is hidden otherwise (server extra refine_active) and the code is a no-op.
+        "refine_stabilise_mode": {"type": "choice", "choices": ["off", "gate", "one_euro"]},
+        "refine_point_enabled": {"type": "bool"},
+        "refine_band_enabled": {"type": "bool"},
+        "refine_vlead_mode": {"type": "choice", "choices": ["off", "shrink", "kalman"]},
+        "refine_guard_enabled": {"type": "bool"},
+        "refine_guard_comp_pct": {"type": "int", "min": 0, "max": 100},
+        "refine_guard_latency_ms": {"type": "int", "min": 0, "max": 200},
+        "refine_diag_enabled": {"type": "bool"},
         "prediction_enabled": {"type": "bool"},
         "prediction_horizon_ms": {"type": "float", "min": 5, "max": 50},
         "prediction_max_velocity": {"type": "float", "min": 300, "max": 8000},
@@ -581,6 +591,10 @@ def get_tab_settings(config, tab: str) -> dict:
         # Read-only extra: the Anchor Estimator group is shown while Box Prediction (Inference tab) is on
         # (same rule as aim_page._updateAnchorEstimatorVisibility()).
         result["anchor_enabled"] = bool(getattr(config, "anchor_enabled", False))
+        # Aim Refinements apply only while the FOV Mode (Inference tab) is Adaptive or Dynamic
+        # (same rule as aim_page._updateRefineVisibility(), via core.aim_refine.mode_allows()).
+        from .aim_refine import mode_allows as _refine_allows
+        result["refine_active"] = bool(_refine_allows(config))
 
     if tab == "keys":
         # Read-only extras — these three drive the Keys & HW panel's own

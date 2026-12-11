@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 
 from win_utils import send_mouse_move
 
+from . import aim_refine
 from .ai_loop_state import LoopState
 from .ai_loop_utils import anchor_on_match, anchor_ref_box
 from .humanization import apply_humanization
@@ -270,7 +271,8 @@ def process_aiming(
         # suppression right when it's needed. Reset the gate's timestamp
         # whenever the selected box isn't a continuation of the previous one.
         _iou_thresh = _STICKY_IOU_BASE
-        if _prev_locked_box is None or box_iou(_prev_locked_box, selected_box) < _iou_thresh:
+        _new_lock = _prev_locked_box is None or box_iou(_prev_locked_box, selected_box) < _iou_thresh
+        if _new_lock:
             state.aim_y_last_target_t = 0.0
             # Same "is this genuinely a new target" edge as above — arms the
             # acquisition-phase guard below (state.lock_acquired_t) exactly
@@ -299,6 +301,18 @@ def process_aiming(
             config.display_locked_box = list(selected_box)
             config.display_locked_box_is_decaying = False
 
+        # --- Aim refinements (core/aim_refine.py): None unless a switch is on AND the FOV mode is Adaptive/Dynamic ---
+        _am = aim_refine.activate(config, state)
+        if _am is not None:
+            _am.begin_frame(current_time)
+            if _new_lock:
+                _am.on_new_lock(state.tracker.pos_sigma)
+            _ce = state.tracker.conf_ema
+            _refined = _am.point(selected_box, aim_part, head_height_ratio, config,
+                                 _ce if _ce > 0.0 else _conf, current_time, _new_lock)
+            if _refined is not None:
+                target_x, target_y = _refined
+
         # --- Camera-drift-compensated coordinate frame for prediction/smoothing ---
         # The predictor and Kalman filter both estimate target velocity from
         # how its position changes frame-to-frame. Feeding them the raw
@@ -321,6 +335,9 @@ def process_aiming(
             pred_y = target_y - state.cam_drift_y
         else:
             pred_x, pred_y = target_x, target_y
+        if _am is not None:
+            pred_x, pred_y = _am.stabilise(pred_x, pred_y)
+            _am.observe_target(pred_x, pred_y)
 
         # --- Acquisition-phase guard ---
         # For a short window right after a fresh lock, the crosshair is still
@@ -353,6 +370,8 @@ def process_aiming(
         if getattr(config, 'prediction_enabled', False):
             if _in_acquisition:
                 _get_predictor(config).reset()
+                if _am is not None:
+                    _am.reset_lead()
             horizon_s = _plan.horizon_s       # == the base horizon (incl. adaptive lead) unless the projectile lead is on
             # Optionally time each sample by when its frame was captured, so
             # a slow inference doesn't look like the target slowing down.
@@ -360,9 +379,15 @@ def process_aiming(
                 now_t = state.frame_capture_t
             else:
                 now_t = time.perf_counter()
+            _lead_in_x, _lead_in_y = pred_x, pred_y
             pred_x, pred_y = _get_predictor(config).update(pred_x, pred_y, now_t, horizon_s, _plan.zoom_scale)
+            if _am is not None:
+                pred_x, pred_y = _am.lead(_lead_in_x, _lead_in_y, pred_x, pred_y, horizon_s,
+                                          _get_predictor(config), current_time, now_t)
         elif _predictor is not None:
             _predictor.reset()
+            if _am is not None:
+                _am.reset_lead()
 
         # --- Kalman filter aim-point smoothing (optional) ---
         if getattr(config, 'kalman_enabled', False):
@@ -413,6 +438,7 @@ def process_aiming(
         _finish_aim_move(
             config, state, pid_x, pid_y, mouse_method, current_time,
             errorX, errorY, target_y, selected_box[3] - selected_box[1],
+            am=_am, new_lock=_new_lock,
         )
 
         return
@@ -421,11 +447,15 @@ def process_aiming(
 def _finish_aim_move(
     config, state, pid_x, pid_y, mouse_method, current_time,
     errorX, errorY, target_y, box_height,
+    am=None, new_lock=False,
 ) -> None:
-    del box_height
     # Opt-in: pass the frame time so the PID's P/I terms are time-normalised.
     _now = current_time if getattr(config, 'pid_time_normalize', False) else None
-    dx, dy = pid_x.update(errorX, _now), pid_y.update(errorY, _now)
+    if am is None:
+        dx, dy = pid_x.update(errorX, _now), pid_y.update(errorY, _now)
+    else:
+        # Adaptive/Dynamic aim refinements (in-flight compensation, vertical band, overshoot guard)
+        dx, dy = am.pid_step(config, state, pid_x, pid_y, errorX, errorY, _now, box_height, new_lock)
 
     if getattr(config, 'aim_ema_smoothing_enabled', False):
         factor = float(getattr(config, 'aim_ema_smoothing', 0.5) or 0.5)
@@ -475,6 +505,7 @@ def _finish_aim_move(
     state.aim_carry_x = raw_x - move_x
     state.aim_carry_y = raw_y - move_y
 
+    _pre_x, _pre_y = move_x, move_y
     if getattr(config, 'max_move_per_frame_px', 0) > 0:
         _mx, _my = _apply_per_frame_cap(float(move_x), float(move_y), config)
         move_x, move_y = int(round(_mx)), int(round(_my))
@@ -485,6 +516,8 @@ def _finish_aim_move(
 
     if move_x != 0 or move_y != 0:
         send_mouse_move(move_x, move_y, method=mouse_method)
+    if am is not None:
+        am.after_move(config, pid_x, pid_y, move_x, move_y, _pre_x, _pre_y)
 
 
 def apply_idle_micro_jitter(config: "Config", state: LoopState, mouse_method: str) -> None:

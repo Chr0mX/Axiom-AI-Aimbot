@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QSpinBox, QDoubleSpinBox,
 )
 from PyQt6.QtGui import QDesktopServices, QPainter, QColor, QPen
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from qfluentwidgets import (
     FluentIcon,
     ComboBox, SegmentedWidget,
@@ -16,6 +16,7 @@ from qfluentwidgets import (
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from core.aim_coupling import click_method_for_move
+from core.aim_refine import fresh_stats as _refine_fresh_stats, mode_allows as _refine_mode_allows, stats_text as _refine_stats_text
 from core.paths import src_dir
 from ..components.combo_utils import reset_items
 from ..components.notify import notify
@@ -128,6 +129,34 @@ _ANCHOR_EST_TEXT = (
      "How many recent detections the motion estimate uses (acceleration needs 4 or more). Separate from the Aim Lead History."),
     ("anchorMaxDistCard", "anchor_max_distance_pct", "Maximum Prediction Distance",
      "Longest predicted movement, as a % of the FOV size. 0 = no limit"),
+)
+
+# Aim Refinements (core/aim_refine.py): a contextual group, shown only while the FOV Mode (Inference page) is
+# Adaptive or Dynamic. (attribute, title key, English title, English description); one table drives construction,
+# load, visibility and retranslateUi(). Combo items: (key, English text).
+_REFINE_STAB_MODES = ('off', 'gate', 'one_euro')
+_REFINE_VLEAD_MODES = ('off', 'shrink', 'kalman')
+_REFINE_STAB_ITEMS = (("refine_stab_off", "Off"), ("refine_stab_gate", "Noise Gate"), ("refine_stab_one_euro", "One-Euro"))
+_REFINE_VLEAD_ITEMS = (("refine_vlead_off", "Off"), ("refine_vlead_shrink", "Shrink"), ("refine_vlead_kalman", "Kalman"))
+_REFINE_TEXT = (
+    ("refineStabiliseCard", "refine_stabilise", "Aim Point Stabilisation",
+     "Steadies the aim point against detector jitter without lagging real movement. Noise Gate holds the point still while it only jitters; One-Euro smooths harder the slower the target moves."),
+    ("refinePointCard", "refine_point", "Target Point Consistency",
+     "Replaces the hard crouch switch with a hysteresis band and a smooth blend to centre mass, and leans toward centre mass while the detection is unsure. Otherwise the aim point is unchanged."),
+    ("refineBandCard", "refine_band", "Vertical Dead-Zone",
+     "Ignores vertical errors that are only detector jitter, so the crosshair stops twitching on a still target. It closes while the target really moves and never exceeds 6% of the box height."),
+    ("refineVLeadCard", "refine_vlead", "Vertical Aim Lead",
+     "Refines the vertical part of the Aim Lead. Shrink removes the lead that jitter alone would create; Kalman uses a separate vertical filter that adapts to jumps and crouches."),
+    ("refineGuardCard", "refine_guard", "Overshoot Guard",
+     "Stops ringing when the aim loop reacts late: subtracts the moves already sent but not yet visible in the frame, limits the P gain to what the measured delay allows, and brakes after an overshoot."),
+    ("refineCompCard", "refine_comp", "Compensation Strength",
+     "How much of the moves still in flight is subtracted from the aim error. 0 = none, 100% = all of it."),
+    ("refineLatencyCard", "refine_latency", "Extra Latency",
+     "Display and game latency Axiom cannot measure, counted as in flight. 0 counts only the measured part."),
+    ("refineDiagCard", "refine_diag", "Refinement Diagnostics",
+     "Measures aim error, detector noise, overshoots and dead-zone use while you aim."),
+    ("refineStatsCard", "refine_stats", "Measured",
+     "Measured while you aim."),
 )
 
 
@@ -1410,6 +1439,45 @@ class AimPage(BasePage):
             self.anchorEstGroup.addSettingCard(card)
         self.addContent(self.anchorEstGroup)
 
+        # Aim Refinements (core/aim_refine.py): shown only while the FOV Mode is Adaptive or Dynamic.
+        self.refineGroup = SettingCardGroup(t("aim_refinements", "Aim Refinements"), self.scrollWidget)
+        _rt = {a: (k, ti, de) for a, k, ti, de in _REFINE_TEXT}
+
+        def _rtx(attr):
+            k, ti, de = _rt[attr]
+            return t(k, ti), t(k + "_desc", de)
+
+        def _refine_combo(attr, icon, items):
+            combo = ComboBox()
+            combo.addItems([t(k, d) for k, d in items])
+            combo.setMinimumWidth(180)
+            card = SettingCard(icon, *_rtx(attr), self.refineGroup)
+            card.hBoxLayout.addWidget(combo, 0)
+            card.hBoxLayout.addSpacing(16)
+            return card, combo
+
+        self.refineStabiliseCard, self.refineStabiliseCombo = _refine_combo(
+            "refineStabiliseCard", FluentIcon.SYNC, _REFINE_STAB_ITEMS)
+        self.refineVLeadCard, self.refineVLeadCombo = _refine_combo(
+            "refineVLeadCard", FluentIcon.MOVE, _REFINE_VLEAD_ITEMS)
+        for _a, _ico in (("refinePointCard", FluentIcon.PEOPLE), ("refineBandCard", FluentIcon.ALIGNMENT),
+                         ("refineGuardCard", FluentIcon.CERTIFICATE), ("refineDiagCard", FluentIcon.INFO)):
+            setattr(self, _a, SwitchSettingCard(_ico, *_rtx(_a), parent=self.refineGroup))
+        for _a, _ico, _lo, _hi, _fmt in (
+                ("refineCompCard", FluentIcon.SPEED_HIGH, 0, 100, lambda v: f"{v}%"),
+                ("refineLatencyCard", FluentIcon.HISTORY, 0, 200, lambda v: f"{v} ms")):
+            _ti, _de = _rtx(_a)
+            setattr(self, _a, SliderLabelCard(_ico, _ti, _lo, _hi, format_func=_fmt, description=_de,
+                                              slider_width=160, parent=self.refineGroup))
+        self.refineStatsCard = SettingCard(FluentIcon.INFO, *_rtx("refineStatsCard"), self.refineGroup)
+        for _a in ("refineStabiliseCard", "refinePointCard", "refineBandCard", "refineVLeadCard", "refineGuardCard",
+                   "refineCompCard", "refineLatencyCard", "refineDiagCard", "refineStatsCard"):
+            self.refineGroup.addSettingCard(getattr(self, _a))
+        self.addContent(self.refineGroup)
+        self._refineTimer = QTimer(self)                     # live readout while diagnostics are on (page visible)
+        self._refineTimer.timeout.connect(self._refreshRefineStats)
+        self._refineTimer.start(1000)
+
         # Target Area (shared aim-point geometry + auto-fire hit zone)
         self.targetAreaGroup.addSettingCard(self.aimPreview)
         self.targetAreaGroup.addSettingCard(self.customYCard)
@@ -1444,6 +1512,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             emaSmoothingCard emaAmountCard
             anchorStrengthCard anchorSmoothingCard anchorAccelCard anchorConfCard anchorHistoryCard anchorMaxDistCard
             proximityCompeteCard proximityDwellCard
+            refineCompCard refineLatencyCard
             lostTimeoutCard minLockCard switchThresholdCard reacquireRadiusCard trackConfCard
             """.split())
 
@@ -1522,6 +1591,16 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.proximityStrengthCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_strength', int(v)))
         self.proximityCompeteCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_compete_pct', int(v)))
         self.proximityDwellCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_dwell_ms', int(v)))
+
+        # Aim Refinements
+        self.refineStabiliseCombo.currentIndexChanged.connect(self._onRefineStabiliseChanged)
+        self.refineVLeadCombo.currentIndexChanged.connect(self._onRefineVLeadChanged)
+        self.refinePointCard.checkedChanged.connect(lambda c: self._setCfgValue('refine_point_enabled', bool(c)))
+        self.refineBandCard.checkedChanged.connect(lambda c: self._setCfgValue('refine_band_enabled', bool(c)))
+        self.refineGuardCard.checkedChanged.connect(self._onRefineGuardChanged)
+        self.refineCompCard.valueChanged.connect(lambda v: self._setCfgValue('refine_guard_comp_pct', int(v)))
+        self.refineLatencyCard.valueChanged.connect(lambda v: self._setCfgValue('refine_guard_latency_ms', int(v)))
+        self.refineDiagCard.checkedChanged.connect(self._onRefineDiagChanged)
 
         # Target Tracking
         self.predictionEnableCard.checkedChanged.connect(self._onPredictionEnableChanged)
@@ -1698,6 +1777,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self.anchorConfCard.setValue(int(round(float(getattr(self._config, 'anchor_confidence_threshold', 0.35)) * 100)))
             self.anchorHistoryCard.setValue(int(getattr(self._config, 'anchor_history_len', 6)))
             self.anchorMaxDistCard.setValue(int(round(float(getattr(self._config, 'anchor_max_distance_pct', 25.0)))))
+            self._loadRefineFromConfig()
             self._updateAimTuningVisibility()
 
             # Target Area
@@ -2376,6 +2456,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         for _a in ("proximityStrengthCard", "proximityCompeteCard", "proximityDwellCard"):
             getattr(self, _a).setVisible(prox_on)
         self._updateAnchorEstimatorVisibility()
+        self._updateRefineVisibility()
 
     def _updateAnchorEstimatorVisibility(self):
         """The estimator tuning shows while Box Prediction (Inference page, read from config) uses it.
@@ -2388,6 +2469,57 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
                      self.anchorHistoryCard, self.anchorMaxDistCard):
             card.setVisible(shared)
         self.anchorSmoothingCard.setVisible(shared and mode in ('smoothed', 'adaptive'))
+
+    # === Aim Refinements (core/aim_refine.py) ===
+
+    def _loadRefineFromConfig(self):
+        c = self._config
+        stab = str(getattr(c, 'refine_stabilise_mode', 'off'))
+        vlead = str(getattr(c, 'refine_vlead_mode', 'off'))
+        self.refineStabiliseCombo.setCurrentIndex(_REFINE_STAB_MODES.index(stab) if stab in _REFINE_STAB_MODES else 0)
+        self.refineVLeadCombo.setCurrentIndex(_REFINE_VLEAD_MODES.index(vlead) if vlead in _REFINE_VLEAD_MODES else 0)
+        self.refinePointCard.setChecked(bool(getattr(c, 'refine_point_enabled', False)))
+        self.refineBandCard.setChecked(bool(getattr(c, 'refine_band_enabled', False)))
+        self.refineGuardCard.setChecked(bool(getattr(c, 'refine_guard_enabled', False)))
+        self.refineCompCard.setValue(int(getattr(c, 'refine_guard_comp_pct', 60)))
+        self.refineLatencyCard.setValue(int(getattr(c, 'refine_guard_latency_ms', 0)))
+        self.refineDiagCard.setChecked(bool(getattr(c, 'refine_diag_enabled', False)))
+
+    def _onRefineStabiliseChanged(self, index):
+        if self._config and not self._isLoadingConfig and 0 <= index < len(_REFINE_STAB_MODES):
+            self._config.refine_stabilise_mode = _REFINE_STAB_MODES[index]
+
+    def _onRefineVLeadChanged(self, index):
+        if self._config and not self._isLoadingConfig and 0 <= index < len(_REFINE_VLEAD_MODES):
+            self._config.refine_vlead_mode = _REFINE_VLEAD_MODES[index]
+
+    def _onRefineGuardChanged(self, checked):
+        self._setCfgValue('refine_guard_enabled', bool(checked))
+        self._updateAimTuningVisibility()
+
+    def _onRefineDiagChanged(self, checked):
+        self._setCfgValue('refine_diag_enabled', bool(checked))
+        self._updateAimTuningVisibility()
+
+    def _updateRefineVisibility(self):
+        """The group applies only while the FOV Mode (Inference page, read from config) is Adaptive or Dynamic;
+        its sub-settings follow the option they tune. Hidden, never greyed; values are kept."""
+        active = bool(self._config) and _refine_mode_allows(self._config)
+        self.refineGroup.setVisible(active)
+        for _a in ("refineStabiliseCard", "refinePointCard", "refineBandCard", "refineGuardCard", "refineDiagCard"):
+            getattr(self, _a).setVisible(active)
+        self.refineVLeadCard.setVisible(active and self.predictionEnableCard.isChecked())   # refines the Aim Lead
+        guard_on = self.refineGuardCard.isChecked()
+        self.refineCompCard.setVisible(active and guard_on)
+        self.refineLatencyCard.setVisible(active and guard_on)
+        self.refineStatsCard.setVisible(active and self.refineDiagCard.isChecked())
+
+    def _refreshRefineStats(self):
+        if not self._config or not self.refineStatsCard.isVisible():
+            return
+        base = t("refine_stats_desc", "Measured while you aim.")
+        text = _refine_stats_text(_refine_fresh_stats(self._config))
+        self.refineStatsCard.contentLabel.setText(base + "  " + (text or t("pipeline_no_data", "No data yet.")))
 
     def _setCfgValue(self, name, value):
         if self._config and not self._isLoadingConfig:
@@ -2625,6 +2757,14 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         for i, (key, default) in enumerate((("anchor_mode_velocity", "Velocity"),
                                             ("anchor_mode_smoothed", "Smoothed"), ("anchor_mode_adaptive", "Adaptive"))):
             self.anchorModeCombo.setItemText(i, t(key, default))
+        self.refineGroup.titleLabel.setText(t("aim_refinements", "Aim Refinements"))
+        for attr, key, title, desc in _REFINE_TEXT:
+            card = getattr(self, attr)
+            card.titleLabel.setText(t(key, title))
+            card.contentLabel.setText(t(key + "_desc", desc))
+        for combo, items in ((self.refineStabiliseCombo, _REFINE_STAB_ITEMS), (self.refineVLeadCombo, _REFINE_VLEAD_ITEMS)):
+            for i, (key, default) in enumerate(items):
+                combo.setItemText(i, t(key, default))
         self.predictionEnableCard.titleLabel.setText(t("prediction_enabled", "Aim Lead"))
         self.predictionEnableCard.contentLabel.setText(t("prediction_desc", "Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon."))
         self.predictionHorizonCard.titleLabel.setText(t("prediction_horizon", "Aim Lead Horizon"))

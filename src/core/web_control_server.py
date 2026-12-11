@@ -250,6 +250,12 @@ def _build_status(config) -> dict:
             status["pipeline_slowest"] = _ps.slowest(summ)
     except Exception:
         logger.debug("[WebControl] pipeline stats unavailable", exc_info=True)
+    try:
+        from core import aim_refine as _ar
+        if bool(getattr(config, "refine_diag_enabled", False)):
+            status["aim_refine"] = _ar.stats_text(_ar.fresh_stats(config))   # '' while there is no fresh sample
+    except Exception:
+        logger.debug("[WebControl] aim refinement stats unavailable", exc_info=True)
     return status
 
 
