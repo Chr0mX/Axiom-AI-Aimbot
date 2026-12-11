@@ -128,6 +128,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "afov_shrink_start": {"type": "float", "scale": 100.0, "min": 0, "max": 200},
         "afov_expand_end": {"type": "float", "scale": 100.0, "min": 5, "max": 200},
         "fov_dynamic_safeguards": {"type": "bool"},
+        "fov_dynamic_variant": {"type": "choice", "choices": ["new", "old"]},
         # Anchor Box Prediction (inference_page.py: switch, FOV horizon, FOV influence; the estimator tuning
         # is on the Aim tab; core/anchor_prediction.py)
         "anchor_enabled": {"type": "bool"},

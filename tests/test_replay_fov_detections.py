@@ -48,9 +48,9 @@ def preset_file(tmp_path):
     return str(p)
 
 
-def run(tool, tmp_path, det, preset, mode=None, name="out.json"):
+def run(tool, tmp_path, det, preset, mode=None, name="out.json", variant=None):
     out = str(tmp_path / name)
-    args = SimpleNamespace(detections=det, preset=preset, mode=mode, src=SRC, json=out)
+    args = SimpleNamespace(detections=det, preset=preset, mode=mode, src=SRC, json=out, dynamic_variant=variant)
     assert tool.replay(args) == 0
     return json.load(open(out))
 
@@ -67,6 +67,12 @@ class TestReplay:
         r = run(tool, tmp_path, det_file, preset_file)
         assert r["mode"] == "adaptive" and r["hysteresis"] is True
         assert r["fov_w_min"] < 150 and r["fov_w_max"] == 150
+
+    def test_dynamic_variant_old_has_no_band_and_stays_wider(self, tool, tmp_path, det_file, preset_file):
+        new = run(tool, tmp_path, det_file, preset_file, mode="dynamic", name="n.json", variant="new")
+        old = run(tool, tmp_path, det_file, preset_file, mode="dynamic", name="o.json", variant="old")
+        assert new["hysteresis"] is True and old["hysteresis"] is False
+        assert old["fov_w_mean"] > new["fov_w_mean"]
 
     def test_fixed_mode_override_has_no_band(self, tool, tmp_path, det_file, preset_file):
         r = run(tool, tmp_path, det_file, preset_file, mode="fixed")

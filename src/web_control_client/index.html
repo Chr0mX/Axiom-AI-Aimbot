@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=40">
+  <link rel="stylesheet" href="styles.css?v=41">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -787,6 +787,18 @@
                   <input type="checkbox" id="inf-fov_dynamic_safeguards" data-key="fov_dynamic_safeguards" data-type="bool">
                   <span class="slider"></span>
                 </label>
+              </div>
+            </div>
+            <div class="field-card" id="inf-fov-dynvariant-card">
+              <div class="field-info">
+                <div class="field-title">Dynamic Signals</div>
+                <div class="field-desc">Dynamic mode only. New: speed and direction come from a short window with detector noise removed, so a still target shrinks the FOV fully. Old: the original Dynamic (per-frame speed that reads detector noise as motion, so it stays wider; no boundary hold).</div>
+              </div>
+              <div class="field-control">
+                <select id="inf-fov_dynamic_variant" data-key="fov_dynamic_variant" data-advanced="1" data-type="choice">
+                  <option value="new">New</option>
+                  <option value="old">Old</option>
+                </select>
               </div>
             </div>
             <div class="field-card" id="inf-fov-recovery-card">
@@ -2945,6 +2957,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=40"></script>
+  <script src="app.js?v=41"></script>
 </body>
 </html>

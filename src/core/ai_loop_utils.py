@@ -289,11 +289,16 @@ def _fov_tightness(mode: str, config: Config, state: LoopState, now: Optional[fl
     # The tracker's smoothed edge/speed/turn signals. With Anchor Prediction on,
     # they are nudged by what the predicted box says is about to happen
     # (core/anchor_prediction.py FovAdjuster); off, they are the raw values.
-    edge_r, speed_e, turn_e = tr.edge_ratio, tr.speed_ema, tr.turn_w_ema
+    if mode == 'dynamic' and dynamic_old_active(config):
+        # "Dynamic Signals: Old" - the original per-frame signals (no window, no noise floor, no edge gate).
+        sig_edge, sig_speed, sig_turn = tr.edge_ratio_raw, tr.speed_frame_ema, tr.turn_ema
+    else:
+        sig_edge, sig_speed, sig_turn = tr.edge_ratio, tr.speed_ema, tr.turn_w_ema
+    edge_r, speed_e, turn_e = sig_edge, sig_speed, sig_turn
     if now is not None and anchor_active(config):
         fov_ref_a = max(1.0, float(getattr(config, 'fov_size', 0) or 1))
         adj = state.anchor_fov
-        adj.update(state.anchor_view, tr.edge_ratio, tr.speed_ema, tr.turn_w_ema, fov_ref_a,
+        adj.update(state.anchor_view, sig_edge, sig_speed, sig_turn, fov_ref_a,
                    float(getattr(config, 'anchor_fov_influence_adaptive', 0.5)),
                    float(getattr(config, 'anchor_fov_influence_dynamic', 0.5)), now)
         edge_r += adj.edge_adj                  # Adaptive influence (also the Dynamic Safeguards edge cap)
@@ -517,7 +522,17 @@ def boundary_hysteresis_active(config) -> bool:
     """True only for FOV Mode Adaptive or Dynamic. Fixed, Off and Anchor never use the band, so they
     run exactly the plain filter_boxes_by_fov() call."""
     from .fov_mode import ADAPTIVE, DYNAMIC, mode_from_config
-    return mode_from_config(config) in (ADAPTIVE, DYNAMIC)
+    mode = mode_from_config(config)
+    if mode == DYNAMIC and dynamic_old_active(config):
+        return False                      # "Dynamic Signals: Old" is the original Dynamic, with no boundary hold
+    return mode in (ADAPTIVE, DYNAMIC)
+
+
+def dynamic_old_active(config) -> bool:
+    """True while FOV Mode is Dynamic and "Dynamic Signals" is set to Old (the 1f774e0 behaviour: per-frame
+    speed/turn that read detector jitter as motion, and the plain FOV filter). Any other value means New."""
+    from .fov_mode import DYNAMIC, mode_from_config
+    return str(getattr(config, 'fov_dynamic_variant', 'new')) == 'old' and mode_from_config(config) == DYNAMIC
 
 
 def boundary_margin_px(pos_sigma: float, fov_w: float, fov_h: float) -> float:

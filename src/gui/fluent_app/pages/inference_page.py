@@ -61,6 +61,10 @@ _AFOV_CARDS = (
      "Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.", (0, 200, "%", 100)),
     ("afovExpandEndCard", "afovRadiusGroup", "slider", "afov_expand_end", "afov_expand_end", "Full Expansion Distance",
      "Target distance from the crosshair at which the FOV is back at its full configured size.", (5, 200, "%", 100)),
+    # Dynamic mode only (core/ai_loop_utils.dynamic_old_active): New = noise-aware signals, Old = the original Dynamic.
+    ("fovDynVariantCard", "afovRadiusGroup", "combo", "fov_dynamic_variant", "fov_dynamic_variant", "Dynamic Signals",
+     "Dynamic mode only. New: speed and direction come from a short window with detector noise removed, so a still target shrinks the FOV fully. Old: the original Dynamic (per-frame speed that reads detector noise as motion, so it stays wider; no boundary hold).",
+     (("new", "fov_dynamic_variant_new", "New"), ("old", "fov_dynamic_variant_old", "Old"))),
     ("afovLostCard", "afovLostGroup", "combo", "afov_lost_behavior", "afov_lost_behavior", "Lost Target Behaviour",
      "Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV, then go to the closest target it finds.",
      (("hold", "afov_lost_hold", "Hold"), ("return", "afov_lost_return", "Return to Centre"),
@@ -415,7 +419,7 @@ class InferencePage(BasePage):
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
 anchorInflAdaptiveCard anchorInflDynamicCard
-            fovRecoveryCard advFovGroup
+            fovRecoveryCard advFovGroup fovDynVariantCard
             """.split())
 
     def _connectSignals(self):
@@ -523,6 +527,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         mode = _fov_mode.mode_from_config(self._config) if self._config else _fov_mode.OFF
         self.fovModeCard.setVisible(True)
         self.fovDynSafeCard.setVisible(mode == 'dynamic')
+        self.fovDynVariantCard.setVisible(mode == 'dynamic')
         # Min Size / Durations / Recovery live in the FOV: Radius group (_updateAnchorFovVisibility).
         self._updateTrackingVisibility()
         self._updateAnchorVisibility()
@@ -554,6 +559,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeDurationCard.setVisible(reuse)
         self.fovRecoveryCard.setVisible(reuse)
         self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC)
+        self.fovDynVariantCard.setVisible(mode == _fov_mode.DYNAMIC)
 
     def _onAfovComboChanged(self, field, values, index):
         if self._config and not self._isLoadingConfig and 0 <= index < len(values):

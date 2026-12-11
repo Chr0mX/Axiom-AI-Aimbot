@@ -153,6 +153,10 @@ class TargetTracker:
         self.turn_ema: float = 0.0      # per-frame direction change (Anchor Smart Centre Tracking reads this one)
         self.turn_w_ema: float = 0.0    # noise-aware, windowed direction change (Dynamic FOV reads this one)
         self.edge_ratio: float = 0.0
+        # The original (1f774e0) per-frame signals, kept only for the FOV "Dynamic Signals: Old" variant:
+        # per-frame finite-difference speed and the edge ratio without the noise gate.
+        self.speed_frame_ema: float = 0.0
+        self.edge_ratio_raw: float = 0.0
         self.locked_class: Optional[int] = None   # class id of the locked target, when the model reports one
         self.inst_vx: float = 0.0   # un-smoothed velocity of the last frame-to-frame step (px/s)
         self.inst_vy: float = 0.0
@@ -237,6 +241,8 @@ class TargetTracker:
             self.speed_ema = 0.0
             self.turn_ema = 0.0
             self.turn_w_ema = 0.0
+            self.speed_frame_ema = 0.0
+            self.edge_ratio_raw = float(edge_ratio)
             self.vx = self.vy = 0.0
             self.inst_vx = self.inst_vy = 0.0
             self.edge_ratio = float(edge_ratio)
@@ -256,6 +262,7 @@ class TargetTracker:
             self.stab_ema = _ema(self.stab_ema, iou, dt, _TAU_STAB)
             self._egate.update(float(edge_ratio), 0.0, dt)
             self.edge_ratio = _ema(self.edge_ratio, self._egate.x, dt, _TAU_EDGE)
+            self.edge_ratio_raw = _ema(self.edge_ratio_raw, float(edge_ratio), dt, _TAU_EDGE)
             if was_lost:
                 self._rn = self._rh = 0               # the window would span the gap: start it again
             self._cgate.update(cx, cy, dt)          # only for its noise scale (pos_sigma); speed uses the raw window
@@ -286,6 +293,7 @@ class TargetTracker:
                 # ``turn_ema`` keeps its original per-frame definition on purpose: the Anchor FOV's Smart Centre
                 # Tracking (core/fov_centre.py fill_motion) reads it, and Anchor must behave exactly as before.
                 step_speed = math.hypot(nvx, nvy)
+                self.speed_frame_ema = _ema(self.speed_frame_ema, step_speed, dt, _TAU_SPEED)
                 if step_speed > _MIN_TURN_SPEED and old_speed > _MIN_TURN_SPEED:
                     cos = (nvx * self.vx + nvy * self.vy) / (step_speed * old_speed)
                     turn = (1.0 - max(-1.0, min(1.0, cos))) * 0.5
