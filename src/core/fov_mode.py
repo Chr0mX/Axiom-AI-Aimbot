@@ -51,12 +51,3 @@ def apply_mode(config, mode: str) -> str:
 def shrinking(config) -> bool:
     """True when the FOV shrinks while a target is locked (Fixed / Adaptive / Dynamic)."""
     return mode_from_config(config) in SHRINK_MODES
-
-
-def radius_control_off(config) -> bool:
-    """True when FOV Radius is switched off for Adaptive / Dynamic: the FOV then stays at its full
-    configured size while locked (no shrink, no grow). Fixed, Off and Anchor ignore the switch, and
-    the mode's other behaviour (boundary hysteresis, Dynamic Signals) is untouched."""
-    if bool(getattr(config, 'fov_radius_control_enabled', True)):
-        return False
-    return mode_from_config(config) in (ADAPTIVE, DYNAMIC)

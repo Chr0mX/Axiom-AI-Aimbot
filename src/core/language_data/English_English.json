@@ -310,8 +310,6 @@
   "fov_mode_fixed": "Fixed",
   "fov_mode_adaptive": "Adaptive",
   "fov_mode_dynamic": "Dynamic",
-  "fov_radius_control": "FOV Radius",
-  "fov_radius_control_desc": "Adaptive and Dynamic only. On: the FOV radius shrinks and grows while a target is locked. Off: the FOV stays at its full size; the mode's other settings are kept.",
   "fov_dynamic_safeguards": "Dynamic Safeguards",
   "fov_dynamic_safeguards_desc": "Dynamic mode only. Never shrink past what the target's distance from the FOV edge allows, and don't trust speed/direction until the lock has settled (about 0.5 s).",
   "fov_dynamic_variant": "Dynamic Signals",

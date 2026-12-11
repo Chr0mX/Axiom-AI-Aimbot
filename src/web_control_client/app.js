@@ -800,9 +800,9 @@
         if (tab === "capture" && (key === "uvc_capture_method" || key === "uvc_engine")) {
           updateUvcSubVisibility();
         }
-        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled" || key === "fov_radius_control_enabled")) updateFovReduceVisibility();
+        if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
         if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
-        if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode" || key === "fov_radius_control_enabled")) updateAnchorVisibility();
+        if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
         if (tab === "capture" && key === "hud_udp_enabled") updateWeaponDetectVisibility();
         if (tab === "inference" && key === "detect_mode") updateDetectModeVisibility();
@@ -828,15 +828,6 @@
   // Dynamic Safeguards only in Dynamic; the retention cards need a shrinking mode and Sticky Target
   // Lock too (the lock settings are on the Aim tab). The size cards live in FOV: Radius
   // (updateAnchorFovVisibility()).
-  // Mirrors core/fov_mode.radius_control_off(): FOV Radius off only matters for Adaptive/Dynamic; the
-  // shrink-only cards are hidden while the radius is switched off (the saved values are kept).
-  function fovRadiusOn(mode) {
-    if (mode !== "adaptive" && mode !== "dynamic") return true;
-    var d = lastSettings.inference || {};
-    var e = document.getElementById("inf-fov_radius_control_enabled");
-    return e ? e.checked : d.fov_radius_control_enabled !== false;
-  }
-
   function updateFovReduceVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
@@ -845,9 +836,8 @@
     var sticky = !!d.sticky_lock_enabled;
     var ret = el("inf-fov_retention_enabled") ? el("inf-fov_retention_enabled").checked : !!d.fov_retention_enabled;
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    var shrink = on && fovRadiusOn(mode);
+    var shrink = on;
     show("inf-fov-mode-card", true);
-    show("inf-fov-radiusctl-card", mode === "adaptive" || mode === "dynamic");
     show("inf-fov-dynsafe-card", shrink && mode === "dynamic");
     show("inf-fov-dynvariant-card", shrink && mode === "dynamic");
     show("inf-fov-retention-card", shrink && sticky);
@@ -865,7 +855,7 @@
     var val = function (key, fallback) { var e = el("inf-" + key); return e ? (e.type === "checkbox" ? e.checked : e.value) : (d[key] !== undefined ? d[key] : fallback); };
     var mode = val("fov_mode", "off");
     var anchor = mode === "anchor";
-    var shrink = (mode === "fixed" || mode === "adaptive" || mode === "dynamic") && fovRadiusOn(mode);
+    var shrink = mode === "fixed" || mode === "adaptive" || mode === "dynamic";
     var src = val("afov_source", "detection");
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
     ["anchor", "move", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
@@ -892,7 +882,7 @@
     var el = function (id) { return document.getElementById(id); };
     var on = el("inf-anchor_enabled") ? el("inf-anchor_enabled").checked : !!d.anchor_enabled;
     var fovMode = (el("inf-fov_mode") || {}).value || d.fov_mode || "off";
-    var fov = (fovMode === "fixed" || fovMode === "adaptive" || fovMode === "dynamic") && fovRadiusOn(fovMode);
+    var fov = fovMode === "fixed" || fovMode === "adaptive" || fovMode === "dynamic";
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
     show("inf-anchor-horizon-card", on);
     show("inf-anchor-hint-card", on);
@@ -2999,7 +2989,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "42") return;
+    if (cssVer !== "41") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

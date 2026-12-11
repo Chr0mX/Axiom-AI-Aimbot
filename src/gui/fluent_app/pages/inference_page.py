@@ -187,13 +187,6 @@ class InferencePage(BasePage):
         self.fovModeCard.hBoxLayout.addWidget(self.fovModeCombo, 0)
         self.fovModeCard.hBoxLayout.addSpacing(16)
 
-        self.fovRadiusCtlCard = SwitchSettingCard(
-            FluentIcon.ZOOM,
-            t("fov_radius_control", "FOV Radius"),
-            t("fov_radius_control_desc", "Adaptive and Dynamic only. On: the FOV radius shrinks and grows while a target is locked. Off: the FOV stays at its full size; the mode's other settings are kept."),
-            parent=self.fovShrinkGroup
-        )
-
         self.fovDynSafeCard = SwitchSettingCard(
             FluentIcon.ZOOM,
             t("fov_dynamic_safeguards", "Dynamic Safeguards"),
@@ -303,7 +296,7 @@ class InferencePage(BasePage):
             parent=self.fovGroup
         )
 
-        for _c in (self.fovModeCard, self.fovRadiusCtlCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
+        for _c in (self.fovModeCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
                    self.fovRecoveryCard, self.fovRetentionCard, self.fovRetentionPctCard, self.stickyHintCard):
             _tip(_c, _c.contentLabel.text())
 
@@ -382,7 +375,6 @@ class InferencePage(BasePage):
         self.addContent(self.fovGroup)
 
         self.fovShrinkGroup.addSettingCard(self.fovModeCard)
-        self.fovShrinkGroup.addSettingCard(self.fovRadiusCtlCard)
         self.addContent(self.fovShrinkGroup)
 
         for gattr, _gk, _gt in _AFOV_GROUPS:
@@ -438,7 +430,6 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeCard.valueChanged.connect(self._onFovMinSizeChanged)
         self.fovMinSizeDurationCard.valueChanged.connect(self._onFovMinSizeDurationChanged)
         self.fovModeCombo.currentIndexChanged.connect(self._onFovModeChanged)
-        self.fovRadiusCtlCard.checkedChanged.connect(self._onFovRadiusCtlChanged)
         self.fovDynSafeCard.checkedChanged.connect(lambda v: self._setCfg('fov_dynamic_safeguards', bool(v)))
         for attr, _g, kind, field, _k, _t, _d, extra in _AFOV_CARDS:
             card = getattr(self, attr)
@@ -485,7 +476,6 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             self.fovMinSizeCard.setValue(int(getattr(self._config, 'fov_min_size_pct', 50.0)))
             self.fovMinSizeDurationCard.setValue(float(getattr(self._config, 'fov_min_size_duration', 1.0)))
             self.fovModeCombo.setCurrentIndex(_FOV_MODES.index(_fov_mode.mode_from_config(self._config)))
-            self.fovRadiusCtlCard.setChecked(bool(getattr(self._config, 'fov_radius_control_enabled', True)))
             self.fovDynSafeCard.setChecked(bool(getattr(self._config, 'fov_dynamic_safeguards', False)))
             for attr, _g, kind, field, _k, _t, _d, extra in _AFOV_CARDS:
                 card, val = getattr(self, attr), getattr(self._config, field, None)
@@ -536,10 +526,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         out, to keep the FOV group uncluttered when the feature isn't in use."""
         mode = _fov_mode.mode_from_config(self._config) if self._config else _fov_mode.OFF
         self.fovModeCard.setVisible(True)
-        self.fovRadiusCtlCard.setVisible(mode in (_fov_mode.ADAPTIVE, _fov_mode.DYNAMIC))
-        radius_on = not (self._config and _fov_mode.radius_control_off(self._config))
-        self.fovDynSafeCard.setVisible(mode == 'dynamic' and radius_on)
-        self.fovDynVariantCard.setVisible(mode == 'dynamic' and radius_on)
+        self.fovDynSafeCard.setVisible(mode == 'dynamic')
+        self.fovDynVariantCard.setVisible(mode == 'dynamic')
         # Min Size / Durations / Recovery live in the FOV: Radius group (_updateAnchorFovVisibility).
         self._updateTrackingVisibility()
         self._updateAnchorVisibility()
@@ -553,8 +541,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             return
         mode = _fov_mode.mode_from_config(self._config)
         anchor = mode == 'anchor'
-        # Shrink-only cards need a shrinking mode with FOV Radius on (Adaptive/Dynamic can switch it off).
-        shrink = mode in _fov_mode.SHRINK_MODES and not _fov_mode.radius_control_off(self._config)
+        shrink = mode in _fov_mode.SHRINK_MODES
         manual = str(getattr(self._config, 'afov_source', 'detection')) == 'manual'
         for gattr in ("afovAnchorGroup", "afovMoveGroup", "afovLostGroup"):
             getattr(self, gattr).setVisible(anchor)
@@ -571,8 +558,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeCard.setVisible(reuse)
         self.fovMinSizeDurationCard.setVisible(reuse)
         self.fovRecoveryCard.setVisible(reuse)
-        self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC and shrink)
-        self.fovDynVariantCard.setVisible(mode == _fov_mode.DYNAMIC and shrink)
+        self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC)
+        self.fovDynVariantCard.setVisible(mode == _fov_mode.DYNAMIC)
 
     def _onAfovComboChanged(self, field, values, index):
         if self._config and not self._isLoadingConfig and 0 <= index < len(values):
@@ -592,7 +579,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             return
         on = bool(getattr(self._config, 'anchor_enabled', False))
         shrink = _fov_mode.mode_from_config(self._config)
-        fov_on = shrink in _fov_mode.SHRINK_MODES and not _fov_mode.radius_control_off(self._config)
+        fov_on = shrink in _fov_mode.SHRINK_MODES
         self.anchorHorizonCard.setVisible(on)
         self.anchorEstHintCard.setVisible(on)
         self.anchorInflAdaptiveCard.setVisible(on and fov_on and shrink == 'adaptive')
@@ -604,8 +591,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
 
     def _updateTrackingVisibility(self):
         sticky = bool(getattr(self._config, 'sticky_lock_enabled', False)) if self._config else False
-        fov_on_ = (bool(self._config) and _fov_mode.shrinking(self._config)
-                   and not _fov_mode.radius_control_off(self._config))
+        fov_on_ = bool(self._config) and _fov_mode.shrinking(self._config)
         ret_on = bool(getattr(self._config, 'fov_retention_enabled', False)) if self._config else False
         self.fovRetentionCard.setVisible(sticky and fov_on_)
         self.fovRetentionPctCard.setVisible(sticky and fov_on_ and ret_on)
@@ -629,10 +615,6 @@ anchorInflAdaptiveCard anchorInflDynamicCard
     def _onFovRetentionChanged(self, checked):
         self._setCfg('fov_retention_enabled', bool(checked))
         self._updateTrackingVisibility()
-
-    def _onFovRadiusCtlChanged(self, checked):
-        self._setCfg('fov_radius_control_enabled', bool(checked))
-        self._updateFovReduceVisibility()
 
     def _onFovModeChanged(self, index):
         if self._config and not self._isLoadingConfig and 0 <= index < len(_FOV_MODES):
@@ -755,8 +737,6 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovRetentionCard.contentLabel.setText(t("fov_retention_desc", "Keep tracking a locked target that drifts outside the shrunk FOV (no aiming there) instead of dropping it. Needs Sticky Target Lock. Rivals can't take the lock meanwhile."))
         self.fovRetentionPctCard.titleLabel.setText(t("fov_retention_pct", "Retention FOV Size"))
         self.fovRetentionPctCard.contentLabel.setText(t("fov_retention_pct_desc", "How far outside the shrunk FOV a lock is kept, as % of FOV Width/Height. 100% = the full original FOV."))
-        self.fovRadiusCtlCard.titleLabel.setText(t("fov_radius_control", "FOV Radius"))
-        self.fovRadiusCtlCard.contentLabel.setText(t("fov_radius_control_desc", "Adaptive and Dynamic only. On: the FOV radius shrinks and grows while a target is locked. Off: the FOV stays at its full size; the mode's other settings are kept."))
         self.fovDynSafeCard.titleLabel.setText(t("fov_dynamic_safeguards", "Dynamic Safeguards"))
         self.fovDynSafeCard.contentLabel.setText(t("fov_dynamic_safeguards_desc", "Dynamic mode only. Never shrink past what the target's distance from the FOV edge allows, and don't trust speed/direction until the lock has settled (about 0.5 s)."))
         for gattr, gkey, gtitle in _AFOV_GROUPS:
