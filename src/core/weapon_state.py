@@ -194,3 +194,16 @@ class WeaponStateTracker:
         active = next(iter(weapons.values())) if len(weapons) == 1 else None
         return {"weapons": weapons, "active": active, "optic": self._optic.confirmed,
                 "version": self.version}
+
+
+def status_from_state(state: dict | None) -> dict:
+    """OCR weapon-state snapshot -> the ``parse_hud_status`` shape the aim-lead context reads.
+
+    Only keys with a value are present, so an empty state reads as "nothing detected"."""
+    out: dict = {}
+    st = state or {}
+    if st.get("active"):
+        out["weapon"] = {"value": st["active"], "rarity": None, "score": None}
+    if st.get("optic"):
+        out["optic"] = {"value": st["optic"], "rarity": None, "score": None}
+    return out

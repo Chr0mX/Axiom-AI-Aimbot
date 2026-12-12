@@ -433,8 +433,13 @@ _CMC_SIZE = 128
 IDLE_DETECT_INTERVAL_S = 0.05
 
 
-def _hud_weapon_status():
-    """The HUD detector's current weapon / optic readings (``parse_hud_status`` of its result lines)."""
+def _hud_weapon_status(config=None):
+    """Current weapon / optic readings: the V2 HUD detector's (``parse_hud_status`` of its result lines),
+    or, with V1 OCR, the confirmed OCR weapon state (``active`` is only set when one slot is readable)."""
+    if config is not None and getattr(config, 'second_inference_mode', 'off') == 'v1_ocr':
+        from .ocr_inference import get_weapon_state
+        from .weapon_state import status_from_state
+        return status_from_state(get_weapon_state())
     from .hud_categories import parse_hud_status
     from .hud_inference import get_hud_results
     return parse_hud_status(get_hud_results())
@@ -1239,7 +1244,7 @@ def ai_logic_loop(
                     if state.weapon_ctx is None:
                         state.weapon_ctx = ContextTracker(load_book())
                     state.weapon_ctx_t = refresh_context(
-                        state.weapon_ctx, config, current_time, state.weapon_ctx_t, _hud_weapon_status)
+                        state.weapon_ctx, config, current_time, state.weapon_ctx_t, lambda: _hud_weapon_status(config))
 
                 # aim_start_delay_ms: detection keeps running, but no mouse
                 # movement is sent until the delay since aim engaged has passed.
