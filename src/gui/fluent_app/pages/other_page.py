@@ -4,7 +4,7 @@
 import os
 import sys
 from PyQt6.QtCore import Qt, QUrl, QTimer
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication, QFileDialog
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication, QFileDialog, QMessageBox
 from PyQt6.QtGui import QDesktopServices, QIcon
 from qfluentwidgets import (
     FluentIcon, PrimaryPushButton,
@@ -20,6 +20,8 @@ from ..components.no_wheel_widgets import NoWheelSpinBox
 from win_utils.makcu_mouse import makcu_mouse as _makcu_mouse, is_makcu_connected
 from version import __version__
 
+_RECOIL_IMPORT_DESC = ("Imports per-weapon recoil patterns (auto and burst weapons) from a trajectory JSON file into "
+                       "user/weapon_profiles.json. Then set Recoil Scale on the Aim page.")
 _ATTACH_DESC = ("Names the attachments in the weapon HUD boxes (V1 OCR) from your own icon pack. "
                 "Built once on this PC from the pack's .zip; nothing is uploaded.")
 
@@ -130,6 +132,19 @@ class OtherPage(BasePage):
         self.attachIconsCard.hBoxLayout.addWidget(self.attachIconsBtn, 0, Qt.AlignmentFlag.AlignRight)
         self.attachIconsCard.hBoxLayout.addSpacing(16)
         self._refreshAttachmentIconsText()
+
+        # === Recoil Patterns (core/recoil_import.py) ===
+        # Import auto/burst trajectory data from a JSON file into user/weapon_profiles.json.
+        self.recoilImportCard = SettingCard(
+            FluentIcon.DOWN,
+            t("recoil_import_title", "Recoil Patterns"),
+            t("recoil_import_desc", _RECOIL_IMPORT_DESC),
+            self.attachGroup
+        )
+        self.recoilImportBtn = PushButton(t("recoil_import_btn", "Import from JSON…"))
+        self.recoilImportCard.hBoxLayout.addWidget(self.recoilImportBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.recoilImportCard.hBoxLayout.addSpacing(16)
+        self._refreshRecoilImportText()
 
         # === 程式控制 ===
         self.programGroup = SettingCardGroup(t("program_control"), self.scrollWidget)
@@ -345,6 +360,7 @@ class OtherPage(BasePage):
 
         # Attachment icon library
         self.attachGroup.addSettingCard(self.attachIconsCard)
+        self.attachGroup.addSettingCard(self.recoilImportCard)
         self.addContent(self.attachGroup)
 
         # 程式控制
@@ -433,6 +449,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
 
         # Attachment icons
         self.attachIconsBtn.clicked.connect(self._onBuildAttachmentIcons)
+        self.recoilImportBtn.clicked.connect(self._onImportRecoil)
 
         # 程式控制
         self.showConsoleCard.checkedChanged.connect(self._onShowConsoleChanged)
@@ -980,9 +997,68 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         notify(self, "success", title,
                t("attach_icons_built", "{items} attachments built ({icons} icons).").format(items=res.items, icons=res.icons))
 
+    def _refreshRecoilImportText(self):
+        """Description of the Recoil Patterns card: how many weapons already have a pattern."""
+        from core import recoil_import as _ri
+        from core.paths import user_path
+        n = 0
+        try:
+            p = user_path("weapon_profiles.json")
+            if os.path.exists(p):
+                n = _ri.count_patterns(_ri.read_json(p))
+        except (OSError, ValueError):
+            n = 0
+        base = t("recoil_import_desc", _RECOIL_IMPORT_DESC)
+        status = (t("recoil_import_status", "{n} weapons have a pattern.").format(n=n) if n
+                  else t("recoil_import_none", "No patterns yet."))
+        self.recoilImportCard.contentLabel.setText(base + "  " + status)
+
+    def _onImportRecoil(self):
+        """Pick a trajectory JSON and merge its auto/burst patterns into user/weapon_profiles.json."""
+        from core import recoil_import as _ri
+        from ..components.notify import notify
+        title = t("recoil_import_title", "Recoil Patterns")
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("recoil_import_pick", "Select the recoil trajectory file"), "", "JSON Files (*.json)")
+        if not path:
+            return
+        force = False
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = _ri.run_import(path, dry_run=False, force=False)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if res.error:
+            notify(self, "error", title, f"{t('recoil_import_failed', 'Could not import')}: {res.error}")
+            self._refreshRecoilImportText()
+            return
+        if res.blocked:
+            ask = QMessageBox.question(
+                self, title,
+                t("recoil_import_replace", "{n} weapons already have a pattern. Replace them?").format(n=res.blocked),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if ask == QMessageBox.StandardButton.Yes:
+                force = True
+        if force:
+            res = _ri.run_import(path, force=True)
+            if res.error:
+                notify(self, "error", title, f"{t('recoil_import_failed', 'Could not import')}: {res.error}")
+                self._refreshRecoilImportText()
+                return
+        self._refreshRecoilImportText()
+        if not res.imports:
+            notify(self, "warning", title, t("recoil_import_nothing", "No weapons imported ({n} skipped).").format(n=len(res.skipped)))
+            return
+        notify(self, "success", title,
+               t("recoil_import_done", "{n} weapons imported, {s} skipped. Set Recoil Scale on the Aim page.")
+               .format(n=len(res.imports), s=len(res.skipped)))
+
     def retranslateUi(self):
         """刷新翻譯"""
         super().retranslateUi()
+        self.recoilImportCard.titleLabel.setText(t("recoil_import_title", "Recoil Patterns"))
+        self.recoilImportBtn.setText(t("recoil_import_btn", "Import from JSON…"))
+        self._refreshRecoilImportText()
         self.attachGroup.titleLabel.setText(t("attach_icons_group", "Weapon HUD"))
         self.attachIconsCard.titleLabel.setText(t("attach_icons_title", "Attachment Icons"))
         self._refreshAttachmentIconsText()

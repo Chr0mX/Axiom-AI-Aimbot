@@ -20,7 +20,7 @@ MAX_STEPS = 400
 MIN_INTERVAL_MS = 10.0
 MAX_INTERVAL_MS = 1000.0
 DEFAULT_INTERVAL_MS = 80.0
-MAX_STRENGTH_PCT = 200.0
+MAX_STRENGTH_PCT = 20000.0    # strength % x recoil_scale (up to 200 % x 100) is passed in as one number
 _MAX_DT_S = 0.5             # a longer frame gap is a stall, not time to catch up on
 
 

@@ -56,6 +56,8 @@ _RECOIL_TEXT = {
                          "While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Only applied while the aim is engaged on a target."),
     "recoilStrengthCard": ("recoil_strength", "Recoil Strength",
                            "How much of the recorded pattern is applied (100% = as recorded)."),
+    "recoilScaleCard": ("recoil_scale", "Recoil Scale",
+                        "Mouse counts per pattern unit. Hand-written patterns in mouse counts keep 1.0; imported trajectory data is in normalized units and needs a larger value (see docs/RECOIL_PATTERN.md)."),
     "recoilContextCard": ("recoil_context", "Detected Weapon",
                           "Weapon currently read by the detector and whether its profile has a recoil pattern."),
 }
@@ -1363,6 +1365,9 @@ class AimPage(BasePage):
         _ti, _de = _rtext("recoilStrengthCard")
         self.recoilStrengthCard = SliderLabelCard(FluentIcon.SPEED_HIGH, _ti, 0, 200, format_func=lambda v: f"{v}%",
                                                   description=_de, slider_width=160, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilScaleCard")
+        self.recoilScaleCard = SliderLabelCard(FluentIcon.ZOOM, _ti, 1, 1000, format_func=lambda v: f"{v / 10:.1f}",
+                                               description=_de, slider_width=160, parent=self.recoilGroup)
         _ti, _de = _rtext("recoilContextCard")
         self.recoilContextCard = SettingCard(FluentIcon.TAG, _ti, _de, self.recoilGroup)
         self.recoilContextLabel = CaptionLabel("—")
@@ -1582,6 +1587,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.predictionAccelCard.valueChanged.connect(self._onAimMathChanged)
         self.recoilEnableCard.checkedChanged.connect(self._onRecoilChanged)
         self.recoilStrengthCard.valueChanged.connect(self._onRecoilChanged)
+        self.recoilScaleCard.valueChanged.connect(self._onRecoilChanged)
         self.velocityDeadzoneCard.valueChanged.connect(self._onAimMathChanged)
         self.emaSmoothingCard.checkedChanged.connect(self._onAimMathChanged)
         self.emaAmountCard.valueChanged.connect(self._onAimMathChanged)
@@ -2324,6 +2330,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         c = self._config
         self.recoilEnableCard.setChecked(bool(getattr(c, 'recoil_enabled', False)))
         self.recoilStrengthCard.setValue(int(getattr(c, 'recoil_strength', 100)))
+        self.recoilScaleCard.setValue(int(round(float(getattr(c, 'recoil_scale', 1.0)) * 10)))
         self._refreshRecoilContext()
         self._updateAimTuningVisibility()
 
@@ -2337,6 +2344,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         c = self._config
         c.recoil_enabled = bool(self.recoilEnableCard.isChecked())
         c.recoil_strength = int(self.recoilStrengthCard.value())
+        c.recoil_scale = max(0.1, min(100.0, self.recoilScaleCard.value() / 10.0))
         self._updateAimTuningVisibility()
 
     def _onAimMathChanged(self, *_args):
@@ -2367,6 +2375,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.predictionAccelCard.setVisible(pred_on)
         r_on = self.recoilEnableCard.isChecked()
         self.recoilStrengthCard.setVisible(r_on)
+        self.recoilScaleCard.setVisible(r_on)
         self.recoilContextCard.setVisible(r_on)
         self.velocityDeadzoneCard.setVisible(pred_on)
         self.emaAmountCard.setVisible(self.emaSmoothingCard.isChecked())

@@ -449,7 +449,7 @@ def _add_recoil(config, state, current_time, dx, dy):
     rdx, rdy = player.update(
         current_time, bool(getattr(config, 'fire_active', False)),
         getattr(ctx, 'weapon', None), getattr(ctx, 'recoil', None),
-        float(getattr(config, 'recoil_strength', 100.0)))
+        float(getattr(config, 'recoil_strength', 100.0)) * float(getattr(config, 'recoil_scale', 1.0)))
     return dx + rdx, dy + rdy
 
 

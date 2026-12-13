@@ -182,6 +182,7 @@ _FIELD_MAP = {
     'prediction_adaptive_lead':   'tracking.prediction.adaptive_lead',
     'recoil_enabled':             'tracking.recoil.enabled',
     'recoil_strength':            'tracking.recoil.strength',
+    'recoil_scale':               'tracking.recoil.scale',
     'prediction_accel_comp':      'tracking.prediction.accel_comp',
     'prediction_capture_timestamps': 'tracking.prediction.capture_timestamps',
     'prediction_lsq_fit':         'tracking.prediction.lsq_fit',
@@ -954,6 +955,7 @@ class Config:
         # Recoil pattern (core/recoil_pattern.py): per-weapon pull-down added to the aim output while firing, off by default.
         self.recoil_enabled: bool = False
         self.recoil_strength: int = 100                     # % of the profile's pattern (0-200)
+        self.recoil_scale: float = 1.0                      # counts per pattern unit (imported data is in normalized units)
         # Runtime-only: the detected weapon context (core/weapon_context.py Context) or None, and whether the fire button is held.
         self.recoil_context = None
         self.fire_active: bool = False
@@ -1608,6 +1610,7 @@ def _validate_aim_math(config: Config) -> None:
     config.prediction_accel_comp = int(max(0, min(100, _finite(getattr(config, 'prediction_accel_comp', 0), 0))))
     config.recoil_enabled = bool(getattr(config, 'recoil_enabled', False))
     config.recoil_strength = int(max(0, min(200, _finite(getattr(config, 'recoil_strength', 100), 100))))
+    config.recoil_scale = float(max(0.1, min(100.0, _finite(getattr(config, 'recoil_scale', 1.0), 1.0))))
 
 
 def migrate_anchor_settings(config) -> None:

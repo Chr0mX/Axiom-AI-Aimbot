@@ -117,7 +117,8 @@ def test_strength_scales_and_is_capped():
     full = _play(60, 0.6)[1]
     assert _play(60, 0.6, strength=50.0)[1] == pytest.approx(full * 0.5, abs=0.3)
     assert _play(60, 0.6, strength=0.0) == (0.0, 0.0)
-    assert _play(60, 0.6, strength=999.0)[1] == pytest.approx(full * 2.0, abs=0.6)
+    assert _play(60, 0.6, strength=999.0)[1] == pytest.approx(full * 9.99, rel=0.02)
+    assert _play(60, 0.6, strength=1e9) == _play(60, 0.6, strength=rp.MAX_STRENGTH_PCT)
 
 
 def test_one_frame_never_exceeds_the_cap_and_stalls_are_ignored():
@@ -270,14 +271,35 @@ def test_recoil_settings_default_off_persist_clamp_and_are_preset_fields():
     assert c.recoil_enabled is False and c.recoil_strength == 100
     c.recoil_enabled, c.recoil_strength = True, 150
     d = c.to_dict()
-    assert d["tracking"]["recoil"] == {"enabled": True, "strength": 150}
+    assert d["tracking"]["recoil"] == {"enabled": True, "strength": 150, "scale": 1.0}
     c2 = _new_config()
     c2.from_dict(d)
     assert c2.recoil_enabled is True and c2.recoil_strength == 150
     c2.recoil_strength = 9999
     cfgmod.validate_config(c2) if hasattr(cfgmod, "validate_config") else c2.validate_config()
     assert c2.recoil_strength == 200
-    assert {"recoil_enabled", "recoil_strength"} <= set(_AIM_PRESET_FIELDS)
+    assert {"recoil_enabled", "recoil_strength", "recoil_scale"} <= set(_AIM_PRESET_FIELDS)
+
+
+def test_recoil_scale_default_persists_and_clamps():
+    from core import config as cfgmod
+    c = _new_config()
+    assert c.recoil_scale == 1.0
+    c.recoil_scale = 7.5
+    c2 = _new_config()
+    c2.from_dict(c.to_dict())
+    assert c2.recoil_scale == 7.5
+    for raw, want in ((0.0, 0.1), (5000, 100.0), (float("nan"), 1.0)):
+        c2.recoil_scale = raw
+        cfgmod.validate_config(c2)
+        assert c2.recoil_scale == want
+
+
+def test_scale_multiplies_strength_into_the_player():
+    spec = _spec()
+    base = _play(60, 0.5, spec, strength=100.0)
+    scaled = _play(60, 0.5, spec, strength=100.0 * 3.0)
+    assert scaled[1] == pytest.approx(base[1] * 3.0, rel=1e-6)
 
 
 def test_old_ballistics_keys_in_a_saved_file_are_ignored():

@@ -247,6 +247,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         # Recoil pattern (aim_page.py's Recoil Pattern group; core/recoil_pattern.py)
         "recoil_enabled": {"type": "bool"},
         "recoil_strength": {"type": "int", "min": 0, "max": 200},
+        "recoil_scale": {"type": "float", "min": 0.1, "max": 100},
         "prediction_velocity_deadzone_px_s": {"type": "float", "min": 0, "max": 300},
         "aim_ema_smoothing_enabled": {"type": "bool"},
         "aim_ema_smoothing": {"type": "float", "scale": 100.0, "min": 1.0, "max": 100.0},

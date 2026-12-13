@@ -26,6 +26,9 @@ Y-axis recoil suppression and before Humanization and the sub-pixel carry (`ai_a
 - **Timing**: playback is driven by elapsed time, so the total pull over a burst is the same at 30, 60 or 144
   inference FPS. One frame adds at most 60 counts per axis and a stalled frame (> 0.5 s) adds nothing.
 - **Strength** scales the pattern 0-200 % (100 = as recorded).
+- **Recoil Scale** (`recoil_scale`, 0.1-100, default 1.0) multiplies the pattern into mouse counts. Hand-written
+  patterns are already in counts and keep 1.0; imported trajectory data is in normalized units (see 1b) and needs
+  a larger value. The per-frame cap (60 counts) still applies.
 - **Scope**: applied while the aim is engaged on a target (`process_aiming` runs). With no target in view no
   compensation is added (open question for a later version).
 - Settings: `tracking.recoil.*` (aim-preset eligible). UI: Aim page and Web Control Aim tab -> Recoil Pattern
@@ -33,6 +36,26 @@ Y-axis recoil suppression and before Humanization and the sub-pixel carry (`ai_a
 
 Recording a pattern: not built in. Measure the pull of the weapon (counts per interval) and write it into the
 profile file. In-game feel can only be tuned in a real session.
+
+## 1b. Importing trajectory data (Other page button or `tools/import_recoil_trajectories.py`)
+In the app: **Other → Weapon HUD → Recoil Patterns → Import from JSON…** (asks before replacing existing patterns,
+then reports how many weapons were imported and skipped). The same logic (`core/recoil_import.py`) runs from a terminal:
+
+    python tools/import_recoil_trajectories.py --source apex_recoil_trajectories.json [--dry-run] [--force]
+
+Reads a JSON file with `weapons.<name>.{fire_mode, shot_interval_ms, per_shot_deltas}` (+x right drift, +y upward
+kick, normalized units) and writes `recoil` entries into `user/weapon_profiles.json` (created from the template if
+missing, written atomically, `aliases` and existing patterns kept unless `--force`). A step is the compensation,
+`[-dx, +dy]` of `per_shot_deltas`, because Axiom's pattern is mouse counts with +y down. Names are matched with
+the fuzzy weapon matcher (`RE-45 Auto` -> `RE-45`); ambiguous or unknown names are skipped and reported.
+
+- Only `auto`, `burst_*`, `auto_ramp` and `auto_overheat` are imported. Semi-auto, bolt, lever, charge and bow
+  weapons are skipped: a held fire button does not repeat their shot and the 0.25 s reset gap is shorter than
+  their shot interval. Shotgun `pellet_spread_pattern` is ignored.
+- The file is untrusted input: size limit, finite numbers only, at most 400 steps, validated by `parse_spec`.
+- **Calibrating Recoil Scale**: start at 1.0 (almost no movement), raise it on a weapon with a clear pull until a
+  full spray stays on target in the training range, and re-check at another sensitivity or optic. The numbers
+  are not verified against the game, and a scale that fits one sensitivity/optic will not fit another.
 
 ## 2. Velocity cap fix (always on)
 `VelocityPredictor` used to reset when the estimated speed exceeded `prediction_max_velocity` (default 1200 px/s),
