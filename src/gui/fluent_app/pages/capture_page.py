@@ -1582,7 +1582,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             return
         if roi is None:
             return
-        if roi.ndim != 3 or roi.shape[2] < 3:
+        if roi.ndim != 3 or roi.shape[2] < 3 or roi.shape[0] < 1 or roi.shape[1] < 1:
             return
 
         # Skip redraw when ROI and boxes haven't changed
@@ -1598,6 +1598,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         buf = roi_rgb.tobytes()
         qimg = QImage(buf, w, h, w * 3, QImage.Format.Format_RGB888)
         pix = QPixmap.fromImage(qimg)
+        if pix.isNull() or self.ocrRoiLabel.width() <= 0 or self.ocrRoiLabel.height() <= 0:
+            return
         self.ocrRoiLabel.setPixmap(
             pix.scaled(self.ocrRoiLabel.width(), self.ocrRoiLabel.height(),
                        Qt.AspectRatioMode.KeepAspectRatio,

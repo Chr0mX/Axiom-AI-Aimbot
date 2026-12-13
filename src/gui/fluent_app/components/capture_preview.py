@@ -28,7 +28,17 @@ def _frame_to_pixmap(frame, max_w: int, max_h: int) -> "QPixmap | None":
     # tobytes() forces a contiguous copy — PyQt6 needs bytes, not memoryview
     data = np.ascontiguousarray(frame).tobytes()
     img = QImage(data, w, h, bpl, fmt)
-    return QPixmap.fromImage(img).scaled(
+    pix = QPixmap.fromImage(img)
+    if pix.isNull() or max_w <= 0 or max_h <= 0:
+        # An empty/invalid frame or a collapsed panel: scaling a null pixmap
+        # makes Qt print "QPixmap::scaled: Pixmap is a null pixmap" every tick.
+        from core.logging_config import log_throttled
+        import logging
+        log_throttled(logging.getLogger(__name__), "preview.null_pixmap", logging.DEBUG,
+                      "[Preview] skipped frame: shape=%s target=%dx%d", getattr(frame, "shape", None),
+                      max_w, max_h)
+        return None
+    return pix.scaled(
         max_w, max_h,
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
