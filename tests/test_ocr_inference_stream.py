@@ -85,14 +85,42 @@ def test_highlight_score_and_line_alignment():
     import numpy as np
     from core import ocr_inference as o
     img = np.zeros((40, 100, 3), np.uint8)
-    img[0:10, 0:50] = 230          # bright row (held)
-    img[20:30, 0:50] = 90          # dim row
-    result = [{"rec_texts": ["2", "ALTERNATOR", "3", "WINGMAN"],
-               "rec_boxes": [[0, 0, 10, 10], [10, 0, 50, 10], [0, 20, 10, 30], [10, 20, 50, 30]]}]
+    img[20:30, 0:50] = 230         # bright name (held)
+    img[20:30, 50:100] = 90        # dim name
+    result = [{"rec_texts": ["ALTERNATOR", "WINGMAN"],
+               "rec_boxes": [[0, 20, 50, 30], [50, 20, 100, 30]]}]
     hl = o._line_highlights(result, img)
     assert len(hl) == 2 and hl[0] > hl[1] + 0.3
     assert o._highlight_score(img, None) is None
     assert o._highlight_score(img, (500, 500, 600, 600)) is None
+
+
+def _boxed(texts, boxes):
+    return [{"rec_texts": texts, "rec_boxes": boxes}]
+
+
+def test_parse_ocr_result_lists_only_the_name_row():
+    # ammo 21, infinity S and fire-mode ticks 11 sit above the names (IMG_4904 / IMG_4903)
+    result = _boxed(["21", "S", "11", "KRABER", "R-301"],
+                    [[150, 20, 180, 50], [150, 55, 180, 80], [100, 60, 120, 80],
+                     [30, 100, 90, 112], [135, 100, 195, 112]])
+    assert o._parse_ocr_result(result) == ["Weapon 1: KRABER", "Weapon 2: R-301"]
+
+
+def test_parse_ocr_result_keeps_pc_slot_digits():
+    result = _boxed(["2", "PROWLER", "3", "HAVOC"],
+                    [[5, 100, 20, 112], [25, 100, 85, 112], [105, 100, 120, 112], [125, 100, 185, 112]])
+    assert o._parse_ocr_result(result) == ["Weapon 1: 2 , PROWLER", "Weapon 2: 3 , HAVOC"]
+
+
+def test_parse_ocr_result_boxes_but_no_name_is_empty():
+    result = _boxed(["21", "S"], [[150, 20, 180, 50], [150, 55, 180, 80]])
+    assert o._parse_ocr_result(result) == []
+
+
+def test_parse_ocr_result_without_boxes_pairs_tokens_as_before():
+    result = [{"rec_texts": ["2", "ALTERNATOR", "3", "R-301"]}]
+    assert o._parse_ocr_result(result) == ["Weapon 1: 2 , ALTERNATOR", "Weapon 2: 3 , R-301"]
 
 
 def test_collect_results_accepts_plain_and_tuple(monkeypatch):

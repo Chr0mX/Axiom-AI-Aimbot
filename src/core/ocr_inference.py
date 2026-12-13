@@ -380,23 +380,30 @@ def _load_glyph_template():
     return _glyph_cache["tpl"]
 
 
+def _line_name_boxes(items) -> list:
+    """Name box per line ``_parse_ocr_result`` produces (same row / pairing rule)."""
+    row = _boxed_row(items)
+    if row is not None:
+        return [r["box"] for r in row]
+    out = []
+    for i in range(0, len(items), 2):
+        group = items[i:i + 2]
+        out.append(next((it for it in group if not it[0].isdigit()), group[0])[1])
+    return out
+
+
 def _line_cues(result, img, template=None) -> list[dict]:
     """Per line ``_parse_ocr_result`` produces: ``{"text", "bar", "glyph"}`` cues for the held slot."""
     from . import held_slot
-    items = _extract_items(result)
     out: list[dict] = []
-    i = 0
-    while i < len(items):
-        group = items[i:i + 2]
-        name = next((it for it in group if not it[0].isdigit()), group[0])
+    for box in _line_name_boxes(_extract_items(result)):
         cue: dict = {}
-        for key, val in (("text", _highlight_score(img, name[1])),
-                         ("bar", held_slot.bar_score(img, name[1])),
-                         ("glyph", held_slot.glyph_score(img, name[1], template))):
+        for key, val in (("text", _highlight_score(img, box)),
+                         ("bar", held_slot.bar_score(img, box)),
+                         ("glyph", held_slot.glyph_score(img, box, template))):
             if val is not None:
                 cue[key] = val
         out.append(cue)
-        i += 2
     return out
 
 
@@ -419,28 +426,31 @@ def _build_meta(result, img, template=None) -> dict:
 
 def _line_highlights(result, img) -> list[float | None]:
     """One highlight value per line ``_parse_ocr_result`` produces (the weapon-name token's box)."""
-    items = _extract_items(result)
-    out: list[float | None] = []
-    i = 0
-    while i < len(items):
-        group = items[i:i + 2]
-        name = next((it for it in group if not it[0].isdigit()), group[0])
-        out.append(_highlight_score(img, name[1]))
-        i += 2
-    return out
+    return [_highlight_score(img, box) for box in _line_name_boxes(_extract_items(result))]
+
+
+def _boxed_row(items):
+    """Name-row entries when the OCR items carry boxes (``[]`` if no name qualifies), else ``None`` (legacy format)."""
+    if not any(b is not None for _t, b in items):
+        return None
+    from . import held_slot
+    return held_slot.name_row(items)
 
 
 def _parse_ocr_result(result) -> list[str]:
-    """Format OCR tokens as weapon pairs: 'Weapon N: slot , name'.
+    """Format OCR tokens as weapon lines: 'Weapon N: slot , name' (PC) or 'Weapon N: name'.
 
-    Tokens arrive in pairs: [slot, name, slot, name, ...]
-    e.g. ['2', 'ALTERNATOR', '3', 'R-301'] →
-         ['Weapon 1: 2 , ALTERNATOR', 'Weapon 2: 3 , R-301']
-
-    PaddleOCR may return the name before the slot number depending on scan
-    direction, so we swap any pair where the second token is purely numeric.
+    With boxes, only the bottom name row is listed (left to right), so ammo, infinity and
+    fire-mode tokens are never shown as weapons; a slot digit box preceding a name is its slot.
+    Without boxes (old PaddleOCR format) tokens are paired as [slot, name, slot, name, ...]
+    and a pair whose second token is purely numeric is swapped.
     """
-    tokens = _extract_texts(result)
+    items = _extract_items(result)
+    row = _boxed_row(items)
+    if row is not None:
+        return [f"Weapon {n}: {r['slot']} , {r['text']}" if not str(r["slot"]).startswith("#")
+                else f"Weapon {n}: {r['text']}" for n, r in enumerate(row, start=1)]
+    tokens = [t for t, _b in items]
     lines: list[str] = []
     i = 0
     weapon = 1
