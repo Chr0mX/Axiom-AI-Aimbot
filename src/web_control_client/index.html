@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=48">
+  <link rel="stylesheet" href="styles.css?v=49">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1652,7 +1652,7 @@
           <div class="field-group-title">Recoil Pattern</div>
           <div class="field-group">
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Recoil Pattern</div><div class="field-desc">While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. By default only applied while the aim is on a target (see Recoil Without Target).</div></div>
+              <div class="field-info"><div class="field-title">Recoil Pattern</div><div class="field-desc">While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Follows the Aim Start Delay (the pattern counts from your first shot) and by default is only applied while the aim is on a target (see Recoil While On Target / Recoil Without Target).</div></div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="aim-recoil_enabled" data-key="recoil_enabled" data-type="bool"><span class="slider"></span></label>
               </div>
@@ -1668,6 +1668,12 @@
               <div class="field-info"><div class="field-title">Recoil Scale</div><div class="field-desc">Mouse counts per pattern unit. Hand-written patterns in mouse counts keep 1.0; imported trajectory data is in normalized units and needs a larger value (see docs/RECOIL_PATTERN.md).</div></div>
               <div class="field-control">
                 <input type="number" id="aim-recoil_scale" data-key="recoil_scale" data-type="number" min="0.1" max="100" step="0.1">
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Recoil While On Target</div><div class="field-desc">Add the pattern while a target is being aimed at. Turn off to use recoil control only when no target is in view (needs Recoil Without Target; with both off no recoil is applied).</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-recoil_on_target" data-key="recoil_on_target" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card">
@@ -3045,6 +3051,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=48"></script>
+  <script src="app.js?v=49"></script>
 </body>
 </html>

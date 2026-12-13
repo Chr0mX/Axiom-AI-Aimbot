@@ -24,10 +24,8 @@ from core.uvc_engine import ENGINES, apply_engine, engine_from_config, saved_eng
 
 # DirectShow engine choice (core/uvc_engine.py): labels in ENGINES order.
 _UVC_ENGINE_LABELS = ("OpenCV (default)", "Native DLL (v2)", "FFmpeg subprocess")
-_PREVIEW_DESC = ("Live view of what Axiom captures (UVC / NDI / UDP). Weapon detection reads its "
-                 "region from this preview, so keep it on while a weapon-detection method is used.")
-_PREVIEW_DESC_NEEDED = ("Off, but weapon detection is on and has no frame to read: turn this on, "
-                        "or give the HUD its own UDP stream.")
+_PREVIEW_DESC = ("Shows the live capture stream (UVC / NDI / UDP) in the side panel. "
+                 "Weapon detection works with this off.")
 
 _UVC_ENGINE_DESC = (
     "OpenCV: the standard DirectShow wrapper. Native DLL: directshow_capture.dll owns the "
@@ -594,7 +592,7 @@ class CapturePage(BasePage):
 
         self.uvcPreviewCard = SwitchSettingCard(
             FluentIcon.VIEW,
-            "Capture Preview Window",
+            "Capture Preview Stream",
             _PREVIEW_DESC,
             parent=self.previewGroup
         )
@@ -960,10 +958,9 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         ocr_udp = bool(getattr(cfg, 'ocr_udp_enabled', False)) if cfg else False
         self.ocrUdpEnabledCard.setVisible(mode == 'v1_ocr')
         self.ocrUdpPortCard.setVisible(mode == 'v1_ocr' and ocr_udp)
-        # Weapon scans read the preview frame; with the preview off (and no dedicated HUD stream) they get nothing.
+        # Weapon scans no longer depend on this switch (the preview frame is always produced on demand).
         preview_on = bool(getattr(cfg, 'uvc_show_window', True)) if cfg else True
-        starved = active and not preview_on and not (mode == 'v2_onnx' and hud_udp) and not (mode == 'v1_ocr' and ocr_udp)
-        self.uvcPreviewCard.contentLabel.setText(_PREVIEW_DESC_NEEDED if starved else _PREVIEW_DESC)
+        self.uvcPreviewCard.contentLabel.setText(_PREVIEW_DESC)
         # The preview's own options only exist while the preview is on (hidden, values kept).
         for card in (self.previewCropCard, self.uvcAlwaysOnTopCard, self.previewFpsCapCard):
             card.setVisible(preview_on)
@@ -1653,7 +1650,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.ocrUdpPortCard.titleLabel.setText("OCR UDP Port")
         self.udpRefreshBtn.setText(t("refresh"))
         self.previewGroup.titleLabel.setText(t("preview_group", "Preview"))
-        self.uvcPreviewCard.titleLabel.setText("Capture Preview Window")
+        self.uvcPreviewCard.titleLabel.setText("Capture Preview Stream")
         self._updateWeaponDetectVisibility()
         self.previewCropCard.titleLabel.setText(t("preview_crop_label"))
         self.previewCropCard.contentLabel.setText(t("preview_crop_desc"))

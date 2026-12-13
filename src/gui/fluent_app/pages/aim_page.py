@@ -53,11 +53,13 @@ _TUNING_TEXT = (
 # Recoil pattern cards (core/recoil_pattern.py): attr -> (i18n key, English title, English description).
 _RECOIL_TEXT = {
     "recoilEnableCard": ("recoil_enabled", "Recoil Pattern",
-                         "While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. By default only applied while the aim is on a target (see Recoil Without Target)."),
+                         "While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Follows the Aim Start Delay (the pattern counts from your first shot) and by default is only applied while the aim is on a target (see Recoil While On Target / Recoil Without Target)."),
     "recoilStrengthCard": ("recoil_strength", "Recoil Strength",
                            "How much of the recorded pattern is applied (100% = as recorded)."),
     "recoilScaleCard": ("recoil_scale", "Recoil Scale",
                         "Mouse counts per pattern unit. Hand-written patterns in mouse counts keep 1.0; imported trajectory data is in normalized units and needs a larger value (see docs/RECOIL_PATTERN.md)."),
+    "recoilOnTargetCard": ("recoil_on_target", "Recoil While On Target",
+                           "Add the pattern while a target is being aimed at. Turn off to use recoil control only when no target is in view (needs Recoil Without Target; with both off no recoil is applied)."),
     "recoilNoTargetCard": ("recoil_without_target", "Recoil Without Target",
                            "Keep compensating the pattern while you fire with the aim engaged but no target in view (aiming at an empty angle, or a target just lost). Needs the aim to be engaged (aim key, toggle or Always Aim): detection does not run otherwise."),
     "recoilContextCard": ("recoil_context", "Detected Weapon",
@@ -1370,6 +1372,8 @@ class AimPage(BasePage):
         _ti, _de = _rtext("recoilScaleCard")
         self.recoilScaleCard = SliderLabelCard(FluentIcon.ZOOM, _ti, 1, 1000, format_func=lambda v: f"{v / 10:.1f}",
                                                description=_de, slider_width=160, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilOnTargetCard")
+        self.recoilOnTargetCard = SwitchSettingCard(FluentIcon.PIN, _ti, _de, parent=self.recoilGroup)
         _ti, _de = _rtext("recoilNoTargetCard")
         self.recoilNoTargetCard = SwitchSettingCard(FluentIcon.VIEW, _ti, _de, parent=self.recoilGroup)
         _ti, _de = _rtext("recoilContextCard")
@@ -1593,6 +1597,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.recoilStrengthCard.valueChanged.connect(self._onRecoilChanged)
         self.recoilScaleCard.valueChanged.connect(self._onRecoilChanged)
         self.recoilNoTargetCard.checkedChanged.connect(self._onRecoilChanged)
+        self.recoilOnTargetCard.checkedChanged.connect(self._onRecoilChanged)
         self.velocityDeadzoneCard.valueChanged.connect(self._onAimMathChanged)
         self.emaSmoothingCard.checkedChanged.connect(self._onAimMathChanged)
         self.emaAmountCard.valueChanged.connect(self._onAimMathChanged)
@@ -2337,6 +2342,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.recoilStrengthCard.setValue(int(getattr(c, 'recoil_strength', 100)))
         self.recoilScaleCard.setValue(int(round(float(getattr(c, 'recoil_scale', 1.0)) * 10)))
         self.recoilNoTargetCard.setChecked(bool(getattr(c, 'recoil_without_target', False)))
+        self.recoilOnTargetCard.setChecked(bool(getattr(c, 'recoil_on_target', True)))
         self._refreshRecoilContext()
         self._updateAimTuningVisibility()
 
@@ -2352,6 +2358,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         c.recoil_strength = int(self.recoilStrengthCard.value())
         c.recoil_scale = max(0.1, min(100.0, self.recoilScaleCard.value() / 10.0))
         c.recoil_without_target = bool(self.recoilNoTargetCard.isChecked())
+        c.recoil_on_target = bool(self.recoilOnTargetCard.isChecked())
         self._updateAimTuningVisibility()
 
     def _onAimMathChanged(self, *_args):
@@ -2384,6 +2391,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.recoilStrengthCard.setVisible(r_on)
         self.recoilScaleCard.setVisible(r_on)
         self.recoilNoTargetCard.setVisible(r_on)
+        self.recoilOnTargetCard.setVisible(r_on)
         self.recoilContextCard.setVisible(r_on)
         self.velocityDeadzoneCard.setVisible(pred_on)
         self.emaAmountCard.setVisible(self.emaSmoothingCard.isChecked())

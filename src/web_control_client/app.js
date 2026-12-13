@@ -987,6 +987,7 @@
     setCard("aim-recoil_strength", rOn);
     setCard("aim-recoil_scale", rOn);
     setCard("aim-recoil_without_target", rOn);
+    setCard("aim-recoil_on_target", rOn);
     var rStat = el("aim-recoil-status"), rCard = rStat && rStat.closest(".field-card");
     if (rCard) rCard.classList.toggle("hidden", !rOn);
     if (rStat) rStat.textContent = (lastSettings.aim && lastSettings.aim.recoil_status) || "—";
@@ -3012,7 +3013,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "48") return;
+    if (cssVer !== "49") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

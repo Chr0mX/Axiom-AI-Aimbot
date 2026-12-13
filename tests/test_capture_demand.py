@@ -157,3 +157,12 @@ def test_ffmpeg_found_where_the_repo_ships_it(sc, monkeypatch):
 def test_ffmpeg_override_wins(sc, monkeypatch):
     monkeypatch.setattr(sc.os.path, 'isfile', lambda _p: True)
     assert sc._resolve_ffmpeg_path(SimpleNamespace(uvc_ffmpeg_path=' C:/x/ffmpeg.exe ')) == 'C:/x/ffmpeg.exe'
+
+
+def test_preview_threads_are_not_gated_by_the_preview_switch():
+    """OCR/HUD scans read the preview frame, so the producer must not depend on uvc_show_window."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src" / "core" / "screen_capture.py").read_text(encoding="utf-8")
+    assert "if self.show_window:" not in src
+    assert not re.search(r"self\.show_window and preview_wanted", src)

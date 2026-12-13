@@ -751,3 +751,49 @@ class TestIdleRecoil:
         self._run(self._cfg(fire_active=False))
         self._run(self._cfg(recoil_context=None))
         assert sent_moves == []
+
+
+class TestRecoilOnTargetAndDelay:
+    """_add_recoil() honours recoil_on_target; advance_recoil() runs the clock without sending."""
+
+    @staticmethod
+    def _cfg(**kw):
+        return TestIdleRecoil._cfg(**kw)
+
+    def test_on_target_off_adds_nothing_but_the_player_advances(self):
+        from core.ai_aiming import _add_recoil
+        from core.ai_loop_state import LoopState
+        on, off = self._cfg(), self._cfg(recoil_on_target=False)
+        st_on, st_off = LoopState(), LoopState()
+        tot_on = 0.0
+        for i in range(7):
+            now = 10.0 + i * 0.02
+            tot_on += _add_recoil(on, st_on, now, 0.0, 0.0)[1]
+            assert _add_recoil(off, st_off, now, 1.0, 2.0) == (1.0, 2.0)
+        assert tot_on > 0
+        # the disabled run still advanced its player: the next frame continues the same curve
+        nxt_on = _add_recoil(on, st_on, 10.14, 0.0, 0.0)[1]
+        from core.recoil_pattern import frame_delta
+        assert frame_delta(off, st_off, 10.14)[1] == nxt_on
+
+    def test_advance_recoil_sends_nothing_and_moves_the_clock(self, sent_moves):
+        from core.ai_aiming import advance_recoil, apply_idle_recoil
+        from core.ai_loop_state import LoopState
+        cfg = self._cfg()
+        st = LoopState()
+        for i in range(5):                                  # inside the aim delay
+            advance_recoil(cfg, st, 10.0 + i * 0.02)
+        assert sent_moves == []
+        ref = LoopState()                                   # a spray that starts with no delay
+        ref_cfg = self._cfg()
+        apply_idle_recoil(ref_cfg, ref, "sendinput", 10.0)
+        sent_moves.clear()
+        apply_idle_recoil(cfg, st, "sendinput", 10.10)      # delay over: continues mid-pattern
+        assert st.recoil is not None and st.recoil is not ref.recoil
+
+    def test_advance_recoil_is_a_noop_when_recoil_is_off(self):
+        from core.ai_aiming import advance_recoil
+        from core.ai_loop_state import LoopState
+        st = LoopState()
+        advance_recoil(self._cfg(recoil_enabled=False), st, 10.0)
+        assert getattr(st, "recoil", None) is None

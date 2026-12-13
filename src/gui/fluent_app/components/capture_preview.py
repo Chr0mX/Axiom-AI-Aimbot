@@ -182,8 +182,8 @@ class PreviewPopOutWindow(_FpsMixin, QDialog):
         self._config = config
         self._on_close = on_close
         self._roi = bool(roi)
-        self.setWindowTitle(t("roi_popout_title", "Axiom – ROI Preview") if roi
-                            else t("preview_popout_title", "Axiom – Capture Preview"))
+        self.setWindowTitle(t("roi_popout_title", "Axiom – Capture Preview Window ROI") if roi
+                            else t("preview_popout_title", "Axiom – Capture Preview Stream"))
         self.resize(640, 360)
 
         self._always_on_top = bool(getattr(config, 'uvc_always_on_top', True))
@@ -286,7 +286,7 @@ class CapturePreviewPanel(_FpsMixin, QWidget):
 
         header_row = QHBoxLayout()
         header_row.setContentsMargins(0, 0, 0, 0)
-        self._header_label = QLabel(t("preview_header", "Preview"))
+        self._header_label = QLabel(t("preview_header", "Capture Preview Stream"))
         self._header_label.setStyleSheet(f"font-weight: bold; font-size: 11px; color: {ThemeColors.TEXT_PRIMARY.get()};")
         fps_label = QLabel(t("preview_fps_placeholder", "-- fps"))
         fps_label.setStyleSheet(f"font-size: 9px; color: {ThemeColors.TEXT_TERTIARY.get()};")
@@ -320,7 +320,7 @@ class CapturePreviewPanel(_FpsMixin, QWidget):
 
         roi_header = QHBoxLayout()
         roi_header.setContentsMargins(0, 0, 0, 0)
-        self._roi_header_label = QLabel(t("roi_preview_header", "ROI Preview"))
+        self._roi_header_label = QLabel(t("roi_preview_header", "Capture Preview Window ROI"))
         self._roi_header_label.setStyleSheet(f"font-weight: bold; font-size: 11px; color: {ThemeColors.TEXT_PRIMARY.get()};")
         self._roi_fps_label = QLabel(t("preview_fps_placeholder", "-- fps"))
         self._roi_fps_label.setStyleSheet(f"font-size: 9px; color: {ThemeColors.TEXT_TERTIARY.get()};")
@@ -332,7 +332,6 @@ class CapturePreviewPanel(_FpsMixin, QWidget):
         roi_header.addWidget(self._roi_header_label)
         roi_header.addStretch(1)
         roi_header.addWidget(self._roi_fps_label)
-        roi_header.addWidget(self._roi_live)
         rl.addLayout(roi_header)
 
         self._roi_label = QLabel()
@@ -342,6 +341,7 @@ class CapturePreviewPanel(_FpsMixin, QWidget):
         self._roi_label.setStyleSheet("background: #111; border: 1px solid #333; border-radius: 4px;")
         self._roi_label.setText(t("preview_no_signal", "No signal"))
         rl.addWidget(self._roi_label)
+        rl.addWidget(self._roi_live)   # Live sits below the ROI image, above Pop out
 
         self._roi_popout_btn = QPushButton(t("preview_popout_btn", "Pop out"))
         self._roi_popout_btn.setFixedHeight(28)
@@ -381,9 +381,9 @@ class CapturePreviewPanel(_FpsMixin, QWidget):
         every tick — but the headers and buttons are set once and
         never touched again otherwise.
         """
-        self._header_label.setText(t("preview_header", "Preview"))
+        self._header_label.setText(t("preview_header", "Capture Preview Stream"))
         self._popout_btn.setText(t("preview_popout_btn", "Pop out"))
-        self._roi_header_label.setText(t("roi_preview_header", "ROI Preview"))
+        self._roi_header_label.setText(t("roi_preview_header", "Capture Preview Window ROI"))
         self._roi_live.setText(t("roi_preview_live", "Live"))
         self._roi_popout_btn.setText(t("preview_popout_btn", "Pop out"))
 

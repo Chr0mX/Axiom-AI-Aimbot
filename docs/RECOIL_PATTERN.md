@@ -36,6 +36,12 @@ Y-axis recoil suppression and before Humanization and the sub-pixel carry (`ai_a
   the same sub-pixel carry, so the pattern is continuous across target/no-target changes. Limits: the aim still has
   to be engaged (aim key, toggle, Always Aim; detection does not run otherwise) and `aim_start_delay_ms` applies, so
   pure hip-fire with no aim engaged is not covered.
+- **Aim Start Delay**: output still waits for `aim_start_delay_ms`, but the pattern clock runs during the delay
+  (`ai_aiming.advance_recoil()`, nothing is sent), so it counts from the first shot and is not late once the
+  delay ends.
+- **Recoil While On Target** (`recoil_on_target`, default on): turn it off to get recoil control only on frames
+  without a target (use with Recoil Without Target). The player still advances on target frames, so the curve is
+  continuous. Both off = no recoil output.
 - Settings: `tracking.recoil.*` (aim-preset eligible). UI: Aim page and Web Control Aim tab -> Recoil Pattern
   (Enable, Strength, read-only detected weapon / "pattern loaded").
 

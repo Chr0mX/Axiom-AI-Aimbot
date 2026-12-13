@@ -753,8 +753,9 @@ class NDICapture:
         config.ndi_force_reconnect = False
         self.config_signature = _ndi_signature(config)
         self.source_name = str(getattr(config, 'ndi_source_name', '')).strip()
-        # The GUI exposes a single shared "Capture Preview Window" toggle that
-        # writes uvc_show_window for both UVC and NDI backends.
+        # uvc_show_window only decides whether the side panel shows the stream
+        # section; the preview frame itself is always produced (demand gated
+        # by preview_wanted()) so OCR / HUD scans work with it off.
         self.show_window = bool(getattr(config, 'uvc_show_window', False))
         self._finder: Any | None = None
         self._source_assigned = False
@@ -878,17 +879,16 @@ class NDICapture:
         self._live_fps_count: int = 0
         self._live_fps_t0: float = time.perf_counter()
         self._ndi_preview_thread: _UVCPreviewThread | None = None
-        if self.show_window:
-            self._ndi_preview_thread = _UVCPreviewThread(
-                frame_lock=self._ndi_frame_lock,
-                frame_ref=self._ndi_frame_ref,
-                stop_event=self._ndi_stop,
-                draw_overlay_fn=self._draw_overlay,
-                region_ref=self._ndi_region_ref,
-                target_fps=60,
-                config=self.config,
-            )
-            self._ndi_preview_thread.start()
+        self._ndi_preview_thread = _UVCPreviewThread(
+            frame_lock=self._ndi_frame_lock,
+            frame_ref=self._ndi_frame_ref,
+            stop_event=self._ndi_stop,
+            draw_overlay_fn=self._draw_overlay,
+            region_ref=self._ndi_region_ref,
+            target_fps=60,
+            config=self.config,
+        )
+        self._ndi_preview_thread.start()
 
     def _resolve_source(self, log: bool = True) -> Any | None:
         if not self.source_name:
@@ -1089,7 +1089,7 @@ class NDICapture:
                 return arr.copy()
             return cv2.cvtColor(arr, cv2.COLOR_RGBA2BGRA)
 
-        if self.show_window and preview_wanted():
+        if preview_wanted():
             full_bgra = _to_bgra(raw)
             with self._ndi_frame_lock:
                 self._ndi_frame_ref[0] = full_bgra
@@ -1813,17 +1813,16 @@ class UVCCapture:
         # Renders overlay-composited frames for the Qt preview panel at
         # camera FPS, fully decoupled from inference.
         self._preview_thread: _UVCPreviewThread | None = None
-        if self.show_window:
-            self._preview_thread = _UVCPreviewThread(
-                frame_lock=self._latest_frame_lock,
-                frame_ref=self._latest_frame_ref,
-                stop_event=self._reader_stop,
-                draw_overlay_fn=self._draw_overlay,
-                region_ref=self._region_ref,
-                target_fps=self.preview_fps,
-                config=self.config,
-            )
-            self._preview_thread.start()
+        self._preview_thread = _UVCPreviewThread(
+            frame_lock=self._latest_frame_lock,
+            frame_ref=self._latest_frame_ref,
+            stop_event=self._reader_stop,
+            draw_overlay_fn=self._draw_overlay,
+            region_ref=self._region_ref,
+            target_fps=self.preview_fps,
+            config=self.config,
+        )
+        self._preview_thread.start()
 
     def _init_native_dll(self, device_index: int, width: int, height: int, fps: int) -> None:
         """Open a UVC device via the native DirectShow-Capture-DLL
@@ -2009,17 +2008,16 @@ class UVCCapture:
         self._reader_thread.start()
 
         self._preview_thread: _UVCPreviewThread | None = None
-        if self.show_window:
-            self._preview_thread = _UVCPreviewThread(
-                frame_lock=self._latest_frame_lock,
-                frame_ref=self._latest_frame_ref,
-                stop_event=self._reader_stop,
-                draw_overlay_fn=self._draw_overlay,
-                region_ref=self._region_ref,
-                target_fps=self.preview_fps,
-                config=self.config,
-            )
-            self._preview_thread.start()
+        self._preview_thread = _UVCPreviewThread(
+            frame_lock=self._latest_frame_lock,
+            frame_ref=self._latest_frame_ref,
+            stop_event=self._reader_stop,
+            draw_overlay_fn=self._draw_overlay,
+            region_ref=self._region_ref,
+            target_fps=self.preview_fps,
+            config=self.config,
+        )
+        self._preview_thread.start()
 
     def _reader_worker_native_dll(self) -> None:
         _fps_count = 0
@@ -2270,17 +2268,16 @@ class UVCCapture:
         self._stderr_thread.start()
 
         self._preview_thread: _UVCPreviewThread | None = None
-        if self.show_window:
-            self._preview_thread = _UVCPreviewThread(
-                frame_lock=self._latest_frame_lock,
-                frame_ref=self._latest_frame_ref,
-                stop_event=self._reader_stop,
-                draw_overlay_fn=self._draw_overlay,
-                region_ref=self._region_ref,
-                target_fps=self.preview_fps,
-                config=self.config,
-            )
-            self._preview_thread.start()
+        self._preview_thread = _UVCPreviewThread(
+            frame_lock=self._latest_frame_lock,
+            frame_ref=self._latest_frame_ref,
+            stop_event=self._reader_stop,
+            draw_overlay_fn=self._draw_overlay,
+            region_ref=self._region_ref,
+            target_fps=self.preview_fps,
+            config=self.config,
+        )
+        self._preview_thread.start()
 
     def _reader_worker_ffmpeg(self) -> None:
         frame_size = self.preview_width * self.preview_height * 3
@@ -2514,8 +2511,8 @@ class UVCCapture:
             # (shared via _latest_frame_ref) — it needs a real BGR frame to
             # draw overlays on, so convert the full frame here. Unlike
             # grab()'s crop-then-convert path, this always pays the
-            # full-resolution conversion cost, but only while the preview
-            # panel/window is actually enabled (self.show_window).
+            # full-resolution conversion cost, but only while something
+            # reads the preview (preview_wanted()).
             frame_bgr = cv2.cvtColor(frame_bgr, cv2.COLOR_YUV2BGR_NV12)
         return _draw_detection_overlay(frame_bgr, region, self.config, has_alpha=False)
 

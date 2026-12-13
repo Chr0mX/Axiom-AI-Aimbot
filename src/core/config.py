@@ -184,6 +184,7 @@ _FIELD_MAP = {
     'recoil_strength':            'tracking.recoil.strength',
     'recoil_scale':               'tracking.recoil.scale',
     'recoil_without_target':      'tracking.recoil.without_target',
+    'recoil_on_target':           'tracking.recoil.on_target',
     'prediction_accel_comp':      'tracking.prediction.accel_comp',
     'prediction_capture_timestamps': 'tracking.prediction.capture_timestamps',
     'prediction_lsq_fit':         'tracking.prediction.lsq_fit',
@@ -956,6 +957,7 @@ class Config:
         # Recoil pattern (core/recoil_pattern.py): per-weapon pull-down added to the aim output while firing, off by default.
         self.recoil_enabled: bool = False
         self.recoil_strength: int = 100                     # % of the profile's pattern (0-200)
+        self.recoil_on_target: bool = True                  # add the pattern while a target is being aimed at (off = only without target)
         self.recoil_without_target: bool = False            # keep compensating while aim is engaged but no target is in view
         self.recoil_scale: float = 1.0                      # counts per pattern unit (imported data is in normalized units)
         # Runtime-only: the detected weapon context (core/weapon_context.py Context) or None, and whether the fire button is held.
@@ -1612,6 +1614,7 @@ def _validate_aim_math(config: Config) -> None:
     config.prediction_accel_comp = int(max(0, min(100, _finite(getattr(config, 'prediction_accel_comp', 0), 0))))
     config.recoil_enabled = bool(getattr(config, 'recoil_enabled', False))
     config.recoil_without_target = bool(getattr(config, 'recoil_without_target', False))
+    config.recoil_on_target = bool(getattr(config, 'recoil_on_target', True))
     config.recoil_strength = int(max(0, min(200, _finite(getattr(config, 'recoil_strength', 100), 100))))
     config.recoil_scale = float(max(0.1, min(100.0, _finite(getattr(config, 'recoil_scale', 1.0), 1.0))))
 

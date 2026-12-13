@@ -272,7 +272,7 @@ def test_recoil_settings_default_off_persist_clamp_and_are_preset_fields():
     c.recoil_enabled, c.recoil_strength = True, 150
     d = c.to_dict()
     assert d["tracking"]["recoil"] == {"enabled": True, "strength": 150, "scale": 1.0,
-                                       "without_target": False}
+                                       "without_target": False, "on_target": True}
     c2 = _new_config()
     c2.from_dict(d)
     assert c2.recoil_enabled is True and c2.recoil_strength == 150
@@ -387,3 +387,19 @@ def test_pattern_is_continuous_when_frames_alternate_between_target_and_no_targe
         tot_s[1] += dy
     assert tot_s == tot_w
     assert tot_w[1] == pytest.approx(12.0, abs=0.5)
+
+
+# ── Recoil While On Target ───────────────────────────────────────────────────
+def test_recoil_on_target_default_persists_and_is_a_preset_field():
+    from core import config as cfgmod
+    from core.config_manager import _AIM_PRESET_FIELDS
+    c = _new_config()
+    assert c.recoil_on_target is True
+    c.recoil_on_target = False
+    c2 = _new_config()
+    c2.from_dict(c.to_dict())
+    assert c2.recoil_on_target is False
+    c2.recoil_on_target = 1
+    cfgmod.validate_config(c2)
+    assert c2.recoil_on_target is True
+    assert "recoil_on_target" in _AIM_PRESET_FIELDS

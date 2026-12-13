@@ -1372,6 +1372,9 @@ def ai_logic_loop(
                 # frames (a lock held outside the shrunk FOV), hence outside the block above.
                 if aim_engaged and not aimed_this_frame and getattr(config, 'recoil_without_target', False):
                     ai_aiming.apply_idle_recoil(config, state, state.cached_mouse_move_method, current_time)
+                elif is_aiming and not aim_engaged:
+                    # Inside the Aim Start Delay: nothing is sent, but the pattern clock counts from the first shot.
+                    ai_aiming.advance_recoil(config, state, current_time)
 
                 if config.single_target_mode:
                     config.latest_boxes, config.latest_confidences = reduce_boxes_for_single_target(

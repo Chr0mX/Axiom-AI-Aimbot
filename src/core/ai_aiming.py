@@ -442,7 +442,9 @@ def process_aiming(
 
 def _add_recoil(config, state, current_time, dx, dy):
     """Add this frame's share of the active weapon's recoil pattern (core/recoil_pattern.py)."""
-    rdx, rdy = _recoil_frame_delta(config, state, current_time)
+    rdx, rdy = _recoil_frame_delta(config, state, current_time)      # always advance: the pattern stays continuous
+    if not getattr(config, 'recoil_on_target', True):
+        return dx, dy                                                  # "Recoil While On Target" is off
     return dx + rdx, dy + rdy
 
 
@@ -590,3 +592,13 @@ def apply_idle_recoil(config: "Config", state: LoopState, mouse_method: str, cur
     state.aim_carry_y = raw_y - move_y
     if move_x != 0 or move_y != 0:
         send_mouse_move(move_x, move_y, method=mouse_method)
+
+
+def advance_recoil(config: "Config", state: LoopState, current_time: float) -> None:
+    """Run the recoil pattern clock without sending anything.
+
+    Called while the aim is held but the Aim Start Delay has not elapsed: no mouse movement may be sent
+    yet, but the pattern must keep counting from when firing began, so it is not late once the delay ends.
+    """
+    if getattr(config, 'recoil_enabled', False):
+        _recoil_frame_delta(config, state, current_time)
