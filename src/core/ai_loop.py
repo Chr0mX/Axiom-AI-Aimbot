@@ -41,9 +41,7 @@ from .ai_loop_utils import (
     AMBIGUOUS_LOCK,
     resolve_retained_lock,
     track_retained,
-    boundary_hysteresis_active,
     filter_boxes_by_fov,
-    filter_boxes_with_hysteresis,
     get_capture_dimensions,
     put_latest,
     reduce_boxes_for_single_target,
@@ -1204,16 +1202,9 @@ def ai_logic_loop(
                 # effect right now, rather than the static configured size.
                 config.fov_effective_size = _effective_fov_size
                 config.fov_effective_height = _effective_fov_height
-                if boundary_hysteresis_active(config):
-                    # Adaptive / Dynamic only: a detection that was inside the FOV is not dropped
-                    # by detector jitter right at the edge (Schmitt trigger, never enlarges the FOV).
-                    boxes, confidences = filter_boxes_with_hysteresis(
-                        boxes, confidences, _fov_cx, _fov_cy, _effective_fov_size, config,
-                        _effective_fov_height, state, current_time)
-                else:
-                    boxes, confidences = filter_boxes_by_fov(
-                        boxes, confidences, _fov_cx, _fov_cy, _effective_fov_size, config,
-                        fov_height=_effective_fov_height)
+                boxes, confidences = filter_boxes_by_fov(
+                    boxes, confidences, _fov_cx, _fov_cy, _effective_fov_size, config,
+                    fov_height=_effective_fov_height)
                 # Target relationship analysis (opt-in; core/target_relations.py): runs on the same
                 # FOV-filtered candidates process_aiming scores, before it, so its factor and the
                 # published near/far link describe this frame.
@@ -1351,8 +1342,6 @@ def ai_logic_loop(
                         config.display_locked_box_is_decaying = False
                         config.aim_prediction_active = False
                         anchor_reset(config, state)
-                        if state.am is not None:
-                            state.am.reset()
                         config.lock_track_only = False
                         # Target lost — clear stale prediction/Kalman state so a
                         # newly-acquired target isn't corrupted by the old one's history.

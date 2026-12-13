@@ -48,9 +48,9 @@ def preset_file(tmp_path):
     return str(p)
 
 
-def run(tool, tmp_path, det, preset, mode=None, name="out.json", variant=None):
+def run(tool, tmp_path, det, preset, mode=None, name="out.json"):
     out = str(tmp_path / name)
-    args = SimpleNamespace(detections=det, preset=preset, mode=mode, src=SRC, json=out, dynamic_variant=variant)
+    args = SimpleNamespace(detections=det, preset=preset, mode=mode, src=SRC, json=out)
     assert tool.replay(args) == 0
     return json.load(open(out))
 
@@ -63,29 +63,18 @@ class TestReplay:
             assert k in r
         assert r["frames"] == 300 and r["frames_with_detections"] == 300
 
-    def test_adaptive_shrinks_below_full_and_uses_the_band(self, tool, tmp_path, det_file, preset_file):
+    def test_adaptive_shrinks_below_full(self, tool, tmp_path, det_file, preset_file):
         r = run(tool, tmp_path, det_file, preset_file)
-        assert r["mode"] == "adaptive" and r["hysteresis"] is True
+        assert r["mode"] == "adaptive"
         assert r["fov_w_min"] < 150 and r["fov_w_max"] == 150
 
-    def test_dynamic_variant_old_has_no_band_and_stays_wider(self, tool, tmp_path, det_file, preset_file):
-        new = run(tool, tmp_path, det_file, preset_file, mode="dynamic", name="n.json", variant="new")
-        old = run(tool, tmp_path, det_file, preset_file, mode="dynamic", name="o.json", variant="old")
-        assert new["hysteresis"] is True and old["hysteresis"] is False
-        assert old["fov_w_mean"] > new["fov_w_mean"]
-
-    def test_fixed_mode_override_has_no_band(self, tool, tmp_path, det_file, preset_file):
+    def test_fixed_mode_override(self, tool, tmp_path, det_file, preset_file):
         r = run(tool, tmp_path, det_file, preset_file, mode="fixed")
-        assert r["mode"] == "fixed" and r["hysteresis"] is False
+        assert r["mode"] == "fixed"
 
     def test_off_keeps_the_full_fov(self, tool, tmp_path, det_file, preset_file):
         r = run(tool, tmp_path, det_file, preset_file, mode="off")
         assert r["fov_w_min"] == r["fov_w_max"] == 150 and r["inclusion_flips"] == 0
-
-    def test_band_never_flips_more_than_the_plain_filter(self, tool, tmp_path, det_file, preset_file):
-        adaptive = run(tool, tmp_path, det_file, preset_file, name="a.json")
-        fixed = run(tool, tmp_path, det_file, preset_file, mode="fixed", name="f.json")
-        assert adaptive["inclusion_flips"] <= fixed["inclusion_flips"] + 2
 
     def test_replay_is_deterministic(self, tool, tmp_path, det_file, preset_file):
         assert run(tool, tmp_path, det_file, preset_file, name="1.json") == run(tool, tmp_path, det_file, preset_file, name="2.json")
@@ -101,8 +90,8 @@ class TestReplay:
 
 def test_compare_prints_both_columns(tool, tmp_path, capsys):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
-    a.write_text(json.dumps({"fov_w_reversals": 360, "lock_ids": 1, "hysteresis": False}))
-    b.write_text(json.dumps({"fov_w_reversals": 63, "lock_ids": 1, "hysteresis": True}))
+    a.write_text(json.dumps({"fov_w_reversals": 360, "lock_ids": 1}))
+    b.write_text(json.dumps({"fov_w_reversals": 63, "lock_ids": 1}))
     assert tool.compare(SimpleNamespace(before=str(a), after=str(b))) == 0
     out = capsys.readouterr().out
     assert "360" in out and "63" in out and "(lower)" in out

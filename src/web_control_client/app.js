@@ -839,7 +839,6 @@
     var shrink = on;
     show("inf-fov-mode-card", true);
     show("inf-fov-dynsafe-card", shrink && mode === "dynamic");
-    show("inf-fov-dynvariant-card", shrink && (mode === "adaptive" || mode === "dynamic"));
     show("inf-fov-retention-card", shrink && sticky);
     show("inf-fov-retention-pct-card", shrink && sticky && ret);
     updateAnchorFovVisibility();
@@ -950,8 +949,7 @@
   // tunes is active, mirroring aim_page.py's _updateAimTuningVisibility().
   var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
     "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
-    "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled",
-    "refine_guard_enabled", "refine_diag_enabled"];
+    "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled"];
 
   function updateAimTuningVisibility() {
     function el(id) { return document.getElementById(id); }
@@ -1005,20 +1003,6 @@
     });
     var sm = el("aim-anchor-smoothing-card");
     if (sm) sm.classList.toggle("hidden", !(shared && (amode === "smoothed" || amode === "adaptive")));
-
-    // Aim Refinements: only while the FOV Mode (Inference tab, server extra refine_active) is Adaptive or
-    // Dynamic; sub-settings follow the option they tune (same rules as aim_page._updateRefineVisibility()).
-    var refineOn = !!d.refine_active;
-    var rsec = el("aim-refine-sec");
-    if (rsec) rsec.classList.toggle("hidden", !refineOn);
-    var guardOn = on("aim-refine_guard_enabled");
-    var cardOf = function (id) { var c = el(id); return c; };
-    [["aim-refine-vlead-card", refineOn && predOn],
-     ["aim-refine-comp-card", refineOn && guardOn],
-     ["aim-refine-latency-card", refineOn && guardOn],
-     ["aim-refine-stats-card", refineOn && on("aim-refine_diag_enabled")]].forEach(function (p) {
-      var c = cardOf(p[0]); if (c) c.classList.toggle("hidden", !p[1]);
-    });
   }
 
   function updateHumanizationVisibility() {
@@ -2396,16 +2380,7 @@
     if (el.textContent !== t) el.textContent = t;
   }
 
-  // Aim tab: measured aim error / noise / overshoots while Refinement Diagnostics is on (core/aim_refine.py).
-  function applyAimRefine(s) {
-    var node = document.getElementById("aim-refine-stats-text");
-    if (!node) return;
-    var t = s.aim_refine || "No data yet.";
-    if (node.textContent !== t) node.textContent = t;
-  }
-
   function applyStatus(s) {
-    applyAimRefine(s);
     if (setAdvancedFromServer && typeof s.show_advanced_settings === "boolean" && !advancedPending) {
       setAdvancedFromServer(s.show_advanced_settings);
     }
@@ -3013,7 +2988,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "49") return;
+    if (cssVer !== "50") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

@@ -93,7 +93,7 @@ def _iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def build_config(core_config, preset_path, mode, screen, dynamic_variant=None):
+def build_config(core_config, preset_path, mode, screen):
     """A ``Config`` from a preset / config file (any layout ``from_dict`` reads), optionally with another FOV mode."""
     with mock.patch.object(core_config, "_get_screen_size", return_value=screen):
         cfg = core_config.Config()
@@ -102,8 +102,6 @@ def build_config(core_config, preset_path, mode, screen, dynamic_variant=None):
     if mode:
         from core import fov_mode
         fov_mode.apply_mode(cfg, mode)
-    if dynamic_variant:
-        cfg.fov_dynamic_variant = dynamic_variant      # read by Adaptive and Dynamic; an older checkout simply ignores it
     return cfg
 
 
@@ -116,9 +114,7 @@ def replay(args) -> int:
     det = json.load(open(args.detections))
     cx, cy = det.get("crosshair", [320.0, 320.0])
     fs = det.get("frame_size") or [int(cx * 2), int(cy * 2)]
-    cfg = build_config(core_config, args.preset, args.mode, (int(fs[0]), int(fs[1])), getattr(args, "dynamic_variant", None))
-    hyst = getattr(U, "filter_boxes_with_hysteresis", None)
-    use_hyst = hyst is not None and getattr(U, "boundary_hysteresis_active", lambda c: False)(cfg)
+    cfg = build_config(core_config, args.preset, args.mode, (int(fs[0]), int(fs[1])))
     st = LoopState()
     st.tracker = T.TargetTracker()
     t0 = det["frames"][0]["t"] if det["frames"] else 0.0
@@ -133,10 +129,7 @@ def replay(args) -> int:
         w, h = U.compute_effective_fov(cfg, st, now)
         cfg.fov_effective_size, cfg.fov_effective_height = w, h
         widths.append(w)
-        if use_hyst:
-            kb, kc = hyst(boxes, confs, cx, cy, w, cfg, h, st, now)
-        else:
-            kb, kc = U.filter_boxes_by_fov(boxes, confs, cx, cy, w, cfg, fov_height=h)
+        kb, kc = U.filter_boxes_by_fov(boxes, confs, cx, cy, w, cfg, fov_height=h)
         kept = [any(b is k or b == k for k in kb) for b in boxes]
         # inclusion flips of detections that exist in two consecutive frames
         for i, b in enumerate(boxes):
@@ -204,7 +197,7 @@ def replay(args) -> int:
             last = s
     n = max(1, len(widths))
     res = {"frames": len(widths), "frames_with_detections": frames_with_det, "mode": str(getattr(cfg, "fov_shrink_mode", "?"))
-           if getattr(cfg, "fov_reduce_on_target_enabled", False) else "off", "hysteresis": bool(use_hyst),
+           if getattr(cfg, "fov_reduce_on_target_enabled", False) else "off",
            "fov_w_min": min(widths, default=0), "fov_w_max": max(widths, default=0),
            "fov_w_mean": round(sum(widths) / n, 2),
            "fov_w_step_mean": round(sum(abs(a - b) for a, b in zip(widths, widths[1:])) / max(1, n - 1), 3),
@@ -246,7 +239,6 @@ def main() -> int:
     p.add_argument("--detections", required=True)
     p.add_argument("--preset", help="preset or config JSON (default: built-in defaults)")
     p.add_argument("--mode", choices=("off", "fixed", "adaptive", "dynamic"), help="override the FOV mode")
-    p.add_argument("--dynamic-variant", choices=("new", "old"), help="FOV Behaviour override (Adaptive and Dynamic)")
     p.add_argument("--src", default=default_src, help="src directory of the checkout to replay with")
     p.add_argument("--json")
     c = sub.add_parser("compare")

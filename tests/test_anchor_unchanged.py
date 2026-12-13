@@ -9,8 +9,7 @@
   state last_center``) over noisy, reversing and gapped traces.
 
 They were recorded by running ``record_all()`` against a checkout of the parent commit (see ``write_golden``), so a
-pass means the current code reproduces the parent's Anchor output bit for bit.  Adaptive / Dynamic changes (the
-noise-aware tracker signals, boundary hysteresis) must never move any of it.
+pass means the current code reproduces the parent's Anchor output bit for bit.  Adaptive / Dynamic changes must never move any of it.
 """
 import hashlib
 import json

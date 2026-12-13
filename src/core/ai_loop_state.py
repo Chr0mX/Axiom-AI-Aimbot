@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Optional
 
 from .anchor_prediction import AnchorBank, AnchorView, FovAdjuster
 from .target_tracking import TargetTracker
@@ -56,10 +56,6 @@ class LoopState:
     retained_last_t: float = 0.0  # last time that stretch was evaluated (stale-gap detection)
     retained_since: float = 0.0   # start of the current track-only (outside control FOV) stretch; 0 = not retained
 
-    # Boundary hysteresis (Adaptive / Dynamic FOV only, ai_loop_utils.filter_boxes_with_hysteresis):
-    # (box, last time it was inside the FOV) for the detections kept recently. Untouched by the other modes.
-    fov_incl: List[Tuple[List[float], float]] = field(default_factory=list)
-
     # Lock lifecycle (SEARCHING/ACQUIRED/TRACKING/TEMPORARILY_LOST/REACQUIRED/
     # RELEASED) and the smoothed confidence/stability/motion signals the
     # adaptive and dynamic FOV modes read. See core/target_tracking.py.
@@ -78,9 +74,6 @@ class LoopState:
     # Target relationship analysis (core/target_relations.py), created lazily, only used while
     # proximity_enabled.
     relations: Any = None
-    # Aim refinements for Adaptive/Dynamic (core/aim_refine.py), created lazily, None while every switch is off or the
-    # FOV mode is anything else.
-    am: Any = None
     # Weapon/optic context for the recoil pattern (core/weapon_context.py): tracker + last poll time.
     weapon_ctx: Any = None
     weapon_ctx_t: float = 0.0
