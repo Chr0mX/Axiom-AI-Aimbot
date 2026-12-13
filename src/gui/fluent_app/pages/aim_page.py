@@ -50,27 +50,14 @@ _TUNING_TEXT = (
     ("aimYOffsetCard", "aim_y_offset_frac", "Aim Y Offset", None, ""),
 )
 
-# Projectile lead cards (core/ballistics.py): attr -> (i18n key, English title, English description).
-_BALLISTICS_TEXT = {
-    "ballisticsEnableCard": ("ballistics_enabled", "Projectile Lead",
-                             "Lead the target by the bullet's travel time and aim above a distant target by the bullet drop. Both grow with range, estimated from the target's box size, so calibrate the range below first. The motion lead needs Aim Lead on; the drop works on its own."),
-    "ballisticsSpeedCard": ("ballistics_speed", "Projectile Speed",
-                            "Bullet speed of the weapon in metres per second (0 = unknown: no flight-time lead). Per-weapon values can be put in user/weapon_profiles.json."),
-    "ballisticsZoomCard": ("ballistics_zoom", "Scope Zoom",
-                           "Magnification of the scope in use (1 = hip fire / 1x). It scales the range estimate and the Aim Lead speed cap."),
-    "ballisticsDropCard": ("ballistics_drop", "Bullet Drop",
-                           "Aim above a distant target by the distance the bullet falls during its flight."),
-    "ballisticsGravityCard": ("ballistics_gravity", "Drop Gravity",
-                              "Gravity used for the drop, in m/s^2 (game gravity differs from 9.81; tune it by what your shots do)."),
-    "ballisticsRefRangeCard": ("ballistics_ref_range", "Calibration Range",
-                               "Distance in metres of the target you use to calibrate."),
-    "ballisticsHeightCard": ("ballistics_target_height", "Target Height",
-                             "Height of a standing target in metres: converts the drop and lead from metres to pixels."),
-    "ballisticsCalibrateCard": ("ballistics_calibrate", "Calibrate Range",
-                                "Lock a target standing at the Calibration Range (with the Scope Zoom set above), then press Calibrate: its box height becomes the reference for every range estimate."),
-    "ballisticsAutoCard": ("ballistics_auto", "Auto Weapon Profile",
-                           "Take speed, gravity and zoom from the weapon and scope the HUD detector sees (Weapon Detection on the Inference page), using user/weapon_profiles.json. Unknown weapons keep the values above."),
-    "ballisticsContextCard": ("ballistics_context", "Detected Weapon", "Weapon and scope currently read from the HUD."),
+# Recoil pattern cards (core/recoil_pattern.py): attr -> (i18n key, English title, English description).
+_RECOIL_TEXT = {
+    "recoilEnableCard": ("recoil_enabled", "Recoil Pattern",
+                         "While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Only applied while the aim is engaged on a target."),
+    "recoilStrengthCard": ("recoil_strength", "Recoil Strength",
+                           "How much of the recorded pattern is applied (100% = as recorded)."),
+    "recoilContextCard": ("recoil_context", "Detected Weapon",
+                          "Weapon currently read by the detector and whether its profile has a recoil pattern."),
 }
 
 # Lock timing / switching cards, all behind Sticky Target Lock (they used to be on the Inference page):
@@ -1365,39 +1352,25 @@ class AimPage(BasePage):
             self.mathGroup.addSettingCard(card)
         self.addContent(self.mathGroup)
 
-        # === Projectile Lead (core/ballistics.py) ===
-        self.ballisticsGroup = SettingCardGroup(t("ballistics_group", "Projectile Lead"), self.scrollWidget)
-        _bt = _BALLISTICS_TEXT
+        # === Recoil Pattern (core/recoil_pattern.py) ===
+        self.recoilGroup = SettingCardGroup(t("recoil_group", "Recoil Pattern"), self.scrollWidget)
 
-        def _btext(attr):
-            k, title, desc = _bt[attr]
+        def _rtext(attr):
+            k, title, desc = _RECOIL_TEXT[attr]
             return t(k, title), t(k + "_desc", desc)
-        for _attr, _icon in (("ballisticsEnableCard", FluentIcon.SPEED_HIGH), ("ballisticsDropCard", FluentIcon.DOWN),
-                             ("ballisticsAutoCard", FluentIcon.ROBOT)):
-            _ti, _de = _btext(_attr)
-            setattr(self, _attr, SwitchSettingCard(_icon, _ti, _de, parent=self.ballisticsGroup))
-        for _attr, _icon, _lo, _hi, _fmt in (
-                ("ballisticsSpeedCard", FluentIcon.SPEED_OFF, 0, 2000, lambda v: "Unknown" if v == 0 else f"{v} m/s"),
-                ("ballisticsZoomCard", FluentIcon.ZOOM_IN, 10, 500, lambda v: f"{v / 10:g}x"),
-                ("ballisticsGravityCard", FluentIcon.DOWN, 0, 300, lambda v: f"{v / 10:.1f} m/s²"),
-                ("ballisticsRefRangeCard", FluentIcon.ZOOM, 5, 500, lambda v: f"{v} m"),
-                ("ballisticsHeightCard", FluentIcon.PEOPLE, 5, 40, lambda v: f"{v / 10:.1f} m")):
-            _ti, _de = _btext(_attr)
-            setattr(self, _attr, SliderLabelCard(_icon, _ti, _lo, _hi, format_func=_fmt, description=_de,
-                                                 slider_width=160, parent=self.ballisticsGroup))
-        _ti, _de = _btext("ballisticsCalibrateCard")
-        self.ballisticsCalibrateCard = SettingCard(FluentIcon.CAMERA, _ti, _de, self.ballisticsGroup)
-        self.ballisticsCalibrateBtn = PushButton(t("ballistics_calibrate_btn", "Calibrate"))
-        self.ballisticsCalibrateCard.hBoxLayout.addWidget(self.ballisticsCalibrateBtn, 0)
-        self.ballisticsCalibrateCard.hBoxLayout.addSpacing(16)
-        _ti, _de = _btext("ballisticsContextCard")
-        self.ballisticsContextCard = SettingCard(FluentIcon.TAG, _ti, _de, self.ballisticsGroup)
-        self.ballisticsContextLabel = CaptionLabel("—")
-        self.ballisticsContextCard.hBoxLayout.addWidget(self.ballisticsContextLabel, 0)
-        self.ballisticsContextCard.hBoxLayout.addSpacing(16)
-        for _attr in _BALLISTICS_TEXT:
-            self.ballisticsGroup.addSettingCard(getattr(self, _attr))
-        self.addContent(self.ballisticsGroup)
+        _ti, _de = _rtext("recoilEnableCard")
+        self.recoilEnableCard = SwitchSettingCard(FluentIcon.DOWN, _ti, _de, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilStrengthCard")
+        self.recoilStrengthCard = SliderLabelCard(FluentIcon.SPEED_HIGH, _ti, 0, 200, format_func=lambda v: f"{v}%",
+                                                  description=_de, slider_width=160, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilContextCard")
+        self.recoilContextCard = SettingCard(FluentIcon.TAG, _ti, _de, self.recoilGroup)
+        self.recoilContextLabel = CaptionLabel("—")
+        self.recoilContextCard.hBoxLayout.addWidget(self.recoilContextLabel, 0)
+        self.recoilContextCard.hBoxLayout.addSpacing(16)
+        for _attr in _RECOIL_TEXT:
+            self.recoilGroup.addSettingCard(getattr(self, _attr))
+        self.addContent(self.recoilGroup)
         # Acceleration term of the Aim Lead (core/target_predictor.py), in the lead cards above
         self.predictionAccelCard = SliderLabelCard(
             FluentIcon.SPEED_HIGH, t("prediction_accel", "Lead Acceleration"), 0, 100,
@@ -1508,7 +1481,6 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             predictionMaxVelCard predictionHistoryCard kalmanProcessNoiseCard kalmanMeasNoiseCard
             headWidthCard headHeightCard bodyWidthCard adaptiveRatioRefHCard crouchAspectCard
             captureTimestampsCard lsqFitCard velocityDeadzoneCard predictionAccelCard
-            ballisticsGravityCard ballisticsHeightCard
             emaSmoothingCard emaAmountCard
             anchorStrengthCard anchorSmoothingCard anchorAccelCard anchorConfCard anchorHistoryCard anchorMaxDistCard
             proximityCompeteCard proximityDwellCard
@@ -1608,12 +1580,8 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.captureTimestampsCard.checkedChanged.connect(self._onAimMathChanged)
         self.lsqFitCard.checkedChanged.connect(self._onAimMathChanged)
         self.predictionAccelCard.valueChanged.connect(self._onAimMathChanged)
-        for _a in ("ballisticsEnableCard", "ballisticsDropCard", "ballisticsAutoCard"):
-            getattr(self, _a).checkedChanged.connect(self._onBallisticsChanged)
-        for _a in ("ballisticsSpeedCard", "ballisticsZoomCard", "ballisticsGravityCard",
-                   "ballisticsRefRangeCard", "ballisticsHeightCard"):
-            getattr(self, _a).valueChanged.connect(self._onBallisticsChanged)
-        self.ballisticsCalibrateBtn.clicked.connect(self._onBallisticsCalibrate)
+        self.recoilEnableCard.checkedChanged.connect(self._onRecoilChanged)
+        self.recoilStrengthCard.valueChanged.connect(self._onRecoilChanged)
         self.velocityDeadzoneCard.valueChanged.connect(self._onAimMathChanged)
         self.emaSmoothingCard.checkedChanged.connect(self._onAimMathChanged)
         self.emaAmountCard.valueChanged.connect(self._onAimMathChanged)
@@ -1763,7 +1731,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self.captureTimestampsCard.setChecked(bool(getattr(self._config, 'prediction_capture_timestamps', False)))
             self.lsqFitCard.setChecked(bool(getattr(self._config, 'prediction_lsq_fit', False)))
             self.predictionAccelCard.setValue(int(getattr(self._config, 'prediction_accel_comp', 0)))
-            self._loadBallisticsFromConfig()
+            self._loadRecoilFromConfig()
             self.velocityDeadzoneCard.setValue(int(float(getattr(self._config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
             self.emaSmoothingCard.setChecked(bool(getattr(self._config, 'aim_ema_smoothing_enabled', False)))
             self.emaAmountCard.setValue(int(round(float(getattr(self._config, 'aim_ema_smoothing', 0.5)) * 100)))
@@ -2352,52 +2320,24 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
 
     # === Target Tracking Callbacks ===
 
-    def _loadBallisticsFromConfig(self):
+    def _loadRecoilFromConfig(self):
         c = self._config
-        self.ballisticsEnableCard.setChecked(bool(getattr(c, 'ballistics_enabled', False)))
-        self.ballisticsDropCard.setChecked(bool(getattr(c, 'ballistics_drop_enabled', True)))
-        self.ballisticsAutoCard.setChecked(bool(getattr(c, 'ballistics_auto_profile', False)))
-        self.ballisticsSpeedCard.setValue(int(round(float(getattr(c, 'ballistics_projectile_speed_mps', 0.0)))))
-        self.ballisticsZoomCard.setValue(int(round(float(getattr(c, 'ballistics_zoom', 1.0)) * 10)))
-        self.ballisticsGravityCard.setValue(int(round(float(getattr(c, 'ballistics_gravity', 9.81)) * 10)))
-        self.ballisticsRefRangeCard.setValue(int(round(float(getattr(c, 'ballistics_ref_range_m', 50.0)))))
-        self.ballisticsHeightCard.setValue(int(round(float(getattr(c, 'ballistics_target_height_m', 1.8)) * 10)))
-        from core.ballistics import context_for_display
-        self.ballisticsContextLabel.setText(context_for_display(getattr(c, 'ballistics_context', None)) or "—")
+        self.recoilEnableCard.setChecked(bool(getattr(c, 'recoil_enabled', False)))
+        self.recoilStrengthCard.setValue(int(getattr(c, 'recoil_strength', 100)))
+        self._refreshRecoilContext()
         self._updateAimTuningVisibility()
 
-    def _onBallisticsChanged(self, *_args):
+    def _refreshRecoilContext(self):
+        from core.recoil_pattern import describe_context
+        self.recoilContextLabel.setText(describe_context(getattr(self._config, 'recoil_context', None)) or "—")
+
+    def _onRecoilChanged(self, *_args):
         if not self._config or self._isLoadingConfig:
             return
         c = self._config
-        c.ballistics_enabled = bool(self.ballisticsEnableCard.isChecked())
-        c.ballistics_drop_enabled = bool(self.ballisticsDropCard.isChecked())
-        c.ballistics_auto_profile = bool(self.ballisticsAutoCard.isChecked())
-        c.ballistics_projectile_speed_mps = float(self.ballisticsSpeedCard.value())
-        c.ballistics_zoom = self.ballisticsZoomCard.value() / 10.0
-        c.ballistics_gravity = self.ballisticsGravityCard.value() / 10.0
-        c.ballistics_ref_range_m = float(self.ballisticsRefRangeCard.value())
-        c.ballistics_target_height_m = self.ballisticsHeightCard.value() / 10.0
+        c.recoil_enabled = bool(self.recoilEnableCard.isChecked())
+        c.recoil_strength = int(self.recoilStrengthCard.value())
         self._updateAimTuningVisibility()
-
-    def _onBallisticsCalibrate(self):
-        """Store the locked target's box height (at the Scope Zoom) as the range reference."""
-        from core.ballistics import calibrated_ref_box, effective_params
-        c = self._config
-        box = getattr(c, 'display_locked_box', None) if c else None
-        if not box:
-            notify(self, "warning", t("ballistics_calibrate", "Calibrate Range"),
-                   t("ballistics_calibrate_no_target", "Lock a target first (hold the aim key on it), then press Calibrate."))
-            return
-        height = float(box[3]) - float(box[1])
-        _speed, _gravity, zoom = effective_params(c, getattr(c, 'ballistics_context', None))
-        ref = calibrated_ref_box(height, zoom)
-        if ref <= 0.0:
-            return
-        c.ballistics_ref_box_px = ref
-        notify(self, "success", t("ballistics_calibrate", "Calibrate Range"),
-               t("ballistics_calibrated", "Calibrated: box height {h:.0f} px at {r:.0f} m ({z:g}x).").format(
-                   h=height, r=float(getattr(c, 'ballistics_ref_range_m', 50.0)), z=zoom))
 
     def _onAimMathChanged(self, *_args):
         # Reads all 14 Advanced Aim Tuning widgets; while _loadFromConfig()
@@ -2425,12 +2365,9 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.captureTimestampsCard.setVisible(pred_on)
         self.lsqFitCard.setVisible(pred_on)
         self.predictionAccelCard.setVisible(pred_on)
-        b_on = self.ballisticsEnableCard.isChecked()
-        for _a in ("ballisticsSpeedCard", "ballisticsZoomCard", "ballisticsDropCard", "ballisticsRefRangeCard",
-                   "ballisticsHeightCard", "ballisticsCalibrateCard", "ballisticsAutoCard"):
-            getattr(self, _a).setVisible(b_on)
-        self.ballisticsGravityCard.setVisible(b_on and self.ballisticsDropCard.isChecked())
-        self.ballisticsContextCard.setVisible(b_on and self.ballisticsAutoCard.isChecked())
+        r_on = self.recoilEnableCard.isChecked()
+        self.recoilStrengthCard.setVisible(r_on)
+        self.recoilContextCard.setVisible(r_on)
         self.velocityDeadzoneCard.setVisible(pred_on)
         self.emaAmountCard.setVisible(self.emaSmoothingCard.isChecked())
 
@@ -2720,12 +2657,11 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.humanizationResetBtn.setText(t("humanization_reset", "Reset to Defaults"))
 
         self.targetPriorityGroup.titleLabel.setText(t("target_priority", "Target Priority"))
-        self.ballisticsGroup.titleLabel.setText(t("ballistics_group", "Projectile Lead"))
-        for _a, (_k, _title, _desc) in _BALLISTICS_TEXT.items():
+        self.recoilGroup.titleLabel.setText(t("recoil_group", "Recoil Pattern"))
+        for _a, (_k, _title, _desc) in _RECOIL_TEXT.items():
             _c = getattr(self, _a)
             _c.titleLabel.setText(t(_k, _title))
             _c.contentLabel.setText(t(_k + "_desc", _desc))
-        self.ballisticsCalibrateBtn.setText(t("ballistics_calibrate_btn", "Calibrate"))
         self.predictionAccelCard.titleLabel.setText(t("prediction_accel", "Lead Acceleration"))
         self.predictionAccelCard.contentLabel.setText(t("prediction_accel_desc", "Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points."))
         self.targetPriorityModeCard.titleLabel.setText(t("target_priority_mode", "Priority Mode"))

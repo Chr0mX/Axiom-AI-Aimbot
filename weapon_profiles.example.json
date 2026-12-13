@@ -1,198 +1,150 @@
 {
-  "_readme": "Starter template for Auto Weapon Profile (Aim page > Projectile Lead). Axiom copies it to user/weapon_profiles.json the first time Auto Weapon Profile is on; edit that copy. Set projectile_speed_mps (metres per second) and optionally gravity_mps2 per weapon; null = unknown, the manual Projectile Speed / Gravity settings are used instead. Names are matched ignoring case and punctuation. 'optics' maps an optic to its zoom; variable optics default to their highest zoom, so override it there if you scope in less. The same names also drive OCR1's Smart Detected: OCR text is fuzzy-matched against the weapon and optic names here (OCR confusions like 0/O, dropped hyphens and cut-off names are tolerated; ambiguous text is never guessed). To make a misread name resolve, add \"aliases\": [\"text OCR returns\"] inside that weapon's entry.",
+  "_readme": "Starter template for the Recoil Pattern (Aim page > Recoil Pattern). Axiom copies it to user/weapon_profiles.json the first time Recoil Pattern is on; edit that copy. Per weapon set \"recoil\": {\"pattern\": [[dx, dy], ...], \"interval_ms\": 80, \"loop\": false}: each [dx, dy] is the mouse counts added while that step plays (positive dy pulls down), every step lasts interval_ms, and the last total is held after the end unless loop is true. null = no pattern, no compensation. Names are matched ignoring case and punctuation. 'optics' maps an optic to its zoom and is only used to recognise optic names. The same names also drive OCR1's Smart Detected: OCR text is fuzzy-matched against the weapon and optic names here (OCR confusions like 0/O, dropped hyphens and cut-off names are tolerated; ambiguous text is never guessed). To make a misread name resolve, add \"aliases\": [\"text OCR returns\"] inside that weapon's entry.",
   "weapons": {
     "30-30 Repeater": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Alternator SMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Bocek Compound Bow": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "C.A.R. SMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Charge Rifle": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Devotion LMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "EVA-8 Auto": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "G7 Scout": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Havoc Rifle": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Hemlok Burst AR": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Kraber": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "L-STAR EMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Longbow DMR": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "M600 Spitfire": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Mastiff Shotgun": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Mozambique": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Mozambique Akimbo": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Nemesis Burst AR": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "P2020": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "P2020 Akimbo": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Peacekeeper": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Prowler Burst PDW": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "R-301 Carbine": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "R-99 SMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "RE-45": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Rampage LMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Sentinel": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Triple Take": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "VK-47 Flatline": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Volt SMG": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Wingman": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "_short_names_used_by_the_smaller_HUD_models": "Same guns again under the shorter names the 25-class HUD models emit; fill in both.",
     "Alternator": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Car": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Devotion": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Flatline": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "G7": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Havoc": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Hemlock": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "L-star": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Nemesis": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Prowler": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "R301": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "R99": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Rampage": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Re-45": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Spitfire": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "Volt": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     },
     "p2020": {
-      "projectile_speed_mps": null,
-      "gravity_mps2": null
+      "recoil": null
     }
   },
   "optics": {

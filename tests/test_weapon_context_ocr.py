@@ -5,7 +5,7 @@ from core.weapon_state import status_from_state
 
 def _book():
     return book_from_dict({
-        "weapons": {"R-301 Carbine": {"projectile_speed_mps": 800.0, "gravity_mps2": 9.0}},
+        "weapons": {"R-301 Carbine": {"recoil": {"pattern": [[0, 4], [1, 5]], "interval_ms": 50}}},
         "optics": {"2x HCOG Bruiser": 2},
     })
 
@@ -27,10 +27,10 @@ def test_ocr_state_resolves_profile_after_confirmation():
     assert tr.update(st) is None            # first reading: not confirmed yet
     ctx = tr.update(st)
     assert ctx is not None and ctx.weapon == "R-301 Carbine"
-    assert ctx.speed == 800.0
+    assert ctx.recoil is not None and len(ctx.recoil.steps) == 2
 
 
-def test_two_slots_means_no_weapon_keeps_manual_values():
+def test_two_slots_means_no_weapon_has_no_pattern():
     tr = ContextTracker(_book(), confirm=1)
     # two readable slots -> weapon_state.active is None -> weapon omitted
     assert tr.update(status_from_state({"weapons": {"1": "a", "2": "b"}, "active": None, "optic": None})) is None

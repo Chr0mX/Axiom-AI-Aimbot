@@ -1,17 +1,15 @@
-"""Weapon / optic context for the projectile lead: which gun and scope are in use right now.
+"""Weapon / optic context for the recoil pattern: which gun is in use right now.
 
-The HUD detector (``hud_inference`` -> ``hud_categories.parse_hud_status``) already reads the active
-weapon and optic; this module turns those names into ``{projectile speed, gravity, zoom}`` using a
-user-editable ``user/weapon_profiles.json``:
+The weapon detector (HUD ONNX, or OCR1's ``weapon_state``) names the active weapon and optic; this module
+looks the weapon up in a user-editable ``user/weapon_profiles.json``:
 
-    {"weapons": {"<weapon name>": {"projectile_speed_mps": 600, "gravity_mps2": 9.81}},
+    {"weapons": {"<weapon name>": {"recoil": {"pattern": [[dx, dy], ...], "interval_ms": 80, "loop": false}}},
      "optics":  {"<optic name>": 4.0}}
 
-No per-weapon numbers are shipped (they differ by game version and have to be calibrated); an unknown
-weapon simply keeps the manual settings.  Optic zoom falls back to the number in the optic's name
-(``"3x HCOG Ranger"`` -> 3, a variable ``"4x-10x ..."`` -> its highest zoom).  Names are compared
-case-insensitively on letters and digits only.  A reading has to repeat a few times before the context
-changes, so a flickering detection doesn't flip the lead.  Pure Python.
+No per-weapon numbers are shipped (they differ by game version and have to be recorded); a weapon without a
+``recoil`` entry simply gets no compensation.  ``optics`` is only used to recognise optic names.  Names are
+compared case-insensitively on letters and digits only.  A reading has to repeat a few times before the
+context changes, so a flickering detection doesn't flip the pattern.  Pure Python.
 """
 from __future__ import annotations
 
@@ -19,6 +17,8 @@ import json
 import os
 import re
 from typing import Dict, Optional
+
+from .recoil_pattern import parse_spec
 
 PROFILE_FILE = "weapon_profiles.json"
 EXAMPLE_FILE = "weapon_profiles.example.json"   # shipped at the project root, copied to user/ on first use
@@ -38,16 +38,14 @@ def parse_zoom(optic_name: Optional[str]) -> Optional[float]:
 
 
 class Context:
-    """The resolved weapon context (None fields = unknown, keep the manual setting)."""
-    __slots__ = ('weapon', 'optic', 'speed', 'gravity', 'zoom')
+    """The resolved weapon context (``recoil`` None = no pattern for this weapon)."""
+    __slots__ = ('weapon', 'optic', 'recoil')
 
-    def __init__(self, weapon: str = '', optic: str = '', speed: Optional[float] = None,
-                 gravity: Optional[float] = None, zoom: Optional[float] = None) -> None:
-        self.weapon, self.optic, self.speed, self.gravity, self.zoom = weapon, optic, speed, gravity, zoom
+    def __init__(self, weapon: str = '', optic: str = '', recoil=None) -> None:
+        self.weapon, self.optic, self.recoil = weapon, optic, recoil
 
     def as_dict(self) -> dict:
-        return {'weapon': self.weapon, 'optic': self.optic, 'speed': self.speed,
-                'gravity': self.gravity, 'zoom': self.zoom}
+        return {'weapon': self.weapon, 'optic': self.optic, 'recoil': self.recoil}
 
     def __eq__(self, other) -> bool:
         return isinstance(other, Context) and self.as_dict() == other.as_dict()
@@ -59,13 +57,9 @@ class ProfileBook:
         self.optics = optics or {}
 
     def resolve(self, weapon_name: Optional[str], optic_name: Optional[str]) -> Context:
-        speed = gravity = None
         w = self.weapons.get(normalise(weapon_name))
-        if w:
-            speed = _pos(w.get('projectile_speed_mps'))
-            gravity = _nonneg(w.get('gravity_mps2'))
-        zoom = self.optics.get(normalise(optic_name)) or parse_zoom(optic_name)
-        return Context(str(weapon_name or ''), str(optic_name or ''), speed, gravity, zoom)
+        spec = parse_spec(w.get('recoil')) if isinstance(w, dict) else None
+        return Context(str(weapon_name or ''), str(optic_name or ''), spec)
 
 
 def _pos(v) -> Optional[float]:
@@ -74,14 +68,6 @@ def _pos(v) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return f if f > 0.0 and f == f and f != float('inf') else None
-
-
-def _nonneg(v) -> Optional[float]:
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if f >= 0.0 and f == f and f != float('inf') else None
 
 
 def book_from_dict(data) -> ProfileBook:
@@ -139,12 +125,12 @@ def refresh_context(tracker: "ContextTracker", config, now: float, last_t: float
                     interval_s: float = 0.5, book_interval_s: float = 5.0, book_loader=None):
     """Throttled update used by the inference loop. Returns the new ``last_t``.
 
-    Off (``ballistics_enabled`` / ``ballistics_auto_profile`` false) clears the published context.  Reads the
+    Off (``recoil_enabled`` false) clears the published context.  Reads the
     HUD status at most every ``interval_s`` and re-reads the profile file every ``book_interval_s``."""
-    on = bool(getattr(config, 'ballistics_enabled', False)) and bool(getattr(config, 'ballistics_auto_profile', False))
+    on = bool(getattr(config, 'recoil_enabled', False))
     if not on:
-        if getattr(config, 'ballistics_context', None) is not None:
-            config.ballistics_context = None
+        if getattr(config, 'recoil_context', None) is not None:
+            config.recoil_context = None
             tracker.reset()
         return last_t
     if now - last_t < interval_s:
@@ -160,7 +146,7 @@ def refresh_context(tracker: "ContextTracker", config, now: float, last_t: float
         status = status_getter()
     except Exception:           # the HUD detector is optional / may be unavailable: keep the last context
         status = None
-    config.ballistics_context = tracker.update(status)
+    config.recoil_context = tracker.update(status)
     return now
 
 

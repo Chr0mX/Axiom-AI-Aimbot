@@ -81,9 +81,11 @@ class LoopState:
     # Aim refinements for Adaptive/Dynamic (core/aim_refine.py), created lazily, None while every switch is off or the
     # FOV mode is anything else.
     am: Any = None
-    # Weapon/optic context for the projectile lead (core/weapon_context.py): tracker + last poll time.
+    # Weapon/optic context for the recoil pattern (core/weapon_context.py): tracker + last poll time.
     weapon_ctx: Any = None
     weapon_ctx_t: float = 0.0
+    # Recoil pattern playback (core/recoil_pattern.py), created lazily.
+    recoil: Any = None
 
     # Y-reduce velocity gate — track target Y position across frames to estimate vy.
     aim_y_last_target_y: float = 0.0

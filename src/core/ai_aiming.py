@@ -15,7 +15,7 @@ from .kalman_filter import KalmanFilter2D
 from .aim_paths import adaptive_lead_s, ema_step
 from .target_predictor import VelocityPredictor
 from .target_relations import apply_proximity, effective_strength
-from .ballistics import lead_plan
+from .recoil_pattern import RecoilPlayer
 from .target_tracking import box_iou, edge_ratio, lost_timeout_s, select_target
 
 if TYPE_CHECKING:
@@ -349,12 +349,10 @@ def process_aiming(
         # lock-acquisition jump itself.
         _in_acquisition = (current_time - state.lock_acquired_t) < _ACQUISITION_GUARD_S
 
-        # --- Projectile lead (optional, core/ballistics.py): flight time + bullet drop from the target's range ---
+        # --- Lead horizon: the configured latency horizon (+ adaptive lead) ---
         _base_horizon_s = float(getattr(config, 'prediction_horizon_ms', 10.0)) / 1000.0
         if getattr(config, 'prediction_adaptive_lead', False):
             _base_horizon_s = adaptive_lead_s(_base_horizon_s, float(getattr(state, 'last_mouse_speed_px_s', 0.0)))
-        _plan = lead_plan(config, max(0.0, float(selected_box[3] - selected_box[1])), _base_horizon_s,
-                          getattr(config, 'ballistics_context', None))
 
         # --- Velocity prediction (optional) ---
         # Extrapolates the aim point forward by prediction_horizon_ms to
@@ -372,7 +370,7 @@ def process_aiming(
                 _get_predictor(config).reset()
                 if _am is not None:
                     _am.reset_lead()
-            horizon_s = _plan.horizon_s       # == the base horizon (incl. adaptive lead) unless the projectile lead is on
+            horizon_s = _base_horizon_s       # the base horizon (incl. adaptive lead)
             # Optionally time each sample by when its frame was captured, so
             # a slow inference doesn't look like the target slowing down.
             if getattr(config, 'prediction_capture_timestamps', False) and state.frame_capture_t > 0.0:
@@ -380,7 +378,7 @@ def process_aiming(
             else:
                 now_t = time.perf_counter()
             _lead_in_x, _lead_in_y = pred_x, pred_y
-            pred_x, pred_y = _get_predictor(config).update(pred_x, pred_y, now_t, horizon_s, _plan.zoom_scale)
+            pred_x, pred_y = _get_predictor(config).update(pred_x, pred_y, now_t, horizon_s)
             if _am is not None:
                 pred_x, pred_y = _am.lead(_lead_in_x, _lead_in_y, pred_x, pred_y, horizon_s,
                                           _get_predictor(config), current_time, now_t)
@@ -403,8 +401,6 @@ def process_aiming(
             target_x, target_y = pred_x + state.cam_drift_x, pred_y + state.cam_drift_y
         else:
             target_x, target_y = pred_x, pred_y
-        if _plan.drop_px:
-            target_y -= _plan.drop_px          # aim above a distant target: the bullet drops this much on the way
 
         # --- Publish the post-prediction point for overlay.py ---
         # overlay.py's own per-box aim marker is always the raw,
@@ -442,6 +438,19 @@ def process_aiming(
         )
 
         return
+
+
+def _add_recoil(config, state, current_time, dx, dy):
+    """Add this frame's share of the active weapon's recoil pattern (core/recoil_pattern.py)."""
+    ctx = getattr(config, 'recoil_context', None)
+    player = getattr(state, 'recoil', None)
+    if player is None:
+        player = state.recoil = RecoilPlayer()
+    rdx, rdy = player.update(
+        current_time, bool(getattr(config, 'fire_active', False)),
+        getattr(ctx, 'weapon', None), getattr(ctx, 'recoil', None),
+        float(getattr(config, 'recoil_strength', 100.0)))
+    return dx + rdx, dy + rdy
 
 
 def _finish_aim_move(
@@ -493,6 +502,9 @@ def _finish_aim_move(
                 else:
                     factor = floor
                 dy *= factor
+
+    if getattr(config, 'recoil_enabled', False):
+        dx, dy = _add_recoil(config, state, current_time, dx, dy)
 
     _hcfg = getattr(config, 'humanization', None)
     if _hcfg is not None and _hcfg.enabled:

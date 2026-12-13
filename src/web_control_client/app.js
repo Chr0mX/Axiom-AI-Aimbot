@@ -950,7 +950,7 @@
   // tunes is active, mirroring aim_page.py's _updateAimTuningVisibility().
   var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
     "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
-    "target_priority_mode", "anchor_mode", "proximity_enabled", "ballistics_enabled", "ballistics_drop_enabled",
+    "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled",
     "refine_guard_enabled", "refine_diag_enabled"];
 
   function updateAimTuningVisibility() {
@@ -982,13 +982,12 @@
     });
     setCard("aim-target_priority_confidence_weight", !!(el("aim-target_priority_mode") && el("aim-target_priority_mode").value === "composite"));
     ["proximity_strength", "proximity_compete_pct", "proximity_dwell_ms"].forEach(function (k) { setCard("aim-" + k, on("aim-proximity_enabled")); });
-    // Projectile lead: everything but its own switch needs the switch (aim_page._updateAimTuningVisibility()).
-    var bOn = on("aim-ballistics_enabled");
-    ["ballistics_projectile_speed_mps", "ballistics_zoom", "ballistics_drop_enabled", "ballistics_ref_range_m",
-     "ballistics_target_height_m", "ballistics_auto_profile"].forEach(function (k) { setCard("aim-" + k, bOn); });
-    setCard("aim-ballistics_gravity", bOn && on("aim-ballistics_drop_enabled"));
-    var calBtn = el("aim-ballistics-calibrate-btn"), calCard = calBtn && calBtn.closest(".field-card");
-    if (calCard) calCard.classList.toggle("hidden", !bOn);
+    // Recoil pattern: strength + status need the switch (aim_page._updateAimTuningVisibility()).
+    var rOn = on("aim-recoil_enabled");
+    setCard("aim-recoil_strength", rOn);
+    var rStat = el("aim-recoil-status"), rCard = rStat && rStat.closest(".field-card");
+    if (rCard) rCard.classList.toggle("hidden", !rOn);
+    if (rStat) rStat.textContent = (lastSettings.aim && lastSettings.aim.recoil_status) || "—";
     setCard("aim-prediction_accel_comp", predOn);
 
     // Anchor Estimator: shown while Box Prediction (Inference tab, server extra anchor_enabled) uses it
@@ -1031,12 +1030,6 @@
     gate("aim-humanization-speed-shaping-enabled", "aim-humanization-speed-shaping-subgroup");
   }
 
-  var ballisticsCalBtn = document.getElementById("aim-ballistics-calibrate-btn");
-  if (ballisticsCalBtn) ballisticsCalBtn.addEventListener("click", function () {
-    ballisticsCalBtn.disabled = true;
-    actionCall("Could not calibrate (lock a target first)", "POST", "/api/control/ballistics_calibrate", {}, "Range calibrated")
-      .then(function () { loadTabSettings("aim"); ballisticsCalBtn.disabled = false; });
-  });
 
   document.getElementById("aim-humanization-reset-btn").addEventListener("click", function () {
     var btn = document.getElementById("aim-humanization-reset-btn");
@@ -3017,7 +3010,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "45") return;
+    if (cssVer !== "46") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

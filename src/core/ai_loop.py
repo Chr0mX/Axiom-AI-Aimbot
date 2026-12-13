@@ -445,6 +445,22 @@ def _hud_weapon_status(config=None):
     return parse_hud_status(get_hud_results())
 
 
+_VK_LBUTTON = 0x01
+
+
+def _fire_held(config) -> bool:
+    """Is the player firing right now: the left mouse button (also set by Axiom's own spray, which presses it)
+    or one of the Auto-Fire keys."""
+    try:
+        if is_key_pressed(_VK_LBUTTON):
+            return True
+        return any(k and is_key_pressed(k) for k in (getattr(config, 'auto_fire_key', 0),
+                                                    getattr(config, 'auto_fire_key2', 0)))
+    except Exception:
+        log_throttled(logger, "recoil_fire_key", logging.WARNING, "[Recoil] fire-key read failed", exc_info=True)
+        return False
+
+
 def ai_logic_loop(
     config: Config,
     model: ort.InferenceSession,
@@ -1239,8 +1255,12 @@ def ai_logic_loop(
                 config.detection_seq = (int(getattr(config, 'detection_seq', 0)) + 1) & 0x7FFFFFFF
                 config.latest_all_confidences = all_confidences
 
-                # Projectile lead: which weapon/optic is in use (HUD detector), throttled; off = cleared.
-                if getattr(config, 'ballistics_enabled', False) or getattr(config, 'ballistics_context', None) is not None:
+                # Recoil pattern: which weapon is in use (HUD detector / OCR1), throttled; off = cleared.
+                if getattr(config, 'recoil_enabled', False):
+                    config.fire_active = _fire_held(config)
+                else:
+                    config.fire_active = False
+                if getattr(config, 'recoil_enabled', False) or getattr(config, 'recoil_context', None) is not None:
                     if state.weapon_ctx is None:
                         state.weapon_ctx = ContextTracker(load_book())
                     state.weapon_ctx_t = refresh_context(

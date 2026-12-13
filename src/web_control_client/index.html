@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=45">
+  <link rel="stylesheet" href="styles.css?v=46">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1648,66 +1648,26 @@
           </div>
           </section>
 
-          <section class="module" id="aim-ballistics-sec">
-          <div class="field-group-title">Projectile Lead</div>
+          <section class="module" id="aim-recoil-sec">
+          <div class="field-group-title">Recoil Pattern</div>
           <div class="field-group">
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Projectile Lead</div><div class="field-desc">Lead the target by the bullet's travel time and aim above a distant target by the bullet drop. Both grow with range, estimated from the target's box size, so calibrate the range below first. The motion lead needs Aim Lead on; the drop works on its own.</div></div>
+              <div class="field-info"><div class="field-title">Recoil Pattern</div><div class="field-desc">While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Only applied while the aim is engaged on a target.</div></div>
               <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-ballistics_enabled" data-key="ballistics_enabled" data-type="bool"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" id="aim-recoil_enabled" data-key="recoil_enabled" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Projectile Speed</div><div class="field-desc">Bullet speed of the weapon in metres per second (0 = unknown: no flight-time lead). Per-weapon values can be put in user/weapon_profiles.json.</div></div>
+              <div class="field-info"><div class="field-title">Recoil Strength</div><div class="field-desc">How much of the recorded pattern is applied (100% = as recorded).</div></div>
               <div class="field-control">
-                <input type="number" id="aim-ballistics_projectile_speed_mps" data-key="ballistics_projectile_speed_mps" data-type="number" min="0" max="2000" step="10">
-                <span class="field-slider-value">m/s</span>
+                <input type="number" id="aim-recoil_strength" data-key="recoil_strength" data-type="number" min="0" max="200" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Scope Zoom</div><div class="field-desc">Magnification of the scope in use (1 = hip fire / 1x). It scales the range estimate and the Aim Lead speed cap.</div></div>
+              <div class="field-info"><div class="field-title">Detected Weapon</div><div class="field-desc">Weapon currently read by the detector and whether its profile has a recoil pattern.</div></div>
               <div class="field-control">
-                <input type="number" id="aim-ballistics_zoom" data-key="ballistics_zoom" data-type="number" min="1" max="50" step="0.5">
-                <span class="field-slider-value">x</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Bullet Drop</div><div class="field-desc">Aim above a distant target by the distance the bullet falls during its flight.</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-ballistics_drop_enabled" data-key="ballistics_drop_enabled" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card" data-advanced="1">
-              <div class="field-info"><div class="field-title">Drop Gravity</div><div class="field-desc">Gravity used for the drop, in m/s^2 (game gravity differs from 9.81; tune it by what your shots do).</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-ballistics_gravity" data-key="ballistics_gravity" data-type="number" min="0" max="30" step="0.1">
-                <span class="field-slider-value">m/s²</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Calibration Range</div><div class="field-desc">Distance in metres of the target you use to calibrate.</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-ballistics_ref_range_m" data-key="ballistics_ref_range_m" data-type="number" min="5" max="500" step="1">
-                <span class="field-slider-value">m</span>
-              </div>
-            </div>
-            <div class="field-card" data-advanced="1">
-              <div class="field-info"><div class="field-title">Target Height</div><div class="field-desc">Height of a standing target in metres: converts the drop and lead from metres to pixels.</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-ballistics_target_height_m" data-key="ballistics_target_height_m" data-type="number" min="0.5" max="4" step="0.1">
-                <span class="field-slider-value">m</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Calibrate Range</div><div class="field-desc">Lock a target standing at the Calibration Range (with the Scope Zoom set above), then press Calibrate: its box height becomes the reference for every range estimate.</div></div>
-              <div class="field-control">
-                <button id="aim-ballistics-calibrate-btn">Calibrate</button>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Auto Weapon Profile</div><div class="field-desc">Take speed, gravity and zoom from the weapon and scope the HUD detector sees (Weapon Detection on the Inference page), using user/weapon_profiles.json. Unknown weapons keep the values above.</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-ballistics_auto_profile" data-key="ballistics_auto_profile" data-type="bool"><span class="slider"></span></label>
+                <span id="aim-recoil-status">—</span>
               </div>
             </div>
           </div>
@@ -3073,6 +3033,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=45"></script>
+  <script src="app.js?v=46"></script>
 </body>
 </html>
