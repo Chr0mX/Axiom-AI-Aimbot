@@ -107,10 +107,10 @@ def test_parse_ocr_result_lists_only_the_name_row():
     assert o._parse_ocr_result(result) == ["Weapon 1: KRABER", "Weapon 2: R-301"]
 
 
-def test_parse_ocr_result_keeps_pc_slot_digits():
+def test_parse_ocr_result_drops_pc_slot_digits_from_lines():
     result = _boxed(["2", "PROWLER", "3", "HAVOC"],
                     [[5, 100, 20, 112], [25, 100, 85, 112], [105, 100, 120, 112], [125, 100, 185, 112]])
-    assert o._parse_ocr_result(result) == ["Weapon 1: 2 , PROWLER", "Weapon 2: 3 , HAVOC"]
+    assert o._parse_ocr_result(result) == ["Weapon 1: PROWLER", "Weapon 2: HAVOC"]
 
 
 def test_parse_ocr_result_boxes_but_no_name_is_empty():

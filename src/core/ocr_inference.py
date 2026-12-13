@@ -448,8 +448,7 @@ def _parse_ocr_result(result) -> list[str]:
     items = _extract_items(result)
     row = _boxed_row(items)
     if row is not None:
-        return [f"Weapon {n}: {r['slot']} , {r['text']}" if not str(r["slot"]).startswith("#")
-                else f"Weapon {n}: {r['text']}" for n, r in enumerate(row, start=1)]
+        return [f"Weapon {n}: {r['text']}" for n, r in enumerate(row, start=1)]
     tokens = [t for t, _b in items]
     lines: list[str] = []
     i = 0

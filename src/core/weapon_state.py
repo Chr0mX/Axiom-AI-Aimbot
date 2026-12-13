@@ -132,6 +132,9 @@ class _Slot:
     cues: dict = field(default_factory=dict)   # smoothed 'bar'/'glyph' cues of this slot's name bar
 
 
+_LEAN_MARGIN = 0.02   # bar-score lead that tips a display-only guess (untested on live frames)
+
+
 @dataclass
 class WeaponStateTracker:
     """Keeps the confirmed weapon per slot (and the optic) across noisy OCR readings."""
@@ -279,6 +282,13 @@ class WeaponStateTracker:
             if col is not None and col < 0.25:
                 return None, None
             return k, weapons[k]
+        for cue, gap in (("colour", 0.0), ("bar", _LEAN_MARGIN)):
+            # live evidence beats a stale last_held: lean to the slot with the highest cue even
+            # below the confident margin (the result stays a display-only guess)
+            vals = sorted(((self.slots[k].cues.get(cue), k) for k in weapons
+                           if self.slots[k].cues.get(cue) is not None), reverse=True)
+            if len(vals) == len(weapons) and vals[0][0] - vals[1][0] > gap:
+                return vals[0][1], weapons[vals[0][1]]
         if self.last_held in weapons:
             return self.last_held, weapons[self.last_held]
         k = max(weapons, key=lambda key: self.slots[key].x)

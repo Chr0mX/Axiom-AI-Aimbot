@@ -212,6 +212,28 @@ class TestRowMode:
             t.update([], i * 0.5, None, self._row("KRABER", "R-301", None, None))
         assert t.snapshot()["display"] == "Kraber" and t.snapshot()["active"] is None
 
+    def test_guess_leans_to_the_brighter_bar_over_a_stale_last_held(self):
+        # R-99 | R-301, same amber hue (no colour verdict): the held bar is the brighter one
+        t = WeaponStateTracker()
+        for i in range(3):
+            t.update([], i * 0.5, None, self._row("KRABER", "R-99", 0.9, 0.1))     # earlier: Kraber held
+        def bars(a, b):
+            return [{"text": "R-99", "slot": "#1", "x": 100.0, "cues": {"bar": a}},
+                    {"text": "R-301", "slot": "#2", "x": 300.0, "cues": {"bar": b}}]
+        t2 = WeaponStateTracker()
+        for i in range(3):
+            t2.update([], i * 0.5, None, bars(0.10, 0.16))
+        snap = t2.snapshot()
+        assert snap["display"] == "R-301 Carbine" and snap["held_by"] == "guess" and snap["active"] is None
+
+    def test_guess_without_cues_still_prefers_last_held(self):
+        t = WeaponStateTracker()
+        for i in range(3):
+            t.update([], i * 0.5, None, self._row("KRABER", "R-301", 0.9, 0.1))
+        for i in range(3, 6):
+            t.update([], i * 0.5, None, self._row("KRABER", "R-301", None, None))
+        assert t.snapshot()["display"] == "Kraber"
+
     def test_lone_name_is_a_guess_and_hidden_when_colour_says_holstered(self):
         one = [{"text": "PROWLER", "slot": "#1", "x": 100.0, "cues": {}}]
         snap = self._snap(one)

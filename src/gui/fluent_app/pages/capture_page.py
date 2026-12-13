@@ -653,7 +653,7 @@ class CapturePage(BasePage):
         self.ocrScanCard.hBoxLayout.addSpacing(16)
 
         self.ocrResultLabel = BodyLabel("—")
-        self.ocrResultLabel.setWordWrap(True)
+        self.ocrResultLabel.setWordWrap(False)      # a wrapped value was clipped by the fixed-height row
         self.ocrResultCard = SettingCard(
             FluentIcon.DOCUMENT,
             t("ocr_result_title", "Detected"),
@@ -665,7 +665,7 @@ class CapturePage(BasePage):
 
         # Smart Detected: only the held weapon + optic from the OCR1 weapon state (v1_ocr only).
         self.smartDetectedLabel = BodyLabel("\u2014")
-        self.smartDetectedLabel.setWordWrap(True)
+        self.smartDetectedLabel.setWordWrap(False)
         self.smartDetectedCard = SettingCard(
             FluentIcon.ACCEPT,
             t("smart_detected_title", "Smart Detected"),
@@ -1645,10 +1645,12 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.smartDetectedLabel.setText(format_smart_detected(
             getattr(self._config, 'weapon_state', None),
             t("smart_weapon", "Weapon"), t("smart_optic", "Optic"), t("smart_carried", "Carried")))
+        self._fitValueLabel(self.smartDetectedLabel, self.smartDetectedCard)
         from core.ocr_inference import get_ocr_results
         lines = get_ocr_results()
         if lines:
             self.ocrResultLabel.setText("\n".join(lines))
+            self._fitValueLabel(self.ocrResultLabel, self.ocrResultCard)
         elif self.ocrResultLabel.text() == "Scanning...":
             elapsed = time.monotonic() - getattr(self, '_scan_started', 0)
             if elapsed > 5:
@@ -1658,6 +1660,15 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
 
         if getattr(self, 'ocrLiveToggle', None) and self.ocrLiveToggle.isChecked():
             self._updateRoiPreview()
+
+    @staticmethod
+    def _fitValueLabel(label, card) -> None:
+        """Grow the card to the label's line count: the glass row sizes itself from its title and
+        description only, so a multi-line value would otherwise be clipped (second weapon hidden)."""
+        lines = max(1, label.text().count("\n") + 1)
+        need = lines * label.fontMetrics().lineSpacing() + 24
+        if card.minimumHeight() != need:
+            card.setMinimumHeight(max(need, 56))
 
     # ──────────────────────────────────────────────
     # Retranslate
