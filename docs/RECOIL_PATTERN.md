@@ -29,8 +29,13 @@ Y-axis recoil suppression and before Humanization and the sub-pixel carry (`ai_a
 - **Recoil Scale** (`recoil_scale`, 0.1-100, default 1.0) multiplies the pattern into mouse counts. Hand-written
   patterns are already in counts and keep 1.0; imported trajectory data is in normalized units (see 1b) and needs
   a larger value. The per-frame cap (60 counts) still applies.
-- **Scope**: applied while the aim is engaged on a target (`process_aiming` runs). With no target in view no
-  compensation is added (open question for a later version).
+- **Scope**: by default applied while the aim is engaged on a target (`process_aiming` runs). **Recoil Without
+  Target** (`recoil_without_target`, off by default, shown with Enable) also adds it on frames where the aim is
+  engaged but nothing is aimed at (empty angle, a target just lost, a lock held outside the shrunk FOV): `ai_loop.py`
+  calls `ai_aiming.apply_idle_recoil()`, which advances the same player through `recoil_pattern.frame_delta()` with
+  the same sub-pixel carry, so the pattern is continuous across target/no-target changes. Limits: the aim still has
+  to be engaged (aim key, toggle, Always Aim; detection does not run otherwise) and `aim_start_delay_ms` applies, so
+  pure hip-fire with no aim engaged is not covered.
 - Settings: `tracking.recoil.*` (aim-preset eligible). UI: Aim page and Web Control Aim tab -> Recoil Pattern
   (Enable, Strength, read-only detected weapon / "pattern loaded").
 

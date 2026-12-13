@@ -1368,6 +1368,11 @@ def ai_logic_loop(
                     if aim_engaged:
                         ai_aiming.apply_idle_micro_jitter(config, state, state.cached_mouse_move_method)
 
+                # Recoil Pattern with no target (opt-in): same player as the on-target path. Also on track-only
+                # frames (a lock held outside the shrunk FOV), hence outside the block above.
+                if aim_engaged and not aimed_this_frame and getattr(config, 'recoil_without_target', False):
+                    ai_aiming.apply_idle_recoil(config, state, state.cached_mouse_move_method, current_time)
+
                 if config.single_target_mode:
                     config.latest_boxes, config.latest_confidences = reduce_boxes_for_single_target(
                         boxes, confidences,

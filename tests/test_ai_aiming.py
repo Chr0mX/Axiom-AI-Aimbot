@@ -710,3 +710,44 @@ class TestAnchorPredictionWiring:
         assert state.tracker.lock_id == first + 1
         new = state.anchor.get(state.tracker.lock_id)
         assert new.samples == 1 and new.vx == 0.0
+
+
+class TestIdleRecoil:
+    """apply_idle_recoil() — Recoil Pattern while the aim is engaged but nothing is aimed at (opt-in)."""
+
+    @staticmethod
+    def _cfg(**kw):
+        from core.recoil_pattern import parse_spec
+        spec = parse_spec({"pattern": [[0, 6]], "interval_ms": 100})
+        cfg = _make_config(
+            recoil_enabled=True, recoil_without_target=True, fire_active=True,
+            recoil_strength=100, recoil_scale=1.0,
+            recoil_context=SimpleNamespace(weapon="w", recoil=spec))
+        for k, v in kw.items():
+            setattr(cfg, k, v)
+        return cfg
+
+    def _run(self, cfg, frames=7):
+        from core.ai_aiming import apply_idle_recoil
+        from core.ai_loop_state import LoopState
+        st = LoopState()
+        for i in range(frames):
+            apply_idle_recoil(cfg, st, "sendinput", 10.0 + i * 0.02)
+        return st
+
+    def test_moves_down_while_firing_without_a_target(self, sent_moves):
+        self._run(self._cfg())
+        assert sent_moves and sum(m[1] for m in sent_moves) > 0
+
+    def test_off_when_the_setting_is_off(self, sent_moves):
+        self._run(self._cfg(recoil_without_target=False))
+        assert sent_moves == []
+
+    def test_off_when_recoil_pattern_is_off(self, sent_moves):
+        self._run(self._cfg(recoil_enabled=False))
+        assert sent_moves == []
+
+    def test_nothing_when_not_firing_or_no_pattern(self, sent_moves):
+        self._run(self._cfg(fire_active=False))
+        self._run(self._cfg(recoil_context=None))
+        assert sent_moves == []

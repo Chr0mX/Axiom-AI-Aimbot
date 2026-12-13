@@ -139,6 +139,25 @@ class RecoilPlayer:
         return dx, dy
 
 
+def frame_delta(config, state, now: float) -> Tuple[float, float]:
+    """This frame's ``(dx, dy)`` of the active weapon's pattern (``state.recoil`` is created on first use).
+
+    Shared by the on-target aim path and the no-target path, so both advance the same player and the
+    pattern stays continuous when a target appears or disappears mid-spray. Never raises.
+    """
+    ctx = getattr(config, 'recoil_context', None)
+    player = getattr(state, 'recoil', None)
+    if player is None:
+        player = state.recoil = RecoilPlayer()
+    try:
+        strength = float(getattr(config, 'recoil_strength', 100.0)) * float(getattr(config, 'recoil_scale', 1.0))
+    except (TypeError, ValueError):
+        strength = 100.0
+    return player.update(
+        now, bool(getattr(config, 'fire_active', False)),
+        getattr(ctx, 'weapon', None), getattr(ctx, 'recoil', None), strength)
+
+
 def describe_context(ctx) -> str:
     """One status line for the UI: ``"R-301 Carbine: pattern loaded (12 steps)"``, ``"Wingman: no pattern"``, ``""``."""
     weapon = getattr(ctx, 'weapon', '') if ctx is not None else ''

@@ -271,7 +271,8 @@ def test_recoil_settings_default_off_persist_clamp_and_are_preset_fields():
     assert c.recoil_enabled is False and c.recoil_strength == 100
     c.recoil_enabled, c.recoil_strength = True, 150
     d = c.to_dict()
-    assert d["tracking"]["recoil"] == {"enabled": True, "strength": 150, "scale": 1.0}
+    assert d["tracking"]["recoil"] == {"enabled": True, "strength": 150, "scale": 1.0,
+                                       "without_target": False}
     c2 = _new_config()
     c2.from_dict(d)
     assert c2.recoil_enabled is True and c2.recoil_strength == 150
@@ -324,3 +325,65 @@ def test_no_ballistics_left_in_the_source():
                 if "ballistics" in txt.lower() and "migrat" not in txt.lower():
                     hits.append(path)
     assert hits == []
+
+
+# ── Recoil Without Target ────────────────────────────────────────────────────
+def test_recoil_without_target_default_persists_and_is_a_preset_field():
+    from core import config as cfgmod
+    from core.config_manager import _AIM_PRESET_FIELDS
+    c = _new_config()
+    assert c.recoil_without_target is False
+    c.recoil_without_target = True
+    c2 = _new_config()
+    c2.from_dict(c.to_dict())
+    assert c2.recoil_without_target is True
+    c2.recoil_without_target = 0
+    cfgmod.validate_config(c2)
+    assert c2.recoil_without_target is False
+    assert "recoil_without_target" in _AIM_PRESET_FIELDS
+
+
+def _fd_cfg(spec, firing=True, strength=100, scale=1.0):
+    return SimpleNamespace(recoil_context=SimpleNamespace(weapon="w", recoil=spec), fire_active=firing,
+                           recoil_strength=strength, recoil_scale=scale)
+
+
+def test_frame_delta_matches_the_player_and_creates_state_lazily():
+    spec = _spec()
+    st = SimpleNamespace()
+    cfg = _fd_cfg(spec, strength=150, scale=2.0)
+    ref = rp.RecoilPlayer()
+    for i in range(30):
+        t = 50.0 + i / 60
+        assert rp.frame_delta(cfg, st, t) == ref.update(t, True, "w", spec, 300.0)
+    assert isinstance(st.recoil, rp.RecoilPlayer)
+
+
+def test_frame_delta_without_a_pattern_or_context_is_zero_and_never_raises():
+    st = SimpleNamespace()
+    assert rp.frame_delta(SimpleNamespace(), st, 1.0) == (0.0, 0.0)
+    assert rp.frame_delta(_fd_cfg(None), st, 1.1) == (0.0, 0.0)
+    bad = _fd_cfg(_spec())
+    bad.recoil_strength = "x"
+    assert isinstance(rp.frame_delta(bad, st, 1.2), tuple)
+
+
+def test_pattern_is_continuous_when_frames_alternate_between_target_and_no_target():
+    """Both call sites share one player: switching which path advances it must not change the total."""
+    spec = _spec()
+    cfg = _fd_cfg(spec)
+    whole = SimpleNamespace()
+    split = SimpleNamespace()
+    tot_w = [0.0, 0.0]
+    tot_s = [0.0, 0.0]
+    for i in range(61):
+        t = 100.0 + i / 60
+        dx, dy = rp.frame_delta(cfg, whole, t)
+        tot_w[0] += dx
+        tot_w[1] += dy
+        # "target" frames add on top of other aim output, "no target" frames stand alone: same helper either way
+        dx, dy = rp.frame_delta(cfg, split, t)
+        tot_s[0] += dx
+        tot_s[1] += dy
+    assert tot_s == tot_w
+    assert tot_w[1] == pytest.approx(12.0, abs=0.5)

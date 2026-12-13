@@ -496,6 +496,8 @@
   "show_anchor_debug": "Anchor Box Debug",
   "show_anchor_debug_hint": "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page)",
   "recoil_group": "Recoil Pattern",
+  "recoil_without_target": "Recoil Without Target",
+  "recoil_without_target_desc": "Keep compensating the pattern while you fire with the aim engaged but no target in view (aiming at an empty angle, or a target just lost). Needs the aim to be engaged (aim key, toggle or Always Aim): detection does not run otherwise.",
   "recoil_scale": "Recoil Scale",
   "recoil_scale_desc": "Mouse counts per pattern unit. Hand-written patterns in mouse counts keep 1.0; imported trajectory data is in normalized units and needs a larger value (see docs/RECOIL_PATTERN.md).",
   "prediction_accel": "Lead Acceleration",

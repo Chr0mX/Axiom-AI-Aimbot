@@ -15,7 +15,7 @@ from .kalman_filter import KalmanFilter2D
 from .aim_paths import adaptive_lead_s, ema_step
 from .target_predictor import VelocityPredictor
 from .target_relations import apply_proximity, effective_strength
-from .recoil_pattern import RecoilPlayer
+from .recoil_pattern import frame_delta as _recoil_frame_delta
 from .target_tracking import box_iou, edge_ratio, lost_timeout_s, select_target
 
 if TYPE_CHECKING:
@@ -442,14 +442,7 @@ def process_aiming(
 
 def _add_recoil(config, state, current_time, dx, dy):
     """Add this frame's share of the active weapon's recoil pattern (core/recoil_pattern.py)."""
-    ctx = getattr(config, 'recoil_context', None)
-    player = getattr(state, 'recoil', None)
-    if player is None:
-        player = state.recoil = RecoilPlayer()
-    rdx, rdy = player.update(
-        current_time, bool(getattr(config, 'fire_active', False)),
-        getattr(ctx, 'weapon', None), getattr(ctx, 'recoil', None),
-        float(getattr(config, 'recoil_strength', 100.0)) * float(getattr(config, 'recoil_scale', 1.0)))
+    rdx, rdy = _recoil_frame_delta(config, state, current_time)
     return dx + rdx, dy + rdy
 
 
@@ -574,5 +567,26 @@ def apply_idle_micro_jitter(config: "Config", state: LoopState, mouse_method: st
     state.aim_carry_x = raw_x - move_x
     state.aim_carry_y = raw_y - move_y
 
+    if move_x != 0 or move_y != 0:
+        send_mouse_move(move_x, move_y, method=mouse_method)
+
+
+def apply_idle_recoil(config: "Config", state: LoopState, mouse_method: str, current_time: float) -> None:
+    """Recoil Pattern while the aim is engaged but no target is being aimed at (opt-in ``recoil_without_target``).
+
+    ``process_aiming()`` (and so ``_add_recoil``) only runs with a target in view; this advances the same
+    ``state.recoil`` player on the other frames, so the pull-down is compensated on an empty angle and the
+    pattern does not restart when a target appears or is lost mid-spray. Same sub-pixel carry as the
+    on-target path. Called from ai_loop.py on frames where aim is engaged and nothing was aimed at.
+    """
+    if not (getattr(config, 'recoil_enabled', False) and getattr(config, 'recoil_without_target', False)):
+        return
+    dx, dy = _recoil_frame_delta(config, state, current_time)
+    raw_x = dx + state.aim_carry_x
+    raw_y = dy + state.aim_carry_y
+    move_x = int(raw_x)
+    move_y = int(raw_y)
+    state.aim_carry_x = raw_x - move_x
+    state.aim_carry_y = raw_y - move_y
     if move_x != 0 or move_y != 0:
         send_mouse_move(move_x, move_y, method=mouse_method)
