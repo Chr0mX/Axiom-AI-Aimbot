@@ -26,7 +26,7 @@ GOLD = (40, 180, 230)
 
 
 def test_empty_boxes():
-    assert a.format_slots(a.read_slots(_crop([None] * 4))) == "Barrel -, Mag -, Optic -, Stock -"
+    assert a.format_slots(a.read_slots(_crop([None] * 4))) == "Box 1 -, Box 2 -, Box 3 -, Box 4 -"
 
 
 def test_rarity_colours():
@@ -50,7 +50,7 @@ def test_format_lists_only_equipped_on_the_card():
     snap = {"display": "Havoc Rifle", "optic": None,
             "attachments": [{"state": "empty", "rarity": None}, {"state": "equipped", "rarity": "epic"},
                             {"state": "empty", "rarity": None}, {"state": "equipped", "rarity": "common"}]}
-    assert format_smart_detected(snap) == "Weapon: Havoc Rifle\nAttachments: Mag epic, Stock common"
+    assert format_smart_detected(snap) == "Weapon: Havoc Rifle\nAttachments: Box 2 (epic), Box 4 (common)"
     snap["attachments"] = [{"state": "empty", "rarity": None}] * 4
     assert format_smart_detected(snap) == "Weapon: Havoc Rifle"
 

@@ -221,7 +221,7 @@ class WeaponStateTracker:
         changed |= self._feed(self._optic, optic, t)
         for i, box in enumerate(self._att):
             s_i = attach[i] if attach and i < len(attach) else None
-            changed |= self._feed(box, None if s_i is None else f"{s_i['state']}:{s_i.get('rarity') or ''}", t)
+            changed |= self._feed(box, None if s_i is None else _att_key(s_i), t)
         weapons_now = {k: sl.confirmed for k, sl in self.slots.items() if sl.confirmed}
         confident, _how = self._held(weapons_now)
         if confident is not None:
@@ -284,8 +284,14 @@ class WeaponStateTracker:
             if not b.confirmed:
                 out.append(None)
                 continue
-            state, _, rarity = b.confirmed.partition(":")
-            out.append({"state": state, "rarity": rarity or None})
+            head, _, ident = b.confirmed.partition("|")
+            state, _, rarity = head.partition(":")
+            slot = {"state": state, "rarity": rarity or None}
+            category, _, name = ident.partition("|")
+            if category:
+                slot["category"] = category
+                slot["name"] = name or None
+            out.append(slot)
         return out if any(out) else None
 
     def _guess(self, weapons: dict[str, str]) -> tuple[str | None, str | None]:
@@ -344,12 +350,22 @@ def status_from_state(state: dict | None) -> dict:
     return out
 
 
+def _att_key(slot: dict) -> str:
+    """One box reading as the string the tracker confirms: ``state:rarity`` plus ``|category|name`` when known."""
+    key = f"{slot['state']}:{slot.get('rarity') or ''}"
+    if slot.get("category"):
+        key += f"|{slot['category']}|{slot.get('name') or ''}"
+    return key
+
+
 def format_attachments(slots) -> str:
-    """``Mag epic, Stock common`` (equipped boxes only); empty when nothing is equipped or unknown."""
-    from .attachment_slots import LABELS
-    parts = [f"{lab} {sl['rarity'] or 'equipped'}" for lab, sl in zip(LABELS, slots or [])
-             if sl and sl.get("state") == "equipped"]
-    return ", ".join(parts)
+    """``Optic: 2x-4x Variable AOG (epic), Hop-up: Turbocharger (common)`` (equipped boxes only).
+
+    A box the icon library could not identify reads ``Box 2 (epic)``; empty when nothing is equipped.
+    """
+    from .attachment_slots import describe_slot
+    return ", ".join(describe_slot(sl, i) for i, sl in enumerate(slots or [])
+                     if sl and sl.get("state") == "equipped")
 
 
 def format_smart_detected(state: dict | None, weapon_label: str = "Weapon", optic_label: str = "Optic",

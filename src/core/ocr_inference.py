@@ -421,8 +421,9 @@ def _build_meta(result, img, template=None) -> dict:
             if val is not None:
                 cue[key] = val
         entries.append({"text": r["text"], "slot": r["slot"], "x": (r["box"][0] + r["box"][2]) / 2, "cues": cue})
-    from . import attachment_slots
-    return {"cues": _line_cues(result, img, template), "row": entries, "attach": attachment_slots.read_slots(img)}
+    from . import attachment_icons, attachment_slots
+    return {"cues": _line_cues(result, img, template), "row": entries,
+            "attach": attachment_slots.read_slots(img, attachment_icons.get_library())}
 
 
 def _line_highlights(result, img) -> list[float | None]:
