@@ -400,6 +400,23 @@ def _line_cues(result, img, template=None) -> list[dict]:
     return out
 
 
+def _build_meta(result, img, template=None) -> dict:
+    """What the child sends next to the lines: per-line cues (compat) and the positional name row."""
+    from . import held_slot
+    row = held_slot.name_row(_extract_items(result))
+    colours = held_slot.colour_scores(img, [r["box"] for r in row]) if row else []
+    entries = []
+    for r, col in zip(row, colours):
+        cue = {}
+        for key, val in (("colour", col), ("bar", held_slot.bar_score(img, r["box"])),
+                         ("glyph", held_slot.glyph_score(img, r["box"], template)),
+                         ("text", _highlight_score(img, r["box"]))):
+            if val is not None:
+                cue[key] = val
+        entries.append({"text": r["text"], "slot": r["slot"], "x": (r["box"][0] + r["box"][2]) / 2, "cues": cue})
+    return {"cues": _line_cues(result, img, template), "row": entries}
+
+
 def _line_highlights(result, img) -> list[float | None]:
     """One highlight value per line ``_parse_ocr_result`` produces (the weapon-name token's box)."""
     items = _extract_items(result)
@@ -577,7 +594,7 @@ def _child_main(frame_q, result_q, proc_stop) -> None:
                 logged_raw = True
 
             try:
-                hls = _line_cues(result, roi, _load_glyph_template())
+                hls = _build_meta(result, roi, _load_glyph_template())
             except Exception:
                 hls = None            # highlight is optional; never lose the text because of it
             _publish_lines(result_q, _parse_ocr_result(result), hls)
@@ -641,7 +658,9 @@ def _step_weapon_state(config, lines: list[str] | None, unchanged: bool) -> None
     with _weapon_lock:
         before = _weapon_tracker.version
         if lines is not None:
-            _weapon_tracker.update(lines, now, _last_highlights)
+            meta = _last_highlights
+            cues, row = (meta.get("cues"), meta.get("row")) if isinstance(meta, dict) else (meta, None)
+            _weapon_tracker.update(lines, now, cues, row)
         _weapon_tracker.tick(now, unchanged=unchanged)
         changed = _weapon_tracker.version != before
         snap = _weapon_tracker.snapshot() if changed else None

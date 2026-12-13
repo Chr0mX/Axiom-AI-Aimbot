@@ -55,3 +55,53 @@ def test_decide_held_combinations():
     assert hs.decide_held({"2": {"bar": 0.52}, "3": {"bar": 0.5}}) == (None, None)
     assert hs.decide_held({"2": {"bar": 0.9}, "3": {}}) == (None, None)
     assert hs.decide_held({"2": {"bar": 0.9}}) == (None, None)
+
+
+def _hud(panel, left, right):
+    """BGR crop: big panel colour above, two name bars below with white text, white gun/ammo marks in the panel."""
+    img = np.zeros((130, 220, 3), np.uint8)
+    img[10:95, 10:210] = panel
+    img[30:50, 40:120] = 255                  # gun icon (white)
+    img[30:70, 150:190] = 255                 # ammo digits (white)
+    img[100:122, 10:105] = left
+    img[100:122, 115:210] = right
+    img[106:116, 30:90] = 255                 # name texts
+    img[106:116, 135:195] = 255
+    return img
+
+
+RED, AMBER, GREEN = (40, 40, 200), (30, 150, 230), (60, 190, 70)
+NAMES = [(30, 106, 90, 116), (135, 106, 195, 116)]
+
+
+def test_colour_scores_pick_the_bar_matching_the_panel():
+    left = hs.colour_scores(_hud(RED, RED, AMBER), NAMES)
+    right = hs.colour_scores(_hud(AMBER, RED, AMBER), NAMES)
+    assert left[0] > 0.8 and left[1] < 0.2
+    assert right[1] > 0.8 and right[0] < 0.2
+
+
+def test_colour_scores_same_rarity_is_inconclusive():
+    assert hs.colour_scores(_hud(GREEN, GREEN, GREEN), NAMES) == [None, None]
+    grey = (120, 120, 120)
+    assert hs.colour_scores(_hud(grey, RED, AMBER), NAMES) == [None, None]
+
+
+def test_decide_held_prefers_colour_and_respects_glyph():
+    c = {"2": {"colour": 0.9}, "3": {"colour": 0.1}}
+    assert hs.decide_held(c) == ("2", "colour")
+    c = {"2": {"colour": 0.9, "glyph": 0.1}, "3": {"colour": 0.1, "glyph": 0.9}}
+    assert hs.decide_held(c) == ("2", "colour+glyph")
+    c = {"2": {"colour": 0.9, "glyph": 0.9}, "3": {"colour": 0.1, "glyph": 0.1}}
+    assert hs.decide_held(c) == (None, None)        # the glyph says slot 2 is holstered: contradiction
+
+
+def test_name_row_drops_ammo_and_pairs_slot_digits():
+    items = [("20", (430, 70, 500, 120)), ("S", (440, 125, 500, 160)), ("1111", (390, 145, 410, 160)),
+             ("2", (140, 185, 160, 205)), ("PROWLER", (210, 185, 320, 205)),
+             ("3", (375, 185, 395, 205)), ("HAVOC", (455, 185, 520, 205))]
+    row = hs.name_row(items)
+    assert [(r["slot"], r["text"]) for r in row] == [("2", "PROWLER"), ("3", "HAVOC")]
+    controller = [("KRABER", (60, 100, 130, 116)), ("R-301", (240, 100, 290, 116)), ("21", (100, 20, 150, 60))]
+    assert [(r["slot"], r["text"]) for r in hs.name_row(controller)] == [("#1", "KRABER"), ("#2", "R-301")]
+    assert hs.name_row([]) == [] and hs.name_row([("12", (0, 0, 5, 5))]) == []

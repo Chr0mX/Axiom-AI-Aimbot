@@ -128,6 +128,7 @@ class _Slot:
     last_read_t: float = 0.0
     present: bool = False       # was read in the latest reading
     hl: float | None = None     # smoothed text brightness (0-1), None = unknown
+    x: float = 0.0              # horizontal position of the name in the crop (row mode)
     cues: dict = field(default_factory=dict)   # smoothed 'bar'/'glyph' cues of this slot's name bar
 
 
@@ -139,6 +140,8 @@ class WeaponStateTracker:
     clear_after_s: float = CLEAR_AFTER_S
     version: int = 0                                # bumped on every visible change
     slots: dict[str, _Slot] = field(default_factory=dict)
+    row_mode: bool = False                          # last reading came with the positional name row
+    last_held: str | None = None                    # last confidently identified held slot
     _optic: _Slot = field(default_factory=_Slot)
 
     def _feed(self, slot: _Slot, value: str | None, now: float) -> bool:
@@ -164,7 +167,7 @@ class WeaponStateTracker:
             changed = True
         return changed
 
-    def update(self, lines, now: float | None = None, highlights=None) -> bool:
+    def update(self, lines, now: float | None = None, highlights=None, row=None) -> bool:
         """Feed one OCR result (the list of lines). Returns True if the visible state changed.
 
         ``highlights`` (optional) is one 0-1 brightness value per OCR line (``None`` = unknown): the
@@ -175,16 +178,33 @@ class WeaponStateTracker:
         seen_cues: dict[str, dict] = {}
         optic = None
         hls = list(highlights) if highlights else []
-        for i, toks in enumerate(parse_ocr_lines(lines), start=1):
-            slot, weapon, opt = read_line(toks)
-            key = slot or f"#{i}"
-            if weapon is not None or key not in seen_slots:
-                seen_slots[key] = weapon
-                h = hls[i - 1] if i - 1 < len(hls) else None
-                cue = dict(h) if isinstance(h, dict) else ({"text": h} if h is not None else {})
-                seen_cues[key] = {k: float(v) for k, v in cue.items()
+        self.row_mode = bool(row)
+        if row:
+            # Positional mode: every name in the bottom text row is its own slot, so two names can never be
+            # glued into one line and ammo/infinity tokens are ignored.
+            for entry in row:
+                hit = classify_token(entry.get("text", ""))
+                key = str(entry.get("slot") or "")
+                if hit is None or hit[0] != "weapon" or not key:
+                    continue
+                seen_slots[key] = hit[1]
+                seen_cues[key] = {k: float(v) for k, v in (entry.get("cues") or {}).items()
                                   if isinstance(v, (int, float)) and v == v}
-            optic = optic or opt
+                self.slots.setdefault(key, _Slot()).x = float(entry.get("x") or 0.0)
+            for toks in parse_ocr_lines(lines):
+                _slot, _weapon, opt = read_line(toks)
+                optic = optic or opt
+        else:
+            for i, toks in enumerate(parse_ocr_lines(lines), start=1):
+                slot, weapon, opt = read_line(toks)
+                key = slot or f"#{i}"
+                if weapon is not None or key not in seen_slots:
+                    seen_slots[key] = weapon
+                    h = hls[i - 1] if i - 1 < len(hls) else None
+                    cue = dict(h) if isinstance(h, dict) else ({"text": h} if h is not None else {})
+                    seen_cues[key] = {k: float(v) for k, v in cue.items()
+                                      if isinstance(v, (int, float)) and v == v}
+                optic = optic or opt
         changed = False
         for key in set(self.slots) | set(seen_slots):
             slot_obj = self.slots.setdefault(key, _Slot())
@@ -195,6 +215,10 @@ class WeaponStateTracker:
             slot_obj.hl = slot_obj.cues.get("text")
             changed |= self._feed(slot_obj, seen_slots.get(key), t)
         changed |= self._feed(self._optic, optic, t)
+        weapons_now = {k: sl.confirmed for k, sl in self.slots.items() if sl.confirmed}
+        confident, _how = self._held(weapons_now)
+        if confident is not None:
+            self.last_held = confident
         if changed:
             self.version += 1
         return changed
@@ -224,30 +248,56 @@ class WeaponStateTracker:
         self._optic = _Slot()
 
     def snapshot(self) -> dict:
-        """Plain-dict view: ``weapons`` (slot -> name), ``active``, ``optic``, ``version``."""
+        """Plain-dict view: ``weapons`` (slot -> name), ``active``, ``display``, ``optic``, ``version``.
+
+        ``active`` is the confidently identified held weapon (what Aim Lead uses); ``display`` is what the UI
+        shows: ``active``, else a best guess (``held_by == "guess"``) so exactly one weapon is ever shown.
+        """
         weapons = {k: s.confirmed for k, s in sorted(self.slots.items()) if s.confirmed}
-        held_slot, held_by = self._held(weapons)
-        if held_slot is not None:
-            active = weapons[held_slot]
+        held_slot_key, held_by = self._held(weapons)
+        display = None
+        if held_slot_key is not None:
+            active = display = weapons[held_slot_key]
+        elif self.row_mode:
+            active = None
+            held_slot_key, display = self._guess(weapons)
+            held_by = "guess" if display else None
         else:
             active = next(iter(weapons.values())) if len(weapons) == 1 else None
-        return {"weapons": weapons, "active": active, "optic": self._optic.confirmed,
-                "held_slot": held_slot, "held_by": held_by, "version": self.version}
+            display = active
+        return {"weapons": weapons, "active": active, "display": display, "optic": self._optic.confirmed,
+                "held_slot": held_slot_key, "held_by": held_by, "version": self.version}
+
+    def _guess(self, weapons: dict[str, str]) -> tuple[str | None, str | None]:
+        """Best single guess when the held weapon is unknown: the last identified one if still carried,
+        else the right-hand name; none when the colour cue says the only readable weapon is holstered."""
+        if not weapons:
+            return None, None
+        if len(weapons) == 1:
+            k = next(iter(weapons))
+            col = self.slots[k].cues.get("colour")
+            if col is not None and col < 0.25:
+                return None, None
+            return k, weapons[k]
+        if self.last_held in weapons:
+            return self.last_held, weapons[self.last_held]
+        k = max(weapons, key=lambda key: self.slots[key].x)
+        return k, weapons[k]
 
     def _held(self, weapons: dict[str, str]) -> tuple[str | None, str | None]:
-        """The in-hand slot: the highlighted one, else the only readable one, else unknown."""
-        if len(weapons) == 1:
+        """The in-hand slot from the cues; in lines mode a lone readable weapon counts as held."""
+        if len(weapons) == 1 and not self.row_mode:
             return next(iter(weapons)), "single"
         readable = {k: self.slots[k].cues for k in weapons if self.slots[k].present}
         if len(readable) == len(weapons):
             held, how = held_slot.decide_held(readable)
             if held is not None:
                 return held, how
-            if any(("bar" in c or "glyph" in c) for c in readable.values()):
-                return None, None          # the stronger cues disagree or are inconclusive: do not guess
+            if any(("colour" in c or "bar" in c or "glyph" in c) for c in readable.values()):
+                return None, None          # the stronger cues disagree or are inconclusive: do not guess here
         scored = [(self.slots[k].hl, k) for k in weapons
                   if self.slots[k].present and self.slots[k].hl is not None]
-        if len(scored) == len(weapons) and len(scored) >= 2:
+        if len(scored) == len(weapons) and len(scored) >= 2 and not self.row_mode:
             scored.sort(reverse=True)
             if scored[0][0] - scored[1][0] >= HELD_MARGIN:
                 return scored[0][1], "highlight"
@@ -274,12 +324,10 @@ def format_smart_detected(state: dict | None, weapon_label: str = "Weapon", opti
     With several weapons readable but none known to be in hand it lists what is carried instead of guessing.
     """
     st = state or {}
-    if st.get("active"):
-        text = f"{weapon_label}: {st['active']}"
+    shown = st.get("display") or st.get("active")
+    if shown:
+        text = f"{weapon_label}: {shown}"
         if st.get("optic"):
             text += f"   {optic_label}: {st['optic']}"
         return text
-    carried = [w for w in (st.get("weapons") or {}).values() if w]
-    if carried:
-        return f"{carried_label}: " + ", ".join(carried)
     return empty

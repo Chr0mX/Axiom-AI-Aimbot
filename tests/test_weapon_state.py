@@ -148,7 +148,8 @@ def test_format_smart_detected():
     from core.weapon_state import format_smart_detected as f
     assert f(None) == "—"
     assert f({"active": "Wingman", "optic": "1x Holo", "weapons": {"2": "Wingman"}}) == "Weapon: Wingman   Optic: 1x Holo"
-    assert f({"active": None, "weapons": {"2": "A", "3": "B"}}) == "Carried: A, B"
+    assert f({"active": None, "weapons": {"2": "A", "3": "B"}}) == "\u2014"      # never lists two weapons
+    assert f({"active": None, "display": "A", "weapons": {"2": "A", "3": "B"}}) == "Weapon: A"
 
 
 class TestCueDecision:
@@ -170,3 +171,54 @@ class TestCueDecision:
 
     def test_text_only_floats_still_work(self):
         assert self._snap([0.9, 0.4])["held_by"] == "highlight"
+
+
+class TestRowMode:
+    """Positional name row: names are separate slots, the held one comes from panel colour."""
+
+    @staticmethod
+    def _row(left, right, lc, rc, digits=False):
+        return [{"text": left, "slot": "2" if digits else "#1", "x": 100.0, "cues": {"colour": lc}},
+                {"text": right, "slot": "3" if digits else "#2", "x": 300.0, "cues": {"colour": rc}}]
+
+    def _snap(self, row, n=3, lines=None):
+        t = WeaponStateTracker()
+        for i in range(n):
+            t.update(lines or [], i * 0.5, None, row)
+        return t.snapshot()
+
+    def test_left_weapon_held_by_colour(self):
+        snap = self._snap(self._row("KRABER", "R-301", 0.9, 0.1))
+        assert (snap["active"], snap["held_by"]) == ("Kraber", "colour")
+
+    def test_right_weapon_held_by_colour(self):
+        snap = self._snap(self._row("KRABER", "R-301", 0.1, 0.9))
+        assert (snap["active"], snap["display"]) == ("R-301 Carbine", "R-301 Carbine")
+
+    def test_pc_slot_digits_are_the_slot_keys(self):
+        snap = self._snap(self._row("PROWLER", "HAVOC", 0.1, 0.9, digits=True))
+        assert set(snap["weapons"]) == {"2", "3"} and snap["held_slot"] == "3"
+
+    def test_unknown_shows_one_guess_but_not_active(self):
+        snap = self._snap(self._row("PROWLER", "NEMESIS", None, None))
+        assert snap["active"] is None and snap["held_by"] == "guess"
+        assert snap["display"] == "Nemesis Burst AR"           # right-hand name, exactly one weapon
+
+    def test_guess_prefers_last_identified_weapon(self):
+        t = WeaponStateTracker()
+        for i in range(3):
+            t.update([], i * 0.5, None, self._row("KRABER", "R-301", 0.9, 0.1))
+        for i in range(3, 6):
+            t.update([], i * 0.5, None, self._row("KRABER", "R-301", None, None))
+        assert t.snapshot()["display"] == "Kraber" and t.snapshot()["active"] is None
+
+    def test_lone_name_is_a_guess_and_hidden_when_colour_says_holstered(self):
+        one = [{"text": "PROWLER", "slot": "#1", "x": 100.0, "cues": {}}]
+        snap = self._snap(one)
+        assert snap["display"] == "Prowler Burst PDW" and snap["active"] is None
+        held_elsewhere = [{"text": "PROWLER", "slot": "#1", "x": 100.0, "cues": {"colour": 0.05}}]
+        assert self._snap(held_elsewhere)["display"] is None
+
+    def test_two_names_are_never_glued_into_one_line(self):
+        snap = self._snap(self._row("PROWLER", "NEMESIS", 0.1, 0.9), lines=["Weapon 1: PROWLER , NEMESIS"])
+        assert len(snap["weapons"]) == 2

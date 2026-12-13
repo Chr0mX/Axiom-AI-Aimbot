@@ -117,3 +117,19 @@ def test_line_cues_carry_text_bar_and_glyph_keys():
     cues = o._line_cues(result, img, None)
     assert len(cues) == 1 and set(cues[0]) == {"text", "bar"}      # no template -> no glyph cue
     assert cues[0]["bar"] > 0.3
+
+
+def test_build_meta_row_and_colour_cues():
+    import numpy as np
+    from core import ocr_inference as o
+    img = np.zeros((130, 220, 3), np.uint8)
+    img[10:95, 10:210] = (40, 40, 200)                    # red panel
+    img[100:122, 10:105] = (40, 40, 200)                  # left bar red
+    img[100:122, 115:210] = (30, 150, 230)                # right bar amber
+    img[106:116, 30:90] = 255
+    img[106:116, 135:195] = 255
+    result = [{"rec_texts": ["21", "KRABER", "R-301"],
+               "rec_boxes": [[150, 30, 190, 70], [30, 106, 90, 116], [135, 106, 195, 116]]}]
+    meta = o._build_meta(result, img, None)
+    assert [r["text"] for r in meta["row"]] == ["KRABER", "R-301"]
+    assert meta["row"][0]["cues"]["colour"] > 0.8 > 0.2 > meta["row"][1]["cues"]["colour"]
