@@ -104,3 +104,16 @@ def test_collect_results_accepts_plain_and_tuple(monkeypatch):
     assert o._collect_results() == ["Weapon 1: 2 , X"] and o._last_highlights == [0.8]
     rq.put(["Weapon 1: 3 , Y"])
     assert o._collect_results() == ["Weapon 1: 3 , Y"] and o._last_highlights is None
+
+
+def test_line_cues_carry_text_bar_and_glyph_keys():
+    import numpy as np
+    from core import ocr_inference as o
+    img = np.zeros((40, 100, 3), np.uint8)
+    img[0:30, :] = (40, 200, 90)
+    img[8:20, 20:80] = 255
+    result = [{"rec_texts": ["2", "ALTERNATOR"],
+               "rec_boxes": [[0, 8, 18, 20], [20, 8, 80, 20]]}]
+    cues = o._line_cues(result, img, None)
+    assert len(cues) == 1 and set(cues[0]) == {"text", "bar"}      # no template -> no glyph cue
+    assert cues[0]["bar"] > 0.3

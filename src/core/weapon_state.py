@@ -23,7 +23,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from . import weapon_match
+from . import held_slot, weapon_match
 from .hud_categories import _WEAPON_NAMES, classify_hud_name
 from .weapon_context import normalise
 
@@ -127,7 +127,8 @@ class _Slot:
     pending_n: int = 0
     last_read_t: float = 0.0
     present: bool = False       # was read in the latest reading
-    hl: float | None = None     # smoothed highlight (0-1) of this slot's name text, None = unknown
+    hl: float | None = None     # smoothed text brightness (0-1), None = unknown
+    cues: dict = field(default_factory=dict)   # smoothed 'bar'/'glyph' cues of this slot's name bar
 
 
 @dataclass
@@ -171,7 +172,7 @@ class WeaponStateTracker:
         """
         t = time.monotonic() if now is None else now
         seen_slots: dict[str, str | None] = {}
-        seen_hl: dict[str, float] = {}
+        seen_cues: dict[str, dict] = {}
         optic = None
         hls = list(highlights) if highlights else []
         for i, toks in enumerate(parse_ocr_lines(lines), start=1):
@@ -180,18 +181,18 @@ class WeaponStateTracker:
             if weapon is not None or key not in seen_slots:
                 seen_slots[key] = weapon
                 h = hls[i - 1] if i - 1 < len(hls) else None
-                if isinstance(h, (int, float)) and h == h:
-                    seen_hl[key] = float(h)
+                cue = dict(h) if isinstance(h, dict) else ({"text": h} if h is not None else {})
+                seen_cues[key] = {k: float(v) for k, v in cue.items()
+                                  if isinstance(v, (int, float)) and v == v}
             optic = optic or opt
         changed = False
         for key in set(self.slots) | set(seen_slots):
             slot_obj = self.slots.setdefault(key, _Slot())
-            h = seen_hl.get(key)
-            if h is None:
-                slot_obj.hl = None
-            else:
-                slot_obj.hl = h if slot_obj.hl is None else (
-                    HELD_SMOOTH * h + (1 - HELD_SMOOTH) * slot_obj.hl)
+            new = seen_cues.get(key, {})
+            slot_obj.cues = {k: (v if k not in slot_obj.cues else
+                                 HELD_SMOOTH * v + (1 - HELD_SMOOTH) * slot_obj.cues[k])
+                             for k, v in new.items()}
+            slot_obj.hl = slot_obj.cues.get("text")
             changed |= self._feed(slot_obj, seen_slots.get(key), t)
         changed |= self._feed(self._optic, optic, t)
         if changed:
@@ -237,6 +238,13 @@ class WeaponStateTracker:
         """The in-hand slot: the highlighted one, else the only readable one, else unknown."""
         if len(weapons) == 1:
             return next(iter(weapons)), "single"
+        readable = {k: self.slots[k].cues for k in weapons if self.slots[k].present}
+        if len(readable) == len(weapons):
+            held, how = held_slot.decide_held(readable)
+            if held is not None:
+                return held, how
+            if any(("bar" in c or "glyph" in c) for c in readable.values()):
+                return None, None          # the stronger cues disagree or are inconclusive: do not guess
         scored = [(self.slots[k].hl, k) for k in weapons
                   if self.slots[k].present and self.slots[k].hl is not None]
         if len(scored) == len(weapons) and len(scored) >= 2:

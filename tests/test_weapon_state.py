@@ -149,3 +149,24 @@ def test_format_smart_detected():
     assert f(None) == "—"
     assert f({"active": "Wingman", "optic": "1x Holo", "weapons": {"2": "Wingman"}}) == "Weapon: Wingman   Optic: 1x Holo"
     assert f({"active": None, "weapons": {"2": "A", "3": "B"}}) == "Carried: A, B"
+
+
+class TestCueDecision:
+    TWO = ["Weapon 1: 2 , ALTERNATOR", "Weapon 2: 3 , WINGMAN"]
+
+    def _snap(self, cues, n=3):
+        t = WeaponStateTracker()
+        for i in range(n):
+            t.update(self.TWO, i * 0.5, cues)
+        return t.snapshot()
+
+    def test_bar_and_glyph_pick_held(self):
+        snap = self._snap([{"bar": 0.8, "glyph": 0.1}, {"bar": 0.4, "glyph": 0.9}])
+        assert (snap["held_slot"], snap["held_by"], snap["active"]) == ("2", "bar+glyph", "Alternator SMG")
+
+    def test_disagreeing_cues_stay_unknown_even_with_text_brightness(self):
+        snap = self._snap([{"bar": 0.8, "glyph": 0.9, "text": 0.9}, {"bar": 0.4, "glyph": 0.1, "text": 0.2}])
+        assert snap["held_slot"] is None and snap["active"] is None
+
+    def test_text_only_floats_still_work(self):
+        assert self._snap([0.9, 0.4])["held_by"] == "highlight"

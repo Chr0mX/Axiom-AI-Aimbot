@@ -355,6 +355,51 @@ def _highlight_score(img, box) -> float | None:
     return float(top.mean() / 255.0) if top.size else None
 
 
+_GLYPH_FILE = "held_glyph.png"
+_glyph_cache: dict = {"mtime": None, "tpl": None, "t": 0.0}
+
+
+def _load_glyph_template():
+    """Optional swap-key glyph template ``user/held_glyph.png`` (BGR/gray), re-read when it changes."""
+    now = time.monotonic()
+    if now - _glyph_cache["t"] < 5.0:
+        return _glyph_cache["tpl"]
+    _glyph_cache["t"] = now
+    try:
+        from .paths import user_path
+        path = user_path(_GLYPH_FILE)
+        mtime = os.path.getmtime(path) if os.path.isfile(path) else None
+        if mtime != _glyph_cache["mtime"]:
+            _glyph_cache["mtime"] = mtime
+            _glyph_cache["tpl"] = None
+            if mtime is not None:
+                import cv2
+                _glyph_cache["tpl"] = cv2.imread(path, cv2.IMREAD_COLOR)
+    except Exception:
+        _glyph_cache["tpl"] = None      # optional cue: never break OCR because of it
+    return _glyph_cache["tpl"]
+
+
+def _line_cues(result, img, template=None) -> list[dict]:
+    """Per line ``_parse_ocr_result`` produces: ``{"text", "bar", "glyph"}`` cues for the held slot."""
+    from . import held_slot
+    items = _extract_items(result)
+    out: list[dict] = []
+    i = 0
+    while i < len(items):
+        group = items[i:i + 2]
+        name = next((it for it in group if not it[0].isdigit()), group[0])
+        cue: dict = {}
+        for key, val in (("text", _highlight_score(img, name[1])),
+                         ("bar", held_slot.bar_score(img, name[1])),
+                         ("glyph", held_slot.glyph_score(img, name[1], template))):
+            if val is not None:
+                cue[key] = val
+        out.append(cue)
+        i += 2
+    return out
+
+
 def _line_highlights(result, img) -> list[float | None]:
     """One highlight value per line ``_parse_ocr_result`` produces (the weapon-name token's box)."""
     items = _extract_items(result)
@@ -532,7 +577,7 @@ def _child_main(frame_q, result_q, proc_stop) -> None:
                 logged_raw = True
 
             try:
-                hls = _line_highlights(result, roi)
+                hls = _line_cues(result, roi, _load_glyph_template())
             except Exception:
                 hls = None            # highlight is optional; never lose the text because of it
             _publish_lines(result_q, _parse_ocr_result(result), hls)
