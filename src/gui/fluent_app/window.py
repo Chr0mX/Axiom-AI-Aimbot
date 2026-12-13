@@ -605,9 +605,9 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             return self._classicUpdatePreviewPanelVisibility()
         if not hasattr(self, 'previewPanel') or self._config is None:
             return
-        method = str(getattr(self._config, 'screenshot_method', 'mss')).lower()
-        show = bool(getattr(self._config, 'uvc_show_window', True))
-        active = method in ('ndi', 'uvc', 'udp') and show
+        from .components.capture_preview import preview_sections
+        stream, roi = preview_sections(self._config)
+        active = stream or roi
         self._previewArrow.setVisible(active)
         self._previewArrow.setText("▶" if self._previewCollapsed else "◀")
         self._previewArrow.setToolTip("Show preview" if self._previewCollapsed else "Hide preview")
@@ -615,6 +615,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             self.previewPanel.stop()
             self.previewPanel.hide()
         elif active:
+            self.previewPanel.setSections(stream, roi)
             self.previewPanel.show()
             self.previewPanel.start()
         else:
@@ -694,6 +695,17 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             return
         self._syncPage(widget)
 
+    def _syncPreviewSections(self) -> None:
+        """Re-evaluate the preview panel when weapon detection or the capture method changed
+        elsewhere (Inference page, a preset, Web Control): the ROI section follows them."""
+        if not hasattr(self, 'previewPanel'):
+            return
+        from .components.capture_preview import preview_sections
+        sig = preview_sections(self._config)
+        if sig != getattr(self, '_previewSectionsSig', None):
+            self._previewSectionsSig = sig
+            self.updatePreviewPanelVisibility()
+
     def _onConfigSyncTick(self):
         """Continuously re-syncs the *currently visible* page from the live
         Config, once a second — catches the case _onPageActivated() can't:
@@ -707,6 +719,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         """
         if self._config is None:
             return
+        self._syncPreviewSections()
         widget = self.stackedWidget.currentWidget()
         if widget is None or not hasattr(widget, 'setConfig'):
             return
