@@ -4,7 +4,7 @@
 import os
 import sys
 from PyQt6.QtCore import Qt, QUrl, QTimer
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication, QFileDialog
 from PyQt6.QtGui import QDesktopServices, QIcon
 from qfluentwidgets import (
     FluentIcon, PrimaryPushButton,
@@ -19,6 +19,9 @@ from ..theme_colors import ThemeColors
 from ..components.no_wheel_widgets import NoWheelSpinBox
 from win_utils.makcu_mouse import makcu_mouse as _makcu_mouse, is_makcu_connected
 from version import __version__
+
+_ATTACH_DESC = ("Names the attachments in the weapon HUD boxes (V1 OCR) from your own icon pack. "
+                "Built once on this PC from the pack's .zip; nothing is uploaded.")
 
 
 class OtherPage(BasePage):
@@ -112,6 +115,21 @@ class OtherPage(BasePage):
         self._pipelineTimer = QTimer(self)
         self._pipelineTimer.timeout.connect(self._refreshPipelineText)
         self._pipelineTimer.start(1000)
+
+        # === Attachment Icons (core/attachment_icon_builder.py) ===
+        # One click: pick the user's own icon pack (.zip) and build user/attachment_icons/ with Qt's SVG
+        # renderer, so OCR1 can name the attachments in the HUD boxes. No terminal, no cairosvg.
+        self.attachGroup = SettingCardGroup(t("attach_icons_group", "Weapon HUD"), self.scrollWidget)
+        self.attachIconsCard = SettingCard(
+            FluentIcon.PHOTO,
+            t("attach_icons_title", "Attachment Icons"),
+            t("attach_icons_desc", _ATTACH_DESC),      # non-empty: an empty card hides its content label for good
+            self.attachGroup
+        )
+        self.attachIconsBtn = PushButton("")
+        self.attachIconsCard.hBoxLayout.addWidget(self.attachIconsBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.attachIconsCard.hBoxLayout.addSpacing(16)
+        self._refreshAttachmentIconsText()
 
         # === 程式控制 ===
         self.programGroup = SettingCardGroup(t("program_control"), self.scrollWidget)
@@ -325,6 +343,10 @@ class OtherPage(BasePage):
         self.perfGroup.addSettingCard(self.pipelineCard)
         self.addContent(self.perfGroup)
 
+        # Attachment icon library
+        self.attachGroup.addSettingCard(self.attachIconsCard)
+        self.addContent(self.attachGroup)
+
         # 程式控制
         self.programGroup.addSettingCard(self.showConsoleCard)
         self.programGroup.addSettingCard(self.exitSaveCard)
@@ -408,6 +430,9 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.threadPriorityCombo.currentTextChanged.connect(self._onThreadPriorityChanged)
         self.switchIntervalCombo.currentIndexChanged.connect(self._onSwitchIntervalChanged)
         self.gpuPreprocessCard.checkedChanged.connect(self._onGpuPreprocessChanged)
+
+        # Attachment icons
+        self.attachIconsBtn.clicked.connect(self._onBuildAttachmentIcons)
 
         # 程式控制
         self.showConsoleCard.checkedChanged.connect(self._onShowConsoleChanged)
@@ -617,6 +642,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
     def showEvent(self, event):
         super().showEvent(event)
         self._refreshMakcuHwInfo()
+        self._refreshAttachmentIconsText()      # also picks up a library built with the command line tool
 
     def _refreshMakcuHwInfo(self, query: bool = True):
         """Update the MAKCU Hardware labels. query=True also asks the device
@@ -913,9 +939,53 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         from ..components.notify import notify
         notify(self, "success", t("pipeline_timing", "Pipeline Timing"), t("pipeline_copied", "Report copied to the clipboard"))
 
+    def _refreshAttachmentIconsText(self):
+        """Description + button text of the Attachment Icons card from what is on disk."""
+        from core import attachment_icon_builder as _aib
+        from core import attachment_icons as _ai
+        icons, items = _aib.library_status(_ai.library_dir())
+        base = t("attach_icons_desc", _ATTACH_DESC)
+        if icons:
+            status = t("attach_icons_ready", "{items} attachments ready ({icons} icons).").format(items=items, icons=icons)
+            btn = t("attach_icons_rebuild", "Rebuild from zip…")
+        else:
+            status = t("attach_icons_none", "Not built yet.")
+            btn = t("attach_icons_build", "Build from zip…")
+        self.attachIconsCard.contentLabel.setText(base + "  " + status)
+        self.attachIconsBtn.setText(btn)
+
+    def _onBuildAttachmentIcons(self):
+        """Pick the icon pack zip and build the library synchronously (a few dozen tiny SVGs)."""
+        from core import attachment_icon_builder as _aib
+        from core import attachment_icons as _ai
+        from ..components.notify import notify
+        from ..components.svg_mask import render_svg_mask
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("attach_icons_pick", "Select the attachment icon pack"), "", "Zip archives (*.zip)")
+        if not path:
+            return
+        title = t("attach_icons_title", "Attachment Icons")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = _aib.build_library(path, _ai.library_dir(), render_svg_mask, force=True)
+        except _aib.BuildError as e:
+            notify(self, "error", title, f"{t('attach_icons_failed', 'Could not build the library')}: {e}")
+            return
+        except Exception as e:  # noqa: BLE001 - a missing cv2 or a Qt problem must show, not crash the page
+            notify(self, "error", title, f"{t('attach_icons_failed', 'Could not build the library')}: {type(e).__name__}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._refreshAttachmentIconsText()
+        notify(self, "success", title,
+               t("attach_icons_built", "{items} attachments built ({icons} icons).").format(items=res.items, icons=res.icons))
+
     def retranslateUi(self):
         """刷新翻譯"""
         super().retranslateUi()
+        self.attachGroup.titleLabel.setText(t("attach_icons_group", "Weapon HUD"))
+        self.attachIconsCard.titleLabel.setText(t("attach_icons_title", "Attachment Icons"))
+        self._refreshAttachmentIconsText()
 
         # 群組標題
         self.appSettingsGroup.titleLabel.setText(t("app_settings", "Application"))
