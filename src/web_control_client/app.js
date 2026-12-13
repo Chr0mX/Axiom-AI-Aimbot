@@ -801,7 +801,7 @@
           updateUvcSubVisibility();
         }
         if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
-        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
+        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode" || key === "fov_radius_mode")) updateAnchorFovVisibility();
         if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
         if (tab === "capture" && (key === "hud_udp_enabled" || key === "ocr_udp_enabled")) updateWeaponDetectVisibility();
@@ -866,6 +866,13 @@
     show("inf-afov-radiusmode-card", anchor);
     show("inf-afov-shrinkstart-card", anchor && dist);
     show("inf-afov-expandend-card", anchor && dist);
+    // FOV: Radius for Adaptive / Dynamic (own settings, same curve)
+    var adaptiveLike = mode === "adaptive" || mode === "dynamic";
+    var fdist = val("fov_radius_mode", "fixed") === "distance";
+    show("inf-fov-sec-radius", adaptiveLike);
+    show("inf-fov-radiusmode-card", adaptiveLike);
+    show("inf-fov-shrinkstart-card", adaptiveLike && fdist);
+    show("inf-fov-expandend-card", adaptiveLike && fdist);
     // Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)
     var reuse = shrink || (anchor && dist);
     show("inf-fov-min-size-card", reuse);
@@ -2988,7 +2995,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "50") return;
+    if (cssVer !== "51") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

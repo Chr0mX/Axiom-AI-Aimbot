@@ -128,6 +128,9 @@ _FIELD_MAP = {
     'fov_expand_delay_ms':        'aim.fov_reduce.expand_delay_ms',
     'fov_recovery_duration_ms':   'aim.fov_reduce.recovery_ms',
     'fov_dynamic_safeguards':     'aim.fov_reduce.dynamic_safeguards',
+    'fov_radius_mode':            'aim.fov_reduce.radius.mode',
+    'fov_shrink_start':           'aim.fov_reduce.radius.shrink_start',
+    'fov_expand_end':             'aim.fov_reduce.radius.expand_end',
     'fov_retention_enabled':      'aim.fov_reduce.retention_enabled',
     'fov_retention_pct':          'aim.fov_reduce.retention_pct',
     'max_move_per_frame_px':      'aim.max_move_per_frame_px',
@@ -561,6 +564,12 @@ class Config:
         # Dynamic mode only: (1) cap tightness by boundary proximity like Adaptive does,
         # (2) don't trust speed/direction until the lock has settled. Off = original feel.
         self.fov_dynamic_safeguards: bool = False
+        # FOV: Radius (Adaptive and Dynamic). 'fixed' = the mode's own signals set the radius (the original
+        # behaviour); 'distance' = the radius follows the target's distance from the crosshair, like Anchor's
+        # Distance Adaptive: Min Size up to the start distance, then widening to the full size at the end distance.
+        self.fov_radius_mode: str = 'fixed'
+        self.fov_shrink_start: float = 0.10      # normalised distance up to which the FOV stays at its minimum
+        self.fov_expand_end: float = 0.80        # normalised distance at which the FOV is back at full size
         # Lock retention: a locked target that falls outside the shrunk FOV keeps its identity
         # (tracked, not aimed at) while inside the retention FOV = configured FOV * pct. Needs
         # Sticky Target Lock + Reduce FOV. Off = the lock is dropped as soon as the FOV excludes it.
@@ -1681,6 +1690,12 @@ def _validate_tracking(config: Config) -> None:
     config.fov_min_size_pct = float(max(1.0, min(100.0, _finite(getattr(config, 'fov_min_size_pct', 50.0), 50.0))))
     config.fov_min_size_duration = float(max(0.0, min(30.0, _finite(getattr(config, 'fov_min_size_duration', 1.0), 1.0))))
     config.fov_dynamic_safeguards = bool(getattr(config, 'fov_dynamic_safeguards', False))
+    if getattr(config, 'fov_radius_mode', 'fixed') not in ('fixed', 'distance'):
+        config.fov_radius_mode = 'fixed'
+    config.fov_shrink_start = float(max(0.0, min(2.0, _finite(getattr(config, 'fov_shrink_start', 0.10), 0.10))))
+    config.fov_expand_end = float(max(0.05, min(2.0, _finite(getattr(config, 'fov_expand_end', 0.80), 0.80))))
+    if config.fov_expand_end < config.fov_shrink_start + 0.05:       # the curve needs a span to widen over
+        config.fov_expand_end = min(2.0, config.fov_shrink_start + 0.05)
     config.fov_retention_enabled = bool(getattr(config, 'fov_retention_enabled', False))
     config.fov_retention_pct = float(max(100.0, min(400.0, _finite(getattr(config, 'fov_retention_pct', 100.0), 100.0))))
     config.fov_expand_delay_ms = int(max(0, min(5000, _finite(getattr(config, 'fov_expand_delay_ms', 200), 200))))

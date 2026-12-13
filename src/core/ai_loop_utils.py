@@ -318,7 +318,36 @@ def _fov_tightness(mode: str, config: Config, state: LoopState, now: Optional[fl
     return min(edge_q, clamp01((quality - 0.5) / 0.4))
 
 
-def compute_effective_fov(config: Config, state: LoopState, current_time: float) -> Tuple[int, int]:
+_FOV_DIST_DEADBAND = 0.02     # the normalised distance must move this much before the radius responds (jitter filter)
+
+
+def _distance_target_scale(config: Config, state: LoopState, min_scale: float,
+                           cross_x: Optional[float], cross_y: Optional[float]) -> Optional[float]:
+    """FOV: Radius = Distance Adaptive for Adaptive/Dynamic: ``min_scale`` while the locked target is near the
+    crosshair, widening (smoothstep) to 1.0 between ``fov_shrink_start`` and ``fov_expand_end``. The distance is
+    elliptical and normalised by the *configured* FOV half sizes (never the shrunk ones, so shrinking cannot raise
+    it and re-expand the FOV). ``None`` = not active (Fixed, no crosshair, no lock): the mode's own signals apply."""
+    if str(getattr(config, 'fov_radius_mode', 'fixed')) != 'distance' or cross_x is None or cross_y is None:
+        return None
+    box = getattr(state, 'locked_box', None)
+    if box is None:
+        return None
+    from .anchor_fov import distance_scale
+    hw = max(1.0, float(getattr(config, 'fov_size', 0) or 1) * 0.5)
+    hh = max(1.0, float(getattr(config, 'fov_height', 0) or getattr(config, 'fov_size', 0) or 1) * 0.5)
+    d = math.hypot(((box[0] + box[2]) * 0.5 - cross_x) / hw, ((box[1] + box[3]) * 0.5 - cross_y) / hh)
+    if not math.isfinite(d):
+        return None
+    prev = getattr(state, 'fov_dist', None)
+    if prev is None or abs(d - prev) >= _FOV_DIST_DEADBAND:
+        state.fov_dist = d
+    start = float(getattr(config, 'fov_shrink_start', 0.10))
+    end = float(getattr(config, 'fov_expand_end', 0.80))
+    return distance_scale(state.fov_dist, start, end, min_scale)
+
+
+def compute_effective_fov(config: Config, state: LoopState, current_time: float,
+                          cross_x: Optional[float] = None, cross_y: Optional[float] = None) -> Tuple[int, int]:
     """FOV width/height actually in effect this frame, applying "Reduce FOV
     on Active Target" (fov_reduce_on_target_enabled) on top of the
     configured fov_size/fov_height.
@@ -331,6 +360,10 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float)
       contracts; near the edge or shaky expands).
     * ``dynamic``  — from target speed and direction changes plus smoothed
       confidence, detection consistency and stability.
+
+    With ``fov_radius_mode == 'distance'`` (Adaptive and Dynamic, needs the
+    crosshair position) the target scale instead follows the locked target's
+    distance from the crosshair — see :func:`_distance_target_scale`.
 
     Every mode moves ``state.fov_scale`` toward its target at a rate fixed by
     elapsed time: shrinking takes ``fov_min_size_duration`` s for the full
@@ -350,6 +383,7 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float)
     if not getattr(config, 'fov_reduce_on_target_enabled', False):
         state.fov_reduce_since = 0.0
         state.fov_scale = 1.0
+        state.fov_dist = None
         state.fov_last_t = 0.0
         state.fov_lost_since = 0.0
         return full_size, full_height
@@ -372,13 +406,18 @@ def compute_effective_fov(config: Config, state: LoopState, current_time: float)
             state.fov_reduce_since = current_time
         state.fov_lost_since = 0.0
         mode = str(getattr(config, 'fov_shrink_mode', 'fixed'))
-        if mode in ('adaptive', 'dynamic'):
+        dist_scale = (_distance_target_scale(config, state, min_scale, cross_x, cross_y)
+                      if mode in ('adaptive', 'dynamic') else None)
+        if dist_scale is not None:
+            target = dist_scale
+        elif mode in ('adaptive', 'dynamic'):
             target = 1.0 - span * _fov_tightness(mode, config, state, current_time)
         else:
             target = min_scale
         scale = _slew(scale, target, shrink_s, recovery_s, span, dt)
     else:
         state.fov_reduce_since = 0.0
+        state.fov_dist = None
         if scale < 1.0:
             if state.fov_lost_since == 0.0:
                 state.fov_lost_since = current_time
