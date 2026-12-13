@@ -663,6 +663,18 @@ class CapturePage(BasePage):
         self.ocrResultCard.hBoxLayout.addWidget(self.ocrResultLabel, 1, Qt.AlignmentFlag.AlignRight)
         self.ocrResultCard.hBoxLayout.addSpacing(16)
 
+        # Smart Detected: only the held weapon + optic from the OCR1 weapon state (v1_ocr only).
+        self.smartDetectedLabel = BodyLabel("\u2014")
+        self.smartDetectedLabel.setWordWrap(True)
+        self.smartDetectedCard = SettingCard(
+            FluentIcon.ACCEPT,
+            t("smart_detected_title", "Smart Detected"),
+            t("smart_detected_desc", "Held weapon and optic, matched against your weapon profiles"),
+            self.ocrGroup
+        )
+        self.smartDetectedCard.hBoxLayout.addWidget(self.smartDetectedLabel, 1, Qt.AlignmentFlag.AlignRight)
+        self.smartDetectedCard.hBoxLayout.addSpacing(16)
+
         # Categorized weapon/fire-mode/attachment status — only shown for
         # second_inference_mode == 'v2_onnx' (see _refreshOcrDisplay); hidden
         # otherwise, with ocrResultCard's plain text line shown in its place.
@@ -753,6 +765,7 @@ class CapturePage(BasePage):
         self.ocrGroup.addSettingCard(self.ocrFpsCard)
         self.ocrGroup.addSettingCard(self.ocrScanCard)
         self.ocrGroup.addSettingCard(self.ocrResultCard)
+        self.ocrGroup.addSettingCard(self.smartDetectedCard)
         self.addContent(self.ocrGroup)
         self.addContent(self.weaponStatusWidget)
         self.addContent(self.ocrRoiFrame)
@@ -1624,9 +1637,14 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             return
 
         self.weaponStatusWidget.setVisible(False)
+        self.smartDetectedCard.setVisible(mode == 'v1_ocr')
         if mode != 'v1_ocr':
             return                                  # off: the whole group is hidden by _updateWeaponDetectVisibility()
         self.ocrResultCard.setVisible(True)
+        from core.weapon_state import format_smart_detected
+        self.smartDetectedLabel.setText(format_smart_detected(
+            getattr(self._config, 'weapon_state', None),
+            t("smart_weapon", "Weapon"), t("smart_optic", "Optic"), t("smart_carried", "Carried")))
         from core.ocr_inference import get_ocr_results
         lines = get_ocr_results()
         if lines:
@@ -1751,3 +1769,6 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.ocrScanCard.contentLabel.setText("Run OCR on the fixed region once and update the preview below")
         self.ocrScanBtn.setText("Scan ROI")
         self.ocrResultCard.titleLabel.setText(t("ocr_result_title", "Detected"))
+        self.smartDetectedCard.titleLabel.setText(t("smart_detected_title", "Smart Detected"))
+        self.smartDetectedCard.contentLabel.setText(
+            t("smart_detected_desc", "Held weapon and optic, matched against your weapon profiles"))

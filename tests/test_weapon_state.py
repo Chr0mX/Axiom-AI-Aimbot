@@ -1,7 +1,14 @@
 """core.weapon_state: OCR1 text -> confirmed weapon state (pure Python)."""
 
 from core import weapon_state as ws
-from core.weapon_state import WeaponStateTracker, classify_token, match_weapon, parse_ocr_lines, read_line
+from core.weapon_state import (
+    WeaponStateTracker,
+    classify_token,
+    match_weapon,
+    parse_ocr_lines,
+    read_line,
+    status_from_state,
+)
 
 
 class TestParse:
@@ -17,9 +24,9 @@ class TestParse:
 
 class TestMatch:
     def test_exact_and_prefix(self):
-        assert match_weapon("R-301") == "R301"
-        assert match_weapon("ALTERNATOR") == "Alternator"
-        assert match_weapon("p2020") == "p2020" or match_weapon("P2020") == "P2020"
+        assert match_weapon("R-301") == "R-301 Carbine"
+        assert match_weapon("ALTERNATOR") == "Alternator SMG"
+        assert match_weapon("P2020") == "P2020"
 
     def test_ambiguous_or_short_text_is_none(self):
         assert match_weapon("Moz") is None          # < 4 chars
@@ -35,8 +42,8 @@ class TestMatch:
         assert classify_token("2x HCOG Bruiser") == ("optic", "2x HCOG Bruiser")
 
     def test_read_line_ignores_token_order(self):
-        assert read_line(["ALTERNATOR", "2"])[:2] == ("2", "Alternator")
-        assert read_line(["2", "ALTERNATOR"])[:2] == ("2", "Alternator")
+        assert read_line(["ALTERNATOR", "2"])[:2] == ("2", "Alternator SMG")
+        assert read_line(["2", "ALTERNATOR"])[:2] == ("2", "Alternator SMG")
 
 
 LINES_A = ["Weapon 1: 2 , ALTERNATOR"]
@@ -49,14 +56,14 @@ class TestTracker:
         assert t.update(LINES_A, 0.0) is False
         assert t.snapshot()["weapons"] == {}
         assert t.update(LINES_A, 0.5) is True
-        assert t.snapshot()["weapons"] == {"2": "Alternator"}
-        assert t.snapshot()["active"] == "Alternator"
+        assert t.snapshot()["weapons"] == {"2": "Alternator SMG"}
+        assert t.snapshot()["active"] == "Alternator SMG"
 
     def test_single_misread_does_not_switch(self):
         t = WeaponStateTracker()
         t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
         assert t.update(LINES_B, 1.0) is False
-        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+        assert t.snapshot()["weapons"] == {"2": "Alternator SMG"}
         t.update(LINES_A, 1.5)
         assert t.update(LINES_B, 2.0) is False        # pending count restarted by the good read
 
@@ -71,7 +78,7 @@ class TestTracker:
         t = WeaponStateTracker()
         t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
         t.update([], 1.0)                                     # empty OCR: no invention, no clear yet
-        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+        assert t.snapshot()["weapons"] == {"2": "Alternator SMG"}
         t.tick(5.0)
         assert t.snapshot()["weapons"] == {}
 
@@ -80,14 +87,14 @@ class TestTracker:
         t.update(LINES_A, 0.0), t.update(LINES_A, 0.5)
         for i in range(1, 40):                                # same crop for 20 s: still the same weapon
             t.tick(0.5 + i * 0.5, unchanged=True)
-        assert t.snapshot()["weapons"] == {"2": "Alternator"}
+        assert t.snapshot()["weapons"] == {"2": "Alternator SMG"}
 
     def test_two_slots_have_no_active_weapon(self):
         t = WeaponStateTracker()
         both = ["Weapon 1: 2 , ALTERNATOR", "Weapon 2: 3 , WINGMAN"]
         t.update(both, 0.0), t.update(both, 0.5)
         snap = t.snapshot()
-        assert snap["weapons"] == {"2": "Alternator", "3": "Wingman"}
+        assert snap["weapons"] == {"2": "Alternator SMG", "3": "Wingman"}
         assert snap["active"] is None                          # text alone cannot say which is in hand
 
     def test_reset_and_version(self):
@@ -100,3 +107,45 @@ class TestTracker:
 
     def test_module_constants_sane(self):
         assert ws.CONFIRM_READINGS >= 1 and ws.CLEAR_AFTER_S > 0
+
+
+class TestHeldWeapon:
+    TWO = ["Weapon 1: 2 , ALTERNATOR", "Weapon 2: 3 , WINGMAN"]
+
+    def _t(self, hls_seq):
+        t = WeaponStateTracker()
+        for i, hls in enumerate(hls_seq):
+            t.update(self.TWO, i * 0.5, hls)
+        return t.snapshot()
+
+    def test_highlighted_slot_is_held(self):
+        snap = self._t([[0.9, 0.4]] * 3)
+        assert snap["held_slot"] == "2" and snap["held_by"] == "highlight"
+        assert snap["active"] == "Alternator SMG"
+
+    def test_other_slot_highlighted(self):
+        snap = self._t([[0.4, 0.9]] * 3)
+        assert snap["active"] == "Wingman"
+
+    def test_close_highlights_stay_unknown(self):
+        snap = self._t([[0.62, 0.60]] * 3)
+        assert snap["held_slot"] is None and snap["active"] is None
+
+    def test_no_highlight_data_stays_unknown_with_two_weapons(self):
+        assert self._t([None] * 3)["active"] is None
+
+    def test_single_readable_weapon_is_held_by_single(self):
+        t = WeaponStateTracker()
+        t.update(["Weapon 1: 2 , ALTERNATOR"], 0.0), t.update(["Weapon 1: 2 , ALTERNATOR"], 0.5)
+        snap = t.snapshot()
+        assert (snap["held_slot"], snap["held_by"]) == ("2", "single")
+
+    def test_status_uses_held_weapon(self):
+        assert status_from_state(self._t([[0.9, 0.4]] * 3))["weapon"]["value"] == "Alternator SMG"
+
+
+def test_format_smart_detected():
+    from core.weapon_state import format_smart_detected as f
+    assert f(None) == "—"
+    assert f({"active": "Wingman", "optic": "1x Holo", "weapons": {"2": "Wingman"}}) == "Weapon: Wingman   Optic: 1x Holo"
+    assert f({"active": None, "weapons": {"2": "A", "3": "B"}}) == "Carried: A, B"

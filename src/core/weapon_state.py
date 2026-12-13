@@ -23,12 +23,15 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from . import weapon_match
 from .hud_categories import _WEAPON_NAMES, classify_hud_name
 from .weapon_context import normalise
 
 CONFIRM_READINGS = 2        # identical readings in a row before a slot changes
 CLEAR_AFTER_S = 3.0         # a slot that is not read for this long is cleared
 _MIN_PREFIX = 4             # shortest OCR text allowed to match by prefix
+HELD_MARGIN = 0.12          # a slot's highlight must lead every other readable slot by this much
+HELD_SMOOTH = 0.5           # EMA weight of the newest highlight reading
 _LINE_RE = re.compile(r"^\s*Weapon\s+\d+\s*:\s*(.*)$", re.IGNORECASE)
 
 
@@ -61,6 +64,14 @@ def match_weapon(text: str, index: dict[str, str] | None = None) -> str | None:
     is ambiguous and returns None.
     """
     idx = index if index is not None else _INDEX
+    if index is None:
+        # Fuzzy matcher over user/weapon_profiles.json (OCR confusions, cut-off names); it never guesses.
+        try:
+            smart = weapon_match.match_weapon_text(text)
+        except Exception:
+            smart = None
+        if smart is not None:
+            return smart
     key = normalise(text)
     if not key:
         return None
@@ -79,6 +90,12 @@ def classify_token(text: str):
     weapon = match_weapon(text)
     if weapon is not None:
         return "weapon", weapon
+    try:
+        optic = weapon_match.match_optic_text(text)
+    except Exception:
+        optic = None
+    if optic is not None:
+        return "optic", optic
     category, _rarity, value = classify_hud_name(text.strip())
     if category == "optic":
         return "optic", value
@@ -110,6 +127,7 @@ class _Slot:
     pending_n: int = 0
     last_read_t: float = 0.0
     present: bool = False       # was read in the latest reading
+    hl: float | None = None     # smoothed highlight (0-1) of this slot's name text, None = unknown
 
 
 @dataclass
@@ -145,20 +163,36 @@ class WeaponStateTracker:
             changed = True
         return changed
 
-    def update(self, lines, now: float | None = None) -> bool:
-        """Feed one OCR result (the list of lines). Returns True if the visible state changed."""
+    def update(self, lines, now: float | None = None, highlights=None) -> bool:
+        """Feed one OCR result (the list of lines). Returns True if the visible state changed.
+
+        ``highlights`` (optional) is one 0-1 brightness value per OCR line (``None`` = unknown): the
+        in-hand weapon's row is drawn highlighted in the HUD, which is how the held slot is told apart.
+        """
         t = time.monotonic() if now is None else now
         seen_slots: dict[str, str | None] = {}
+        seen_hl: dict[str, float] = {}
         optic = None
+        hls = list(highlights) if highlights else []
         for i, toks in enumerate(parse_ocr_lines(lines), start=1):
             slot, weapon, opt = read_line(toks)
             key = slot or f"#{i}"
             if weapon is not None or key not in seen_slots:
                 seen_slots[key] = weapon
+                h = hls[i - 1] if i - 1 < len(hls) else None
+                if isinstance(h, (int, float)) and h == h:
+                    seen_hl[key] = float(h)
             optic = optic or opt
         changed = False
         for key in set(self.slots) | set(seen_slots):
-            changed |= self._feed(self.slots.setdefault(key, _Slot()), seen_slots.get(key), t)
+            slot_obj = self.slots.setdefault(key, _Slot())
+            h = seen_hl.get(key)
+            if h is None:
+                slot_obj.hl = None
+            else:
+                slot_obj.hl = h if slot_obj.hl is None else (
+                    HELD_SMOOTH * h + (1 - HELD_SMOOTH) * slot_obj.hl)
+            changed |= self._feed(slot_obj, seen_slots.get(key), t)
         changed |= self._feed(self._optic, optic, t)
         if changed:
             self.version += 1
@@ -191,9 +225,25 @@ class WeaponStateTracker:
     def snapshot(self) -> dict:
         """Plain-dict view: ``weapons`` (slot -> name), ``active``, ``optic``, ``version``."""
         weapons = {k: s.confirmed for k, s in sorted(self.slots.items()) if s.confirmed}
-        active = next(iter(weapons.values())) if len(weapons) == 1 else None
+        held_slot, held_by = self._held(weapons)
+        if held_slot is not None:
+            active = weapons[held_slot]
+        else:
+            active = next(iter(weapons.values())) if len(weapons) == 1 else None
         return {"weapons": weapons, "active": active, "optic": self._optic.confirmed,
-                "version": self.version}
+                "held_slot": held_slot, "held_by": held_by, "version": self.version}
+
+    def _held(self, weapons: dict[str, str]) -> tuple[str | None, str | None]:
+        """The in-hand slot: the highlighted one, else the only readable one, else unknown."""
+        if len(weapons) == 1:
+            return next(iter(weapons)), "single"
+        scored = [(self.slots[k].hl, k) for k in weapons
+                  if self.slots[k].present and self.slots[k].hl is not None]
+        if len(scored) == len(weapons) and len(scored) >= 2:
+            scored.sort(reverse=True)
+            if scored[0][0] - scored[1][0] >= HELD_MARGIN:
+                return scored[0][1], "highlight"
+        return None, None
 
 
 def status_from_state(state: dict | None) -> dict:
@@ -207,3 +257,21 @@ def status_from_state(state: dict | None) -> dict:
     if st.get("optic"):
         out["optic"] = {"value": st["optic"], "rarity": None, "score": None}
     return out
+
+
+def format_smart_detected(state: dict | None, weapon_label: str = "Weapon", optic_label: str = "Optic",
+                          carried_label: str = "Carried", empty: str = "\u2014") -> str:
+    """One-line text for the Smart Detected card: only the held weapon and its optic.
+
+    With several weapons readable but none known to be in hand it lists what is carried instead of guessing.
+    """
+    st = state or {}
+    if st.get("active"):
+        text = f"{weapon_label}: {st['active']}"
+        if st.get("optic"):
+            text += f"   {optic_label}: {st['optic']}"
+        return text
+    carried = [w for w in (st.get("weapons") or {}).values() if w]
+    if carried:
+        return f"{carried_label}: " + ", ".join(carried)
+    return empty

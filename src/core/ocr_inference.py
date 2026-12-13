@@ -283,20 +283,42 @@ def _get_udp_ocr_frame() -> np.ndarray | None:
     return cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
 
 
-def _extract_texts(result) -> list[str]:
-    """Extract raw text tokens from a PaddleOCR result (new or old API)."""
-    tokens: list[str] = []
+def _box_xyxy(box):
+    """Any PaddleOCR box shape (xyxy, 4-point polygon) -> ``(x1, y1, x2, y2)`` or None."""
+    try:
+        pts = np.asarray(box, dtype=float)
+        if pts.ndim == 1 and pts.size == 4:
+            return float(pts[0]), float(pts[1]), float(pts[2]), float(pts[3])
+        if pts.ndim == 2 and pts.shape[1] == 2 and pts.shape[0] >= 3:
+            return (float(pts[:, 0].min()), float(pts[:, 1].min()),
+                    float(pts[:, 0].max()), float(pts[:, 1].max()))
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _extract_items(result) -> list[tuple[str, tuple | None]]:
+    """``(clean text, xyxy box or None)`` per recognised token from a PaddleOCR result (new or old API)."""
+    items: list[tuple[str, tuple | None]] = []
     if not result:
-        return tokens
+        return items
     for page in result:
         if isinstance(page, dict):
             rec_texts = page.get("rec_texts") or page.get("rec_text") or []
             if isinstance(rec_texts, str):
                 rec_texts = [rec_texts]
-            for text in (rec_texts or []):
+            boxes = page.get("rec_boxes")
+            if boxes is None or len(boxes) != len(rec_texts or []):
+                boxes = page.get("rec_polys")
+            if boxes is None or len(boxes) != len(rec_texts or []):
+                boxes = page.get("dt_polys")
+            for i, text in enumerate(rec_texts or []):
                 clean = _EN_FILTER.sub("", str(text)).strip()
                 if clean:
-                    tokens.append(clean)
+                    box = None
+                    if boxes is not None and len(boxes) == len(rec_texts):
+                        box = _box_xyxy(boxes[i])
+                    items.append((clean, box))
         elif isinstance(page, list):
             for item in page:
                 if isinstance(item, (list, tuple)) and len(item) >= 2:
@@ -304,8 +326,46 @@ def _extract_texts(result) -> list[str]:
                     text = rec[0] if isinstance(rec, (list, tuple)) else str(rec)
                     clean = _EN_FILTER.sub("", str(text)).strip()
                     if clean:
-                        tokens.append(clean)
-    return tokens
+                        items.append((clean, _box_xyxy(item[0])))
+    return items
+
+
+def _extract_texts(result) -> list[str]:
+    """Extract raw text tokens from a PaddleOCR result (new or old API)."""
+    return [t for t, _b in _extract_items(result)]
+
+
+def _highlight_score(img, box) -> float | None:
+    """Brightness (0-1) of the text inside ``box``: mean of the brightest fifth of its pixels.
+
+    The in-hand weapon's row is drawn brighter/whiter than the others, so this separates them.
+    ``None`` when the box is missing or outside the image.
+    """
+    if box is None or img is None:
+        return None
+    h, w = img.shape[:2]
+    x1, y1 = max(0, int(box[0])), max(0, int(box[1]))
+    x2, y2 = min(w, int(np.ceil(box[2]))), min(h, int(np.ceil(box[3])))
+    if x2 - x1 < 2 or y2 - y1 < 2:
+        return None
+    crop = img[y1:y2, x1:x2]
+    gray = crop.astype(np.float32).mean(axis=2) if crop.ndim == 3 else crop.astype(np.float32)
+    flat = np.sort(gray.ravel())
+    top = flat[int(len(flat) * 0.8):]
+    return float(top.mean() / 255.0) if top.size else None
+
+
+def _line_highlights(result, img) -> list[float | None]:
+    """One highlight value per line ``_parse_ocr_result`` produces (the weapon-name token's box)."""
+    items = _extract_items(result)
+    out: list[float | None] = []
+    i = 0
+    while i < len(items):
+        group = items[i:i + 2]
+        name = next((it for it in group if not it[0].isdigit()), group[0])
+        out.append(_highlight_score(img, name[1]))
+        i += 2
+    return out
 
 
 def _parse_ocr_result(result) -> list[str]:
@@ -336,14 +396,15 @@ def _parse_ocr_result(result) -> list[str]:
     return lines
 
 
-def _publish_lines(result_q, lines: list[str]) -> None:
-    """Put ``lines`` on the result queue, dropping the oldest entry if it is full."""
+def _publish_lines(result_q, lines: list[str], highlights=None) -> None:
+    """Put ``lines`` (or ``(lines, highlights)``) on the result queue, dropping the oldest entry if full."""
+    payload = (lines, highlights) if highlights is not None else lines
     try:
-        result_q.put_nowait(lines)
+        result_q.put_nowait(payload)
     except queue.Full:
         try:
             result_q.get_nowait()
-            result_q.put_nowait(lines)
+            result_q.put_nowait(payload)
         except Exception:
             pass
 
@@ -470,7 +531,11 @@ def _child_main(frame_q, result_q, proc_stop) -> None:
                     print(f"[OCR child] first result: {repr(result)[:300]}")
                 logged_raw = True
 
-            _publish_lines(result_q, _parse_ocr_result(result))
+            try:
+                hls = _line_highlights(result, roi)
+            except Exception:
+                hls = None            # highlight is optional; never lose the text because of it
+            _publish_lines(result_q, _parse_ocr_result(result), hls)
         except Exception as exc:
             print(f"[OCR child] frame error: {exc}")
 
@@ -486,8 +551,16 @@ def _drain(q) -> None:
         pass
 
 
+_last_highlights: list | None = None
+
+
 def _collect_results() -> list[str] | None:
-    """Pull the newest result list from the child and publish it; None if nothing new arrived."""
+    """Pull the newest result list from the child and publish it; None if nothing new arrived.
+
+    The child sends either ``lines`` or ``(lines, highlights)``; the highlights are kept in
+    ``_last_highlights`` for the weapon-state step.
+    """
+    global _last_highlights
     latest = None
     try:
         while True:
@@ -496,6 +569,10 @@ def _collect_results() -> list[str] | None:
         pass
     except Exception:
         return None
+    if isinstance(latest, tuple) and len(latest) == 2:
+        latest, _last_highlights = latest
+    elif latest is not None:
+        _last_highlights = None
     if latest is not None:
         with _results_lock:
             _ocr_results[:] = latest
@@ -519,7 +596,7 @@ def _step_weapon_state(config, lines: list[str] | None, unchanged: bool) -> None
     with _weapon_lock:
         before = _weapon_tracker.version
         if lines is not None:
-            _weapon_tracker.update(lines, now)
+            _weapon_tracker.update(lines, now, _last_highlights)
         _weapon_tracker.tick(now, unchanged=unchanged)
         changed = _weapon_tracker.version != before
         snap = _weapon_tracker.snapshot() if changed else None

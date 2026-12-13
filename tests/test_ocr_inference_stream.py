@@ -79,3 +79,28 @@ def test_weapon_state_published_to_config():
     assert c.weapon_state["weapons"] == {"2": "Wingman"}
     assert o.get_weapon_state()["active"] == "Wingman"
     o._weapon_tracker.reset()
+
+
+def test_highlight_score_and_line_alignment():
+    import numpy as np
+    from core import ocr_inference as o
+    img = np.zeros((40, 100, 3), np.uint8)
+    img[0:10, 0:50] = 230          # bright row (held)
+    img[20:30, 0:50] = 90          # dim row
+    result = [{"rec_texts": ["2", "ALTERNATOR", "3", "WINGMAN"],
+               "rec_boxes": [[0, 0, 10, 10], [10, 0, 50, 10], [0, 20, 10, 30], [10, 20, 50, 30]]}]
+    hl = o._line_highlights(result, img)
+    assert len(hl) == 2 and hl[0] > hl[1] + 0.3
+    assert o._highlight_score(img, None) is None
+    assert o._highlight_score(img, (500, 500, 600, 600)) is None
+
+
+def test_collect_results_accepts_plain_and_tuple(monkeypatch):
+    import queue as q
+    from core import ocr_inference as o
+    rq = q.Queue()
+    monkeypatch.setattr(o, "_result_q", rq)
+    rq.put((["Weapon 1: 2 , X"], [0.8]))
+    assert o._collect_results() == ["Weapon 1: 2 , X"] and o._last_highlights == [0.8]
+    rq.put(["Weapon 1: 3 , Y"])
+    assert o._collect_results() == ["Weapon 1: 3 , Y"] and o._last_highlights is None
