@@ -421,7 +421,8 @@ def _build_meta(result, img, template=None) -> dict:
             if val is not None:
                 cue[key] = val
         entries.append({"text": r["text"], "slot": r["slot"], "x": (r["box"][0] + r["box"][2]) / 2, "cues": cue})
-    return {"cues": _line_cues(result, img, template), "row": entries}
+    from . import attachment_slots
+    return {"cues": _line_cues(result, img, template), "row": entries, "attach": attachment_slots.read_slots(img)}
 
 
 def _line_highlights(result, img) -> list[float | None]:
@@ -669,7 +670,8 @@ def _step_weapon_state(config, lines: list[str] | None, unchanged: bool) -> None
         if lines is not None:
             meta = _last_highlights
             cues, row = (meta.get("cues"), meta.get("row")) if isinstance(meta, dict) else (meta, None)
-            _weapon_tracker.update(lines, now, cues, row)
+            attach = meta.get("attach") if isinstance(meta, dict) else None
+            _weapon_tracker.update(lines, now, cues, row, attach)
         _weapon_tracker.tick(now, unchanged=unchanged)
         changed = _weapon_tracker.version != before
         snap = _weapon_tracker.snapshot() if changed else None

@@ -1644,7 +1644,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         from core.weapon_state import format_smart_detected
         self.smartDetectedLabel.setText(format_smart_detected(
             getattr(self._config, 'weapon_state', None),
-            t("smart_weapon", "Weapon"), t("smart_optic", "Optic"), t("smart_carried", "Carried")))
+            t("smart_weapon", "Weapon"), t("smart_optic", "Optic"), t("smart_carried", "Carried"),
+            attachments_label=t("smart_attachments", "Attachments")))
         self._fitValueLabel(self.smartDetectedLabel, self.smartDetectedCard)
         from core.ocr_inference import get_ocr_results
         lines = get_ocr_results()

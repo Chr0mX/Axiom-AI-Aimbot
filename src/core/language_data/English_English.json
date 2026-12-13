@@ -453,6 +453,7 @@
   "smart_detected_desc": "Held weapon and optic, matched against your weapon profiles",
   "smart_weapon": "Weapon",
   "smart_optic": "Optic",
+  "smart_attachments": "Attachments",
   "smart_carried": "Carried",
   "performance_settings": "Performance",
   "pid_time_normalize": "Frame-Rate Independent PID",

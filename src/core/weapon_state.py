@@ -146,6 +146,7 @@ class WeaponStateTracker:
     row_mode: bool = False                          # last reading came with the positional name row
     last_held: str | None = None                    # last confidently identified held slot
     _optic: _Slot = field(default_factory=_Slot)
+    _att: list = field(default_factory=lambda: [_Slot() for _ in range(4)])   # the four attachment boxes
 
     def _feed(self, slot: _Slot, value: str | None, now: float) -> bool:
         """Apply one reading to one slot; True if its confirmed value changed."""
@@ -170,7 +171,7 @@ class WeaponStateTracker:
             changed = True
         return changed
 
-    def update(self, lines, now: float | None = None, highlights=None, row=None) -> bool:
+    def update(self, lines, now: float | None = None, highlights=None, row=None, attach=None) -> bool:
         """Feed one OCR result (the list of lines). Returns True if the visible state changed.
 
         ``highlights`` (optional) is one 0-1 brightness value per OCR line (``None`` = unknown): the
@@ -218,6 +219,9 @@ class WeaponStateTracker:
             slot_obj.hl = slot_obj.cues.get("text")
             changed |= self._feed(slot_obj, seen_slots.get(key), t)
         changed |= self._feed(self._optic, optic, t)
+        for i, box in enumerate(self._att):
+            s_i = attach[i] if attach and i < len(attach) else None
+            changed |= self._feed(box, None if s_i is None else f"{s_i['state']}:{s_i.get('rarity') or ''}", t)
         weapons_now = {k: sl.confirmed for k, sl in self.slots.items() if sl.confirmed}
         confident, _how = self._held(weapons_now)
         if confident is not None:
@@ -232,7 +236,7 @@ class WeaponStateTracker:
         reading is cleared once it has been missing for ``clear_after_s``."""
         t = time.monotonic() if now is None else now
         changed = False
-        for slot in [*self.slots.values(), self._optic]:
+        for slot in [*self.slots.values(), self._optic, *self._att]:
             if slot.present:
                 if unchanged:
                     slot.last_read_t = t
@@ -245,10 +249,11 @@ class WeaponStateTracker:
 
     def reset(self) -> None:
         """Forget everything (OCR switched off, model changed)."""
-        if any(s.confirmed for s in self.slots.values()) or self._optic.confirmed:
+        if any(s.confirmed for s in self.slots.values()) or self._optic.confirmed or any(b.confirmed for b in self._att):
             self.version += 1
         self.slots.clear()
         self._optic = _Slot()
+        self._att = [_Slot() for _ in range(4)]
 
     def snapshot(self) -> dict:
         """Plain-dict view: ``weapons`` (slot -> name), ``active``, ``display``, ``optic``, ``version``.
@@ -269,7 +274,19 @@ class WeaponStateTracker:
             active = next(iter(weapons.values())) if len(weapons) == 1 else None
             display = active
         return {"weapons": weapons, "active": active, "display": display, "optic": self._optic.confirmed,
+                "attachments": self._attachments(),
                 "held_slot": held_slot_key, "held_by": held_by, "version": self.version}
+
+    def _attachments(self) -> list | None:
+        """The four boxes (``{"state", "rarity"}`` or None = unknown), or None when none was ever confirmed."""
+        out = []
+        for b in self._att:
+            if not b.confirmed:
+                out.append(None)
+                continue
+            state, _, rarity = b.confirmed.partition(":")
+            out.append({"state": state, "rarity": rarity or None})
+        return out if any(out) else None
 
     def _guess(self, weapons: dict[str, str]) -> tuple[str | None, str | None]:
         """Best single guess when the held weapon is unknown: the last identified one if still carried,
@@ -327,8 +344,17 @@ def status_from_state(state: dict | None) -> dict:
     return out
 
 
+def format_attachments(slots) -> str:
+    """``Mag epic, Stock common`` (equipped boxes only); empty when nothing is equipped or unknown."""
+    from .attachment_slots import LABELS
+    parts = [f"{lab} {sl['rarity'] or 'equipped'}" for lab, sl in zip(LABELS, slots or [])
+             if sl and sl.get("state") == "equipped"]
+    return ", ".join(parts)
+
+
 def format_smart_detected(state: dict | None, weapon_label: str = "Weapon", optic_label: str = "Optic",
-                          carried_label: str = "Carried", empty: str = "\u2014") -> str:
+                          carried_label: str = "Carried", empty: str = "\u2014",
+                          attachments_label: str = "Attachments") -> str:
     """One-line text for the Smart Detected card: only the held weapon and its optic.
 
     With several weapons readable but none known to be in hand it lists what is carried instead of guessing.
@@ -339,5 +365,8 @@ def format_smart_detected(state: dict | None, weapon_label: str = "Weapon", opti
         text = f"{weapon_label}: {shown}"
         if st.get("optic"):
             text += f"   {optic_label}: {st['optic']}"
+        att = format_attachments(st.get("attachments"))
+        if att:
+            text += f"\n{attachments_label}: {att}"
         return text
     return empty
