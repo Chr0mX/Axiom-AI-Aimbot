@@ -1195,7 +1195,7 @@ def ai_logic_loop(
                     clear_anchor_fov(config, state)
                     _fov_cx, _fov_cy = crosshair_x, crosshair_y
                     _effective_fov_size, _effective_fov_height = compute_effective_fov(
-                        config, state, current_time)
+                        config, state, current_time, crosshair_x, crosshair_y)
                 # Published every frame (not just while shrunk) so the in-game
                 # overlay, the UVC/NDI/UDP preview's baked-in overlay, and the
                 # Web ESP overlay all draw/reason about the FOV actually in

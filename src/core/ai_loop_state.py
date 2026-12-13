@@ -53,6 +53,7 @@ class LoopState:
     fov_scale: float = 1.0
     fov_last_t: float = 0.0
     fov_lost_since: float = 0.0
+    fov_dist: Optional[float] = None   # FOV: Radius = Distance Adaptive — jitter-filtered crosshair distance (None = no lock)
     retained_last_t: float = 0.0  # last time that stretch was evaluated (stale-gap detection)
     retained_since: float = 0.0   # start of the current track-only (outside control FOV) stretch; 0 = not retained
 

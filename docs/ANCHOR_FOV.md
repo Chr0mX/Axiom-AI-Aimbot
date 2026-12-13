@@ -191,3 +191,7 @@ Dynamic and Off keep the FOV centred on the crosshair.
 Simulation (anchor mode, detection source, Follow Speed 12, 30/60/144 FPS): lag on a 200 px/s target 25-30 px → 1-3 px,
 RMS error on a reversal 31-36 px → 8-10 px, on a 0.7 Hz sweep 43-51 px → 10-14 px, jitter of a still target with 1.5 px
 detector noise unchanged (within 3 %), no overshoot after a stop. Numbers are from the test harness, not a real game.
+
+## Distance Adaptive radius for Adaptive and Dynamic
+
+Adaptive and Dynamic have their own **FOV: Radius** group (`fov_radius_mode`, `fov_shrink_start`, `fov_expand_end`) using the same `distance_scale()` smoothstep as Anchor's Distance Adaptive. The settings are separate from Anchor's `afov_*` ones. *Fixed* (default) keeps each mode's own signals, so nothing changes until *Distance Adaptive* is chosen. The distance is measured from the crosshair to the locked target in `compute_effective_fov()`; the FOV centre stays on the crosshair in these modes.
