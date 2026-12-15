@@ -56,14 +56,28 @@ An entry that does not validate is skipped with a log line; it never breaks the 
 
 ## Publishing
 
+One command, from the Axiom folder on a machine that has the models (Windows: `winget install GitHub.cli`, then
+`gh auth login` once, with an account that can write to the models repository):
+
 ```
-python tools/make_model_manifest.py Model Model_Hud --out manifest.json --stage release_assets
-gh release upload models release_assets/* manifest.json --repo Chr0mX/axiom-models --clobber
+python tools/publish_models.py --dry-run     # show the plan, change nothing
+python tools/publish_models.py               # publish
 ```
 
-(Create the release once: `gh release create models --repo Chr0mX/axiom-models --title "Models" --notes "Axiom model catalogue"`.)
+It builds the manifest, creates a first commit (a README) if the repository is still empty (a release needs a
+commit to tag), creates the `models` release if it is missing, uploads only the assets that are missing or
+differ (so it is safe to run again after an interruption), uploads `manifest.json` **last** (the app never sees
+a manifest that lists files that are not there yet), and then checks every asset's size and SHA-256 and that the
+app's own parser accepts the public manifest. Exit status 0 = published and verified, 1 = could not start,
+2 = uploaded but verification failed. Files with identical content under two names are listed once (the shortest
+name wins).
 
-The tool reads input size, precision and class count with the `onnx` package when it is installed, guesses the
+**Without the GitHub CLI:** run `python tools/make_model_manifest.py Model Model_Hud --stage release_assets`,
+create a release tagged `models` on the repository's page (Releases, Draft a new release), drag the contents of
+`release_assets/` and `manifest.json` into it (about 44 files, well under GitHub's limit of 1000 per release),
+and publish it. A draft release is not downloadable, so it must be published.
+
+`make_model_manifest.py` reads input size, precision and class count with the `onnx` package when it is installed, guesses the
 game from the file name, refuses unsafe names and colliding asset names, and checks its own output with the same
 parser the app uses.
 

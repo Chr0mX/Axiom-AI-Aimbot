@@ -10,8 +10,11 @@ and left out otherwise. The game is guessed from the file name; edit the JSON to
 ``--stage DIR`` copies every file into DIR under its release-asset name, so DIR plus the manifest is
 exactly what to upload to the ``models`` release (see docs/MODEL_CATALOG.md).
 
+Files with identical content under different names are listed once (the shortest name wins) and the
+skipped name is reported, so the same weights are not uploaded twice.
+
 The app validates the manifest with the same code this tool uses (core/model_catalog.py), so anything
-written here parses on the other side.
+written here parses on the other side. To publish, use tools/publish_models.py.
 """
 from __future__ import annotations
 
@@ -81,6 +84,31 @@ def read_model_facts(path: str) -> dict:
     return facts
 
 
+def stage_file(src: str, dst: str) -> None:
+    """Put ``src`` at ``dst`` without copying when possible (a hard link; same volume), else copy."""
+    if os.path.exists(dst):
+        os.remove(dst)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+def drop_duplicates(entries: list[dict]) -> tuple[list[dict], list[str]]:
+    """Keep one entry per (kind, sha256): the shortest file name, ties broken alphabetically."""
+    groups: dict = {}
+    for entry in entries:
+        groups.setdefault((entry["kind"], entry["sha256"]), []).append(entry)
+    keep_ids, warnings = set(), []
+    for group in groups.values():
+        winner = min(group, key=lambda e: (len(e["file"]), e["file"]))
+        keep_ids.add(id(winner))
+        for other in group:
+            if other is not winner:
+                warnings.append(f"{other['_path']}: identical to {winner['file']}, skipped (listed once)")
+    return [e for e in entries if id(e) in keep_ids], warnings
+
+
 def build_entries(folders: list[str], kind: str | None = None) -> tuple[list[dict], list[str]]:
     """(manifest entries, warnings). Unsafe file names and asset-name collisions are reported, not written."""
     entries: list[dict] = []
@@ -116,7 +144,8 @@ def build_entries(folders: list[str], kind: str | None = None) -> tuple[list[dic
             entry.update(read_model_facts(path))
             entry["_path"] = path          # stripped before writing; used by --stage
             entries.append(entry)
-    return entries, warnings
+    entries, duplicate_warnings = drop_duplicates(entries)
+    return entries, warnings + duplicate_warnings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -150,15 +179,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.stage:
         os.makedirs(args.stage, exist_ok=True)
         for entry in entries:
-            shutil.copyfile(paths[entry["file"] + "|" + entry["kind"]], os.path.join(args.stage, entry["asset"]))
+            stage_file(paths[entry["file"] + "|" + entry["kind"]], os.path.join(args.stage, entry["asset"]))
 
     total = sum(e["size"] for e in entries)
     print(f"{len(entries)} models, {total / 1048576:.1f} MB -> {args.out}")
     for entry in entries:
         print(f"  {entry['kind']:5s} {entry['size'] / 1048576:7.1f} MB  {entry['file']}")
-    target = args.stage or "<folder with the files>"
-    print(f"\nUpload to the release tagged '{mc.CATALOG_TAG}' in {mc.CATALOG_REPO}, e.g.:\n"
-          f"  gh release upload {mc.CATALOG_TAG} {target}/* {args.out} --repo {mc.CATALOG_REPO} --clobber")
+    print("\nTo publish (create the release, upload, verify): python tools/publish_models.py")
     return 0
 
 

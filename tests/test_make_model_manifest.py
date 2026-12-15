@@ -79,6 +79,43 @@ class TestManifestTool:
         assert sorted(e["file"] for e in entries) == ["a b.onnx", "good.onnx"]
         assert any("CON.onnx" in w for w in warnings) and any("already used" in w for w in warnings)
 
+    def test_identical_content_under_two_names_is_listed_once(self, tool, tmp_path):
+        folder = tmp_path / "Model"
+        folder.mkdir()
+        (folder / "Pubg-640x640.onnx").write_bytes(b"same weights")
+        (folder / "Pubg_8n.onnx").write_bytes(b"same weights")
+        (folder / "Roblox_8n.onnx").write_bytes(b"other")
+        entries, warnings = tool.build_entries([str(folder)])
+        assert sorted(e["file"] for e in entries) == ["Pubg_8n.onnx", "Roblox_8n.onnx"]     # shortest name wins
+        assert len(warnings) == 1 and "Pubg-640x640.onnx" in warnings[0] and "identical to Pubg_8n.onnx" in warnings[0]
+
+    def test_same_bytes_in_different_kinds_are_both_kept(self, tool, tmp_path):
+        (tmp_path / "Model").mkdir()
+        (tmp_path / "Model_Hud").mkdir()
+        (tmp_path / "Model" / "a.onnx").write_bytes(b"same")
+        (tmp_path / "Model_Hud" / "b.onnx").write_bytes(b"same")
+        entries, warnings = tool.build_entries([str(tmp_path / "Model"), str(tmp_path / "Model_Hud")])
+        assert sorted((e["kind"], e["file"]) for e in entries) == [("hud", "b.onnx"), ("model", "a.onnx")]
+        assert warnings == []
+
+    def test_the_same_file_name_in_two_folders_collides_as_a_release_asset(self, tool, tmp_path):
+        (tmp_path / "Model").mkdir(exist_ok=True)
+        (tmp_path / "Model_Hud").mkdir(exist_ok=True)
+        (tmp_path / "Model" / "a.onnx").write_bytes(b"one")
+        (tmp_path / "Model_Hud" / "a.onnx").write_bytes(b"two")
+        entries, warnings = tool.build_entries([str(tmp_path / "Model"), str(tmp_path / "Model_Hud")])
+        assert [(e["kind"], e["file"]) for e in entries] == [("model", "a.onnx")]
+        assert any("already used" in w for w in warnings)
+
+    def test_staging_links_instead_of_copying_when_it_can(self, tool, tmp_path):
+        src = tmp_path / "a.onnx"
+        src.write_bytes(b"x" * 100)
+        dst = tmp_path / "stage_a.onnx"
+        dst.write_bytes(b"old")                                    # an older staged file is replaced
+        tool.stage_file(str(src), str(dst))
+        assert dst.read_bytes() == b"x" * 100
+        assert os.path.samefile(src, dst)                         # hard link on this filesystem
+
     def test_no_models_is_an_error(self, tool, tmp_path):
         (tmp_path / "empty").mkdir()
         assert tool.main([str(tmp_path / "empty"), "--out", str(tmp_path / "m.json")]) == 1
