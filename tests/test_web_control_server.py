@@ -197,6 +197,7 @@ class TestBodyModelAnnotationsResolveToRealClasses:
             ("/api/configs/rename", "ConfigRenameBody"),
             ("/api/configs/import", "ConfigImportBody"),
             ("/api/control/convert", "ConvertBody"),
+            ("/api/control/model_download", "ModelDownloadBody"),
             ("/api/preset_slots", "PresetSlotBody"),
             ("/api/full_configs/save", "ConfigNameBody"),
             ("/api/full_configs/rename", "ConfigRenameBody"),
@@ -332,6 +333,61 @@ class TestFullConfigRoutes:
         monkeypatch.setattr("core.web_control_settings.open_full_configs_folder", lambda: True)
         handler = _routes_by_path(app)["/api/control/open_full_configs_folder"]
         assert handler() == {"ok": True}
+
+
+class TestModelCatalogRoutes:
+    """/api/model_catalog + the model download routes (core/model_catalog.py via app_controller).
+    Every route is token-gated, takes a catalogue *file name* only, and delegates without logic."""
+
+    ROUTES = [
+        ("GET", "/api/model_catalog"),
+        ("POST", "/api/control/model_catalog_refresh"),
+        ("POST", "/api/control/model_download"),
+        ("GET", "/api/model_download/status"),
+        ("POST", "/api/control/model_download_cancel"),
+    ]
+
+    @pytest.mark.parametrize("method,path", ROUTES)
+    def test_registered_and_token_gated(self, started_server, method, path):
+        _wcserver, app = started_server
+        _route_by_method_and_path(app, method, path)
+        # the same auth dependency that already gates /api/status (a one-element list, i.e. the token check)
+        assert app.route_deps[(method, path)] == app.route_deps[("GET", "/api/status")]
+        assert len(app.route_deps[(method, path)]) == 1
+
+    def test_catalog_route_never_refreshes_unless_asked(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        seen = []
+        monkeypatch.setattr("core.app_controller.get_model_catalog",
+                            lambda auto_refresh=False: seen.append(auto_refresh) or {"entries": []})
+        handler = _route_by_method_and_path(app, "GET", "/api/model_catalog")
+        assert handler() == {"entries": []}
+        assert handler(refresh=1) == {"entries": []}
+        assert seen == [False, True]
+
+    def test_refresh_route_delegates(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        monkeypatch.setattr("core.app_controller.refresh_model_catalog", lambda: {"ok": True, "started": True})
+        assert _route_by_method_and_path(app, "POST", "/api/control/model_catalog_refresh")() == {
+            "ok": True, "started": True}
+
+    def test_download_route_passes_only_the_file_name(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        calls = []
+        monkeypatch.setattr("core.app_controller.start_model_download",
+                            lambda name: calls.append(name) or {"ok": True})
+        handler = _route_by_method_and_path(app, "POST", "/api/control/model_download")
+        body_cls = inspect.signature(handler).parameters["body"].annotation
+        assert body_cls.__annotations__ == {"file": str}      # a name only: no url / path field to abuse
+        assert handler(body_cls(file="Apex_16k.onnx")) == {"ok": True}
+        assert calls == ["Apex_16k.onnx"]
+
+    def test_status_and_cancel_routes_delegate(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        monkeypatch.setattr("core.app_controller.get_model_download_status", lambda: {"running": False})
+        monkeypatch.setattr("core.app_controller.cancel_model_download", lambda: {"ok": False})
+        assert _route_by_method_and_path(app, "GET", "/api/model_download/status")() == {"running": False}
+        assert _route_by_method_and_path(app, "POST", "/api/control/model_download_cancel")() == {"ok": False}
 
 
 class TestBuildStatus:

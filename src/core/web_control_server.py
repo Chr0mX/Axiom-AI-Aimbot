@@ -369,6 +369,11 @@ def start(
         fp16: bool = True
         workspace_mb: int = 2048
 
+    class ModelDownloadBody(BaseModel):
+        # A catalogue file name only (never a URL or a path): app_controller looks it up in
+        # the manifest that was fetched from the models repository.
+        file: str
+
     class _ThreadServer(uvicorn.Server):
         def install_signal_handlers(self) -> None:
             # Overridden to a no-op: uvicorn's default installs SIGINT/
@@ -750,6 +755,40 @@ def start(
     def get_convert_status_route(since: int = 0):
         from .app_controller import get_conversion_status
         return get_conversion_status(since)
+
+    # -----------------------------------------------------------------
+    # Model catalogue — models published in the models repository
+    # (core/model_catalog.py). GET returns the cached list with each
+    # entry's local status (downloaded / available / ...); ?refresh=1
+    # additionally starts a background refresh when the list is stale.
+    # A download is start-then-poll like the conversion above; refusals
+    # are HTTP 200 {"ok": false, "reason": ...} per this API's convention.
+    # -----------------------------------------------------------------
+
+    @app.get("/api/model_catalog", dependencies=[Depends(_check_token)])
+    def get_model_catalog_route(refresh: int = 0):
+        from .app_controller import get_model_catalog
+        return get_model_catalog(auto_refresh=bool(refresh))
+
+    @app.post("/api/control/model_catalog_refresh", dependencies=[Depends(_check_token)])
+    def post_model_catalog_refresh_route():
+        from .app_controller import refresh_model_catalog
+        return refresh_model_catalog()
+
+    @app.post("/api/control/model_download", dependencies=[Depends(_check_token)])
+    def post_model_download_route(body: ModelDownloadBody):
+        from .app_controller import start_model_download
+        return start_model_download(body.file)
+
+    @app.get("/api/model_download/status", dependencies=[Depends(_check_token)])
+    def get_model_download_status_route():
+        from .app_controller import get_model_download_status
+        return get_model_download_status()
+
+    @app.post("/api/control/model_download_cancel", dependencies=[Depends(_check_token)])
+    def post_model_download_cancel_route():
+        from .app_controller import cancel_model_download
+        return cancel_model_download()
 
     # ------------------------------------------------------------------
     # Live capture preview (uvc/ndi/udp only — see index.html/app.js's

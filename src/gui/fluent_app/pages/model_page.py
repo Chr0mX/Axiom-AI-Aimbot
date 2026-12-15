@@ -5,19 +5,21 @@ import json
 import os
 import subprocess
 import time
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QLabel, QTextEdit, QVBoxLayout,
+    QFrame, QHBoxLayout, QLabel, QTextEdit, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
     FluentIcon,
-    ComboBox, PushButton, InfoBar, InfoBarPosition, SearchLineEdit,
+    ComboBox, PushButton, InfoBar, InfoBarPosition, SearchLineEdit, ProgressBar, ScrollArea, qconfig,
 )
 from ..components.ui_kit import Card, TextStyler, SettingCard, SettingCardGroup
 
 from core.paths import hud_model_dir, list_onnx, model_dir as _model_dir_path, project_root, trt_installer_path
 from ..base_page import BasePage
+from ..components.notify import notify
 from ..language_manager import t
+from ..theme_colors import ThemeColors
 
 
 # ──────────────────────────────────────────────
@@ -159,6 +161,249 @@ class _ModelInspectWorker(QThread):
         self.resultReady.emit(text)
 
 
+# ──────────────────────────────────────────────
+# Model library (the catalogue of downloadable models, core/model_catalog.py)
+# ──────────────────────────────────────────────
+
+def _fmt_size(num_bytes) -> str:
+    try:
+        return f"{float(num_bytes) / (1024 * 1024):.1f} MB"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _format(template: str, **values) -> str:
+    """str.format that survives a translation which dropped or renamed a placeholder."""
+    try:
+        return template.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return template
+
+
+class _ColoredText(QObject):
+    """Keeps a label's colour in step with the light/dark theme from one ThemeColors pair (like
+    TextStyler, but for a status colour instead of the plain text colour)."""
+
+    def __init__(self, label: QLabel, pair, extra: str = ""):
+        super().__init__(label)
+        self._label, self._pair, self._extra = label, pair, extra
+        qconfig.themeChanged.connect(self.apply)
+        self.apply()
+
+    def apply(self, *_args) -> None:
+        self._label.setStyleSheet(f"color:{self._pair.get()};background:transparent;border:none;{self._extra}")
+
+
+class _LibraryRow(QWidget):
+    """One catalogue model: name, a line of facts, and its state — a Downloaded label, a Download
+    button, or a progress bar with Cancel. Updated in place while a download runs."""
+
+    downloadClicked = pyqtSignal(str)
+    cancelClicked = pyqtSignal()
+
+    def __init__(self, entry: dict, parent=None):
+        super().__init__(parent)
+        self.file = entry["file"]
+        self._entry = entry
+
+        self.nameLabel = QLabel(entry["file"])
+        self.nameLabel.setToolTip(entry.get("description") or entry["file"])
+        TextStyler(self.nameLabel, "font-size:13px;font-weight:600;")
+        self.metaLabel = QLabel(self._metaText(entry))
+        TextStyler(self.metaLabel, "font-size:12px;", muted=True)
+        textColumn = QVBoxLayout()
+        textColumn.setSpacing(2)
+        textColumn.addWidget(self.nameLabel)
+        textColumn.addWidget(self.metaLabel)
+
+        self.downloadedLabel = QLabel()
+        _ColoredText(self.downloadedLabel, ThemeColors.SUCCESS, "font-size:13px;font-weight:700;")
+        self.noteLabel = QLabel()
+        TextStyler(self.noteLabel, "font-size:12px;", muted=True)
+        self.downloadBtn = PushButton()
+        self.downloadBtn.setFixedWidth(110)
+        self.progress = ProgressBar(self)
+        self.progress.setRange(0, 100)
+        self.progress.setFixedWidth(150)
+        self.progressLabel = QLabel()
+        TextStyler(self.progressLabel, "font-size:12px;", muted=True)
+        self.cancelBtn = PushButton()
+        self.cancelBtn.setFixedWidth(90)
+
+        self.downloadBtn.clicked.connect(lambda: self.downloadClicked.emit(self.file))
+        self.cancelBtn.clicked.connect(self.cancelClicked.emit)
+
+        right = QHBoxLayout()
+        right.setSpacing(8)
+        for widget in (self.downloadedLabel, self.noteLabel, self.downloadBtn,
+                       self.progressLabel, self.progress, self.cancelBtn):
+            right.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 2, 0, 2)
+        layout.setSpacing(12)
+        layout.addLayout(textColumn, 1)
+        layout.addLayout(right)
+        self.apply(entry, {}, False)
+
+    @staticmethod
+    def _metaText(entry: dict) -> str:
+        parts = []
+        if entry.get("kind") == "hud":
+            parts.append(t("model_library_hud", "HUD"))
+        if entry.get("game"):
+            parts.append(entry["game"])
+        if entry.get("input"):
+            parts.append(f"{entry['input']} px")
+        if entry.get("precision"):
+            parts.append(entry["precision"])
+        parts.append(_fmt_size(entry.get("size")))
+        return "  ·  ".join(p for p in parts if p)
+
+    def apply(self, entry: dict, download: dict, other_download_running: bool) -> None:
+        """Show the state for ``entry["status"]``: downloaded / available / differs / downloading."""
+        self._entry = entry
+        status = entry.get("status")
+        compatible = entry.get("compatible", True)
+        available = status == "available"
+        downloading = status == "downloading"
+        self.downloadedLabel.setText(t("model_library_downloaded", "Downloaded"))
+        self.downloadedLabel.setVisible(status == "downloaded")
+        if status == "differs":
+            self.noteLabel.setText(t("model_library_differs", "A different file has this name"))
+        else:
+            self.noteLabel.setText(_format(t("model_library_needs_newer", "Needs Axiom {version}"),
+                                           version=entry.get("min_app_version", "")))
+        self.noteLabel.setVisible(status == "differs" or (available and not compatible))
+        self.downloadBtn.setText(t("model_library_download", "Download"))
+        self.downloadBtn.setVisible(available and compatible)
+        self.downloadBtn.setEnabled(not other_download_running)
+        self.cancelBtn.setText(t("model_library_cancel", "Cancel"))
+        for widget in (self.progress, self.progressLabel, self.cancelBtn):
+            widget.setVisible(downloading)
+        if downloading:
+            total = download.get("total") or entry.get("size") or 1
+            done = download.get("bytes", 0)
+            self.progress.setValue(max(0, min(100, int(done * 100 / total))))
+            self.progressLabel.setText(f"{_fmt_size(done)} / {_fmt_size(total)}")
+
+
+class _ModelLibraryCard(Card):
+    """Lists every model in the catalogue with its local state: a Downloaded label when the file is
+    already in Model/ (or Model_Hud/), otherwise a Download button. Pure view: the page fetches the
+    snapshot (app_controller.get_model_catalog()) and calls setCatalog(); this card only emits
+    requests."""
+
+    downloadRequested = pyqtSignal(str)
+    cancelRequested = pyqtSignal()
+    refreshRequested = pyqtSignal()
+
+    _MAX_LIST_HEIGHT = 340
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rows: dict = {}
+        self._row_key = None
+        self._snapshot: dict = {}
+
+        self._titleLabel = QLabel(t("model_library", "Model Library"))
+        TextStyler(self._titleLabel, "font-size:14px;font-weight:700;")
+        self.refreshBtn = PushButton(t("model_library_refresh", "Refresh"))
+        self.refreshBtn.setFixedWidth(90)
+        self.refreshBtn.clicked.connect(self.refreshRequested.emit)
+        headerRow = QHBoxLayout()
+        headerRow.addWidget(self._titleLabel)
+        headerRow.addStretch(1)
+        headerRow.addWidget(self.refreshBtn)
+
+        self.statusLabel = QLabel()
+        self.statusLabel.setWordWrap(True)
+        TextStyler(self.statusLabel, "font-size:12px;", muted=True)
+
+        self._body = QWidget()
+        self._rowsLayout = QVBoxLayout(self._body)
+        self._rowsLayout.setContentsMargins(0, 0, 16, 0)       # the fluent scrollbar overlays the list
+        self._rowsLayout.setSpacing(8)
+        self._rowsLayout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.scroll = ScrollArea()                 # fluent scrollbar, like the rest of the page
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self._body)
+        self.scroll.enableTransparentBackground()  # after setWidget: it also clears the body's background
+        self.scroll.hide()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
+        layout.addLayout(headerRow)
+        layout.addWidget(self.statusLabel)
+        layout.addWidget(self.scroll)
+        self._updateStatusLine({})
+
+    def retranslateUi(self) -> None:
+        self._titleLabel.setText(t("model_library", "Model Library"))
+        self.refreshBtn.setText(t("model_library_refresh", "Refresh"))
+        self._row_key = None                      # rebuild the rows so their texts are translated again
+        self.setCatalog(self._snapshot)
+
+    def setCatalog(self, snapshot: dict) -> None:
+        self._snapshot = snapshot or {}
+        entries = self._snapshot.get("entries", [])
+        download = self._snapshot.get("download", {})
+        key = tuple((e.get("kind"), e.get("file")) for e in entries)
+        if key != self._row_key:
+            self._rebuild(entries)
+            self._row_key = key
+        busy = bool(download.get("running"))
+        for entry in entries:
+            row = self._rows.get((entry.get("kind"), entry.get("file")))
+            if row is not None:
+                row.apply(entry, download, busy)
+        self._updateStatusLine(self._snapshot)
+        self.refreshBtn.setEnabled(not self._snapshot.get("loading"))
+
+    def _rebuild(self, entries: list) -> None:
+        for row in self._rows.values():
+            self._rowsLayout.removeWidget(row)
+            row.setParent(None)
+            row.deleteLater()
+        self._rows = {}
+        for entry in entries:
+            row = _LibraryRow(entry, self._body)
+            row.downloadClicked.connect(self.downloadRequested.emit)
+            row.cancelClicked.connect(self.cancelRequested.emit)
+            self._rowsLayout.addWidget(row)
+            self._rows[(entry.get("kind"), entry.get("file"))] = row
+        self.scroll.setVisible(bool(entries))
+        if entries:
+            self._body.adjustSize()
+            self.scroll.setFixedHeight(min(self._MAX_LIST_HEIGHT, self._body.sizeHint().height() + 4))
+
+    def _updateStatusLine(self, snapshot: dict) -> None:
+        entries = snapshot.get("entries", [])
+        error = snapshot.get("error", "")
+        fetched = snapshot.get("fetched_at") or 0
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(fetched)) if fetched else "—"
+        if entries:
+            text = _format(t("model_library_updated", "Updated {when}  ·  {count} models"),
+                           when=when, count=len(entries))
+            if snapshot.get("loading"):
+                text += "  ·  " + t("model_library_refreshing", "Refreshing…")
+            elif error:
+                text = _format(t("model_library_offline",
+                                 "Could not refresh ({error}). Showing the saved list from {when}."),
+                               error=error, when=when)
+        elif snapshot.get("loading"):
+            text = t("model_library_loading", "Loading the catalogue…")
+        elif error:
+            text = _format(t("model_library_error", "Could not load the catalogue: {error}"), error=error)
+        else:
+            text = t("model_library_empty",
+                     "No catalogue loaded yet. Click Refresh to fetch the list of models you can download.")
+        self.statusLabel.setText(text)
+
+
 class ModelPage(BasePage):
     """Model configuration page: model file, inference backend, and live model info."""
 
@@ -175,6 +420,12 @@ class ModelPage(BasePage):
         self._model_engine_cached: dict = {}  # {model_basename: has_cached_.engine}, set by _refreshModelList()
         self._last_folder_scan = 0.0  # monotonic time of the last folder rescan
         self._last_inspected_key = None  # (inspect_path, mtime) of the last file actually inspected
+        # Model Library: polled while a catalogue refresh or a download runs (never otherwise)
+        self._libraryTimer = QTimer(self)
+        self._libraryTimer.setInterval(250)
+        self._libraryTimer.timeout.connect(self._onLibraryTick)
+        self._library_seen_run = None     # download run_id whose result was already announced
+        self._library_user_refresh = False
         self._initWidgets()
         self._initLayout()
         self._connectSignals()
@@ -266,6 +517,7 @@ class ModelPage(BasePage):
         self.openModelFolderCard.hBoxLayout.addSpacing(16)
 
         self.modelNotesCard = _ModelNotesCard(self.scrollWidget)
+        self.libraryCard = _ModelLibraryCard(self.scrollWidget)
 
         # === Model HUD Settings ===
         self.hudModelGroup = SettingCardGroup("Model HUD Settings", self.scrollWidget)
@@ -303,6 +555,7 @@ class ModelPage(BasePage):
         self.modelGroup.addSettingCard(self.inferenceBackendCard)
         self.modelGroup.addSettingCard(self.openModelFolderCard)
         self.addContent(self.modelGroup)
+        self.scrollLayout.addWidget(self.libraryCard)
         self.scrollLayout.addWidget(self.modelNotesCard)
 
         self.hudModelGroup.addSettingCard(self.hudGameCard)
@@ -323,6 +576,9 @@ class ModelPage(BasePage):
         self.openModelFolderBtn.clicked.connect(self._openModelFolder)
         self.hudGameCombo.currentTextChanged.connect(self._onHudGameChanged)
         self.hudModelCombo.currentTextChanged.connect(self._onHudModelChanged)
+        self.libraryCard.downloadRequested.connect(self._onLibraryDownload)
+        self.libraryCard.cancelRequested.connect(self._onLibraryCancel)
+        self.libraryCard.refreshRequested.connect(self._onLibraryRefresh)
 
     # ──────────────────────────────────────────────
     # Config load
@@ -449,6 +705,8 @@ class ModelPage(BasePage):
         notes_model = os.path.basename(self._config.model_path or "")
         if notes_model != self.modelNotesCard._current_model:
             self.modelNotesCard.setModel(notes_model)
+        if devices:
+            self._refreshLibrary(auto_refresh=True)
 
     def _updateHudGroupVisibility(self):
         """The HUD model / game profile only matter to the ONNX weapon detector (Inference page ->
@@ -858,6 +1116,104 @@ class ModelPage(BasePage):
         self._updateModelCardLegend()
 
     # ──────────────────────────────────────────────
+    # Model Library (catalogue + downloads; the job itself lives in core/model_catalog.py)
+    # ──────────────────────────────────────────────
+
+    def _libraryController(self):
+        try:
+            from core import app_controller
+            return app_controller
+        except Exception:
+            return None
+
+    def _refreshLibrary(self, auto_refresh: bool = False) -> None:
+        """Re-read the catalogue state and show it. ``auto_refresh`` lets a stale list start a background
+        fetch (page opens only); a plain call is a cheap local read and never touches the network."""
+        controller = self._libraryController()
+        if controller is None:
+            return
+        try:
+            snapshot = controller.get_model_catalog(auto_refresh=auto_refresh)
+        except Exception:
+            return
+        self.libraryCard.setCatalog(snapshot)
+        download = snapshot.get("download", {})
+        run_id = download.get("run_id", 0)
+        if self._library_seen_run is None:      # first look: do not announce a download that ended earlier
+            self._library_seen_run = run_id - 1 if download.get("running") else run_id
+        if download.get("done") and not download.get("running") and run_id != self._library_seen_run:
+            self._library_seen_run = run_id
+            self._onLibraryDownloadFinished(download)
+        if self._library_user_refresh and not snapshot.get("loading"):
+            self._library_user_refresh = False
+            if snapshot.get("error"):
+                notify(self, "warning", t("model_library_refresh_failed", "Could not refresh the catalogue"),
+                       snapshot["error"])
+            else:
+                notify(self, "success", t("model_library_refreshed", "Catalogue updated"))
+        active = bool(snapshot.get("loading") or download.get("running"))
+        if active and not self._libraryTimer.isActive():
+            self._libraryTimer.start()
+        elif not active and self._libraryTimer.isActive():
+            self._libraryTimer.stop()
+
+    def _onLibraryTick(self) -> None:
+        self._refreshLibrary()
+
+    def _onLibraryRefresh(self) -> None:
+        controller = self._libraryController()
+        if controller is None:
+            return
+        self._library_user_refresh = True
+        controller.refresh_model_catalog()
+        self._refreshLibrary()
+
+    def _onLibraryDownload(self, file_name: str) -> None:
+        controller = self._libraryController()
+        if controller is None:
+            return
+        result = controller.start_model_download(file_name)
+        if not result.get("ok"):
+            notify(self, "warning", t("model_download_failed", "Download failed"),
+                   self._libraryReasonText(result.get("reason", "")))
+        self._refreshLibrary()
+
+    def _onLibraryCancel(self) -> None:
+        controller = self._libraryController()
+        if controller is not None:
+            controller.cancel_model_download()
+
+    def _libraryReasonText(self, reason: str) -> str:
+        if reason == "not_found":
+            return t("model_download_reason_not_found", "That model is no longer in the catalogue.")
+        if reason == "already_running":
+            return t("model_download_reason_already_running", "Another download is already running.")
+        if reason == "already_downloaded":
+            return t("model_download_reason_already_downloaded", "That model is already downloaded.")
+        if reason == "name_conflict":
+            return t("model_download_reason_name_conflict",
+                     "A different file with this name is already in the model folder.")
+        if reason == "needs_newer_app":
+            return t("model_download_reason_needs_newer_app", "This model needs a newer version of Axiom.")
+        return reason
+
+    def _onLibraryDownloadFinished(self, download: dict) -> None:
+        file_name = download.get("file", "")
+        if download.get("success"):
+            notify(self, "success", t("model_downloaded_title", "Model downloaded"),
+                   _format(t("model_downloaded_desc", "{file} is in your model list. Pick it above to use it."),
+                           file=file_name))
+            # The model lists pick the new file up. The selection is left alone on purpose: selecting a
+            # model can start a TensorRT build, and that should be the user's decision.
+            if self._config:
+                self._loadFromConfig(devices=True)
+        elif download.get("message") == "cancelled":
+            notify(self, "info", t("model_download_cancelled", "Download cancelled"), file_name)
+        else:
+            notify(self, "error", t("model_download_failed", "Download failed"),
+                   f"{file_name}: {download.get('message', '')}")
+
+    # ──────────────────────────────────────────────
     # Retranslate
     # ──────────────────────────────────────────────
 
@@ -874,6 +1230,7 @@ class ModelPage(BasePage):
         self._updateInferenceBackendSubtitle()
         self.openModelFolderCard.titleLabel.setText(t("open_model_folder"))
         self.openModelFolderBtn.setText(t("open_model_folder"))
+        self.libraryCard.retranslateUi()
         self.hudModelGroup.titleLabel.setText("Model HUD Settings")
         self.hudGameCard.titleLabel.setText("Game Profile")
         self.hudModelCard.titleLabel.setText("HUD Model")

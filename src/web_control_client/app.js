@@ -484,6 +484,190 @@
   });
 
   // ---------------------------------------------------------------------
+  // Model Library — the models published in the models repository
+  // (core/model_catalog.py via app_controller). GET /api/model_catalog lists
+  // them with their local status (downloaded / available / differs /
+  // downloading); a download is start-then-poll like the Convert build.
+  // Names, games and descriptions come from a remote manifest, so rows are
+  // built with createElement/textContent only — never innerHTML.
+  // ---------------------------------------------------------------------
+  var libraryRows = {};            // "kind/file" -> the row's elements
+  var libraryRowKey = "";          // which entries the list was last built for
+  var libraryWatching = false;     // a refresh or a download is running: keep polling
+  var libraryPolling = false;
+  var librarySeenRun = null;       // download run_id whose result was already announced
+  var libraryUserRefresh = false;
+
+  function libraryEl(id) { return document.getElementById(id); }
+  function libraryMb(n) { return ((n || 0) / 1048576).toFixed(1) + " MB"; }
+
+  function libraryMetaText(e) {
+    var parts = [];
+    if (e.kind === "hud") parts.push("HUD");
+    if (e.game) parts.push(e.game);
+    if (e.input) parts.push(e.input + " px");
+    if (e.precision) parts.push(e.precision);
+    parts.push(libraryMb(e.size));
+    return parts.join("  ·  ");
+  }
+
+  function libraryPart(tag, className, text) {
+    var el = document.createElement(tag);
+    el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  function makeLibraryRow(e) {
+    var row = libraryPart("div", "library-row");
+    row.setAttribute("role", "listitem");
+    var info = libraryPart("div", "library-info");
+    var name = libraryPart("div", "library-name", e.file);
+    if (e.description) name.title = e.description;
+    info.appendChild(name);
+    info.appendChild(libraryPart("div", "library-meta", libraryMetaText(e)));
+    var state = libraryPart("div", "library-state");
+    var r = {
+      el: row,
+      downloaded: libraryPart("span", "library-downloaded", "Downloaded"),
+      note: libraryPart("span", "library-note"),
+      btn: libraryPart("button", "library-download", "Download"),
+      text: libraryPart("span", "library-progress-text"),
+      bar: libraryPart("progress", "library-progress"),
+      cancel: libraryPart("button", "library-cancel", "Cancel")
+    };
+    r.btn.type = "button";
+    r.cancel.type = "button";
+    r.bar.max = 100;
+    r.bar.value = 0;
+    r.btn.addEventListener("click", function () {
+      r.btn.disabled = true;
+      actionCall("Download", "POST", "/api/control/model_download", { file: e.file })
+        .then(function () { pollModelLibrary(); });
+    });
+    r.cancel.addEventListener("click", function () {
+      actionCall("Cancel", "POST", "/api/control/model_download_cancel");
+    });
+    [r.downloaded, r.note, r.btn, r.text, r.bar, r.cancel].forEach(function (el) { state.appendChild(el); });
+    row.appendChild(info);
+    row.appendChild(state);
+    return r;
+  }
+
+  function applyLibraryRow(r, e, download, busy) {
+    var status = e.status;
+    var compatible = e.compatible !== false;
+    var available = status === "available";
+    var downloading = status === "downloading";
+    r.downloaded.classList.toggle("hidden", status !== "downloaded");
+    r.note.textContent = status === "differs" ? "A different file has this name"
+      : "Needs Axiom " + (e.min_app_version || "");
+    r.note.classList.toggle("hidden", !(status === "differs" || (available && !compatible)));
+    r.btn.classList.toggle("hidden", !(available && compatible));
+    r.btn.disabled = !!busy;
+    [r.text, r.bar, r.cancel].forEach(function (el) { el.classList.toggle("hidden", !downloading); });
+    if (downloading) {
+      var total = download.total || e.size || 1;
+      var done = download.bytes || 0;
+      r.bar.value = Math.max(0, Math.min(100, Math.floor(done * 100 / total)));
+      r.text.textContent = libraryMb(done) + " / " + libraryMb(total);
+    }
+  }
+
+  function libraryStatusText(data) {
+    var entries = data.entries || [];
+    var when = data.fetched_at ? new Date(data.fetched_at * 1000).toLocaleString() : "—";
+    if (entries.length) {
+      if (data.loading) return "Updated " + when + "  ·  " + entries.length + " models  ·  Refreshing…";
+      if (data.error) return "Could not refresh (" + data.error + "). Showing the saved list from " + when + ".";
+      return "Updated " + when + "  ·  " + entries.length + " models";
+    }
+    if (data.loading) return "Loading the catalogue…";
+    if (data.error) return "Could not load the catalogue: " + data.error;
+    return "No catalogue loaded yet. Click Refresh to fetch the list of models you can download.";
+  }
+
+  function renderModelLibrary(data) {
+    var list = libraryEl("model-library-list");
+    if (!list || !data) return;
+    var entries = data.entries || [];
+    var download = data.download || {};
+    var key = entries.map(function (e) { return e.kind + "/" + e.file; }).join("|");
+    if (key !== libraryRowKey) {
+      list.textContent = "";
+      libraryRows = {};
+      entries.forEach(function (e) {
+        var r = makeLibraryRow(e);
+        libraryRows[e.kind + "/" + e.file] = r;
+        list.appendChild(r.el);
+      });
+      libraryRowKey = key;
+    }
+    entries.forEach(function (e) {
+      applyLibraryRow(libraryRows[e.kind + "/" + e.file], e, download, !!download.running);
+    });
+    list.classList.toggle("hidden", !entries.length);
+    libraryEl("model-library-status").textContent = libraryStatusText(data);
+    libraryEl("model-library-refresh-btn").disabled = !!data.loading;
+
+    // A download that ended since we last looked: say so once, and let the model list pick the file up.
+    if (librarySeenRun === null) librarySeenRun = download.running ? (download.run_id || 0) - 1 : (download.run_id || 0);
+    if (download.done && !download.running && download.run_id !== librarySeenRun) {
+      librarySeenRun = download.run_id;
+      if (download.success) {
+        notify("Downloaded " + download.file + " — pick it in the model list to use it.");
+        loadModelList();
+      } else if (download.message === "cancelled") {
+        notify("Download cancelled");
+      } else {
+        notify("Download failed: " + download.file + ": " + (download.message || ""), true);
+      }
+    }
+    if (libraryUserRefresh && !data.loading) {
+      libraryUserRefresh = false;
+      if (data.error) notify("Could not refresh the catalogue: " + data.error, true);
+      else notify("Catalogue updated");
+    }
+    libraryWatching = !!(data.loading || download.running);
+  }
+
+  // One chained request at a time, ~0.7 s apart, only while something is running.
+  function pollModelLibrary() {
+    if (libraryPolling) return;
+    libraryPolling = true;
+    api("GET", "/api/model_catalog")
+      .then(renderModelLibrary)
+      .catch(function () {})
+      .then(function () {
+        libraryPolling = false;
+        if (libraryWatching) setTimeout(pollModelLibrary, 700);
+      });
+  }
+
+  // autoRefresh=true lets the server fetch a stale list in the background (page opens only).
+  function loadModelLibrary(autoRefresh) {
+    api("GET", "/api/model_catalog" + (autoRefresh ? "?refresh=1" : ""))
+      .then(function (data) {
+        renderModelLibrary(data);
+        if (libraryWatching) pollModelLibrary();
+      })
+      .catch(function (err) {
+        var status = libraryEl("model-library-status");
+        if (status) status.textContent = "Could not load the catalogue: " + (err && err.message ? err.message : "request failed");
+      });
+  }
+
+  var libraryRefreshBtn = libraryEl("model-library-refresh-btn");
+  if (libraryRefreshBtn) {
+    libraryRefreshBtn.addEventListener("click", function () {
+      libraryUserRefresh = true;
+      actionCall("Refresh", "POST", "/api/control/model_catalog_refresh").then(function (r) {
+        if (r) pollModelLibrary(); else libraryUserRefresh = false;
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------
   // Model Info / Model Notes — mirrors model_page.py's live inspector and
   // per-model notes card. Refreshed whenever the model selection settles
   // (user pick, or the status-driven one-shot prefill above).
@@ -1465,6 +1649,7 @@
   });
 
   function ensureModelPanelExtras() {
+    loadModelLibrary(true);
     if (!gameProfilesLoaded) {
       gameProfilesLoaded = true;
       fetch("/api/game_profiles", { headers: authHeaders() })
@@ -2951,7 +3136,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "28") return;
+    if (cssVer !== "29") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
