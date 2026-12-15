@@ -93,13 +93,19 @@ class Gh:
 # repository and release
 # --------------------------------------------------------------------------------------
 
+_LOGIN_HINTS = ("auth login", "authentication", "bad credentials", "not logged", "http 401", "requires authentication")
+
+
 def preflight(gh: Gh) -> None:
+    """gh is installed and can write to the repository. The repository probe itself is the test: `gh auth status`
+    is not used, because access can work (a token in the environment, a proxy) while that command disagrees."""
     gh.run("--version")
-    if gh.run("auth", "status", check=False).returncode != 0:
-        raise PublishError("gh is not logged in. Run: gh auth login")
     probe = gh.run("api", f"repos/{gh.repo}", "--jq", ".permissions.push", check=False)
     if probe.returncode != 0:
-        raise PublishError(f"Cannot reach {gh.repo}: {(probe.stderr or probe.stdout or '').strip()[:160]}")
+        text = ((probe.stderr or "") + (probe.stdout or "")).strip()
+        if any(hint in text.lower() for hint in _LOGIN_HINTS):
+            raise PublishError("gh is not logged in (or its token is invalid). Run: gh auth login")
+        raise PublishError(f"Cannot reach {gh.repo}: {text[:160]}")
     if (probe.stdout or "").strip() != "true":
         raise PublishError(f"Your gh login has no write access to {gh.repo}")
 

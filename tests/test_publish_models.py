@@ -43,6 +43,7 @@ class FakeGh:
         self.shrink_after_upload = None        # an asset whose size is wrong on GitHub after the upload
         self.rot_after_upload = None           # an asset whose checksum is wrong on GitHub after the upload
         self.unfinished_after_upload = None    # an asset GitHub still reports as not fully uploaded
+        self.auth_status_calls = 0
         self.calls = []                        # every command, as a list of args (without "gh")
         self.uploaded_order = []               # asset names in the order they were uploaded
         self.manifest_seen = None              # manifest.json content at upload time
@@ -59,8 +60,9 @@ class FakeGh:
         head = args[0]
         if head == "--version":
             return self._r(out="gh version test")
-        if head == "auth":
-            return self._r(0 if self.authed else 1, err="" if self.authed else "not logged in")
+        if head == "auth":                     # the script must not depend on this command
+            self.auth_status_calls += 1
+            return self._r(1, err="The token in GH_TOKEN is invalid.")
         if head == "api":
             return self._api(args)
         if head == "release":
@@ -69,6 +71,8 @@ class FakeGh:
 
     def _api(self, args):
         if args[1] == f"repos/{REPO}":
+            if not self.authed:
+                return self._r(1, err="To get started with GitHub CLI, please run:  gh auth login")
             if not self.reachable:
                 return self._r(1, err="HTTP 404 Not Found")
             return self._r(out="true\n" if self.push else "false\n")
@@ -293,6 +297,12 @@ class TestPreflight:
         gh.authed = False
         assert run(pm, models, gh) == 1
         assert "gh auth login" in capsys.readouterr().err and gh.writes() == []
+
+    def test_access_that_works_is_enough_even_if_gh_auth_status_disagrees(self, pm, models):
+        """The sandbox's GH_TOKEN is 'invalid' for `gh auth status` while `gh api` works through a proxy."""
+        gh = FakeGh()
+        assert run(pm, models, gh) == 0
+        assert gh.auth_status_calls == 0
 
     def test_no_write_access(self, pm, models, capsys):
         gh = FakeGh()
