@@ -98,6 +98,10 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "hud_udp_enabled": {"type": "bool"},
         "hud_udp_bind_ip": {"type": "str"},
         "hud_udp_bind_port": {"type": "int", "min": 1, "max": 65535},
+        # Dedicated OCR1 UDP stream (OBS "UDP Stream (Weapon HUD)" filter).
+        "ocr_udp_enabled": {"type": "bool"},
+        "ocr_udp_bind_ip": {"type": "str"},
+        "ocr_udp_bind_port": {"type": "int", "min": 1, "max": 65535},
         "second_inference_fps": {"type": "int", "min": 1, "max": 10},
     },
     "inference": {
@@ -121,8 +125,13 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "afov_offset_x": {"type": "int", "min": -1000, "max": 1000},
         "afov_offset_y": {"type": "int", "min": -1000, "max": 1000},
         "afov_follow_speed": {"type": "float", "min": 1, "max": 100},
+        "afov_smart_tracking": {"type": "bool"},
         "afov_lost_behavior": {"type": "choice", "choices": ["hold", "return", "search"]},
+        "afov_search_radius_pct": {"type": "int", "min": 100, "max": 400},
         "afov_radius_mode": {"type": "choice", "choices": ["distance", "fixed"]},
+        "fov_radius_mode": {"type": "choice", "choices": ["distance", "fixed"]},
+        "fov_shrink_start": {"type": "float", "scale": 100.0, "min": 0, "max": 200},
+        "fov_expand_end": {"type": "float", "scale": 100.0, "min": 5, "max": 200},
         "afov_shrink_start": {"type": "float", "scale": 100.0, "min": 0, "max": 200},
         "afov_expand_end": {"type": "float", "scale": 100.0, "min": 5, "max": 200},
         "fov_dynamic_safeguards": {"type": "bool"},
@@ -145,6 +154,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "keep_detecting": {"type": "bool"},
         "idle_detect_enabled": {"type": "bool"},
         "single_target_mode": {"type": "bool"},
+        # Performance group (Qt: Other page). Values mirror core/perf_tuning.SWITCH_INTERVAL_CHOICES_MS.
+        "switch_interval_ms": {"type": "choice", "choices": [0, 2, 1, 0.5]},
+        "gpu_preprocess_enabled": {"type": "bool"},
         # The GUI's own slider ticks in raw ints 5-100 internally but labels
         # itself "v/10" (a SliderLabelCard quirk) — expose the human value
         # (0.5-10.0) directly here instead of replicating that internal
@@ -201,9 +213,14 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "humanization.speed_shaping_low_factor": {"type": "float", "min": 0.0, "max": 1.0},
         "target_priority_mode": {"type": "choice", "choices": ["distance", "confidence", "composite"]},
         "target_priority_confidence_weight": {"type": "float", "scale": 100.0, "min": 0.0, "max": 100.0},
+        # Target proximity analysis (aim_page.py's Target Priority group; core/target_relations.py)
+        "proximity_enabled": {"type": "bool"},
+        "proximity_strength": {"type": "int", "min": 0, "max": 100},
+        "proximity_compete_pct": {"type": "int", "min": 100, "max": 300},
+        "proximity_dwell_ms": {"type": "int", "min": 40, "max": 500},
         "prediction_enabled": {"type": "bool"},
         "prediction_horizon_ms": {"type": "float", "min": 5, "max": 50},
-        "prediction_max_velocity": {"type": "float", "min": 300, "max": 3000},
+        "prediction_max_velocity": {"type": "float", "min": 300, "max": 8000},
         "prediction_history_len": {"type": "int", "min": 2, "max": 6},
         # Anchor Estimator (aim_page.py): used by the Inference tab's Box Prediction (FOV layer).
         # "disabled" and "linear" are retired (the master switch / Acceleration 0 cover them); they are
@@ -218,6 +235,13 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "prediction_adaptive_lead": {"type": "bool"},
         "prediction_capture_timestamps": {"type": "bool"},
         "prediction_lsq_fit": {"type": "bool"},
+        "prediction_accel_comp": {"type": "int", "min": 0, "max": 100},
+        # Recoil pattern (aim_page.py's Recoil Pattern group; core/recoil_pattern.py)
+        "recoil_enabled": {"type": "bool"},
+        "recoil_strength": {"type": "int", "min": 0, "max": 200},
+        "recoil_scale": {"type": "float", "min": 0.1, "max": 100},
+        "recoil_without_target": {"type": "bool"},
+        "recoil_on_target": {"type": "bool"},
         "prediction_velocity_deadzone_px_s": {"type": "float", "min": 0, "max": 300},
         "aim_ema_smoothing_enabled": {"type": "bool"},
         "aim_ema_smoothing": {"type": "float", "scale": 100.0, "min": 1.0, "max": 100.0},
@@ -336,6 +360,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "status_panel_gpu_interval_ms": {"type": "int", "min": 250, "max": 5000},
         "show_aim_prediction_marker": {"type": "bool"},
         "show_anchor_debug": {"type": "bool"},
+        "show_target_link": {"type": "bool"},
         "show_stick_gauge": {"type": "bool"},
         "show_crosshair": {"type": "bool"},
         "crosshair_style": {"type": "choice", "choices": ["dot", "cross"]},
@@ -559,6 +584,9 @@ def get_tab_settings(config, tab: str) -> dict:
         # Read-only extra: the Anchor Estimator group is shown while Box Prediction (Inference tab) is on
         # (same rule as aim_page._updateAnchorEstimatorVisibility()).
         result["anchor_enabled"] = bool(getattr(config, "anchor_enabled", False))
+        # Read-only: which weapon the recoil pattern follows and whether it has a pattern.
+        from .recoil_pattern import describe_context
+        result["recoil_status"] = describe_context(getattr(config, "recoil_context", None))
 
     if tab == "keys":
         # Read-only extras — these three drive the Keys & HW panel's own
@@ -719,6 +747,10 @@ def _post_apply(config, written: dict) -> None:
         migrate_anchor_settings(config)
     if written.get("afov_position") == "custom":
         config.afov_position = "center"
+    if "switch_interval_ms" in written:
+        from . import perf_tuning
+        config.switch_interval_ms = perf_tuning.normalize_switch_interval_ms(config.switch_interval_ms)
+        perf_tuning.apply_switch_interval(config)
 
 
 def gpu_monitor_status(config) -> str:

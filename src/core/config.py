@@ -128,6 +128,9 @@ _FIELD_MAP = {
     'fov_expand_delay_ms':        'aim.fov_reduce.expand_delay_ms',
     'fov_recovery_duration_ms':   'aim.fov_reduce.recovery_ms',
     'fov_dynamic_safeguards':     'aim.fov_reduce.dynamic_safeguards',
+    'fov_radius_mode':            'aim.fov_reduce.radius.mode',
+    'fov_shrink_start':           'aim.fov_reduce.radius.shrink_start',
+    'fov_expand_end':             'aim.fov_reduce.radius.expand_end',
     'fov_retention_enabled':      'aim.fov_reduce.retention_enabled',
     'fov_retention_pct':          'aim.fov_reduce.retention_pct',
     'max_move_per_frame_px':      'aim.max_move_per_frame_px',
@@ -179,6 +182,12 @@ _FIELD_MAP = {
     'prediction_max_velocity':    'tracking.prediction.max_velocity',
     'prediction_history_len':     'tracking.prediction.history_len',
     'prediction_adaptive_lead':   'tracking.prediction.adaptive_lead',
+    'recoil_enabled':             'tracking.recoil.enabled',
+    'recoil_strength':            'tracking.recoil.strength',
+    'recoil_scale':               'tracking.recoil.scale',
+    'recoil_without_target':      'tracking.recoil.without_target',
+    'recoil_on_target':           'tracking.recoil.on_target',
+    'prediction_accel_comp':      'tracking.prediction.accel_comp',
     'prediction_capture_timestamps': 'tracking.prediction.capture_timestamps',
     'prediction_lsq_fit':         'tracking.prediction.lsq_fit',
     'prediction_velocity_deadzone_px_s': 'tracking.prediction.velocity_deadzone_px_s',
@@ -187,7 +196,9 @@ _FIELD_MAP = {
     'afov_offset_x':              'aim.fov_anchor.offset_x',
     'afov_offset_y':              'aim.fov_anchor.offset_y',
     'afov_follow_speed':          'aim.fov_anchor.follow_speed',
+    'afov_smart_tracking':        'aim.fov_anchor.smart_tracking',
     'afov_lost_behavior':         'aim.fov_anchor.lost.behavior',
+    'afov_search_radius_pct':     'aim.fov_anchor.lost.search_radius_pct',
     'afov_radius_mode':           'aim.fov_anchor.radius.mode',
     'afov_shrink_start':          'aim.fov_anchor.radius.shrink_start',
     'afov_expand_end':            'aim.fov_anchor.radius.expand_end',
@@ -211,9 +222,15 @@ _FIELD_MAP = {
     'tracking_confidence':        'tracking.sticky_lock.tracking_confidence',
     'target_priority_mode':       'tracking.target_priority.mode',
     'target_priority_confidence_weight': 'tracking.target_priority.confidence_weight',
+    'proximity_enabled':          'tracking.proximity.enabled',
+    'proximity_strength':         'tracking.proximity.strength',
+    'proximity_compete_pct':      'tracking.proximity.compete_pct',
+    'proximity_dwell_ms':         'tracking.proximity.dwell_ms',
 
     # --- performance ---
     'thread_priority':            'performance.thread_priority',
+    'switch_interval_ms':         'performance.switch_interval_ms',
+    'gpu_preprocess_enabled':     'performance.gpu_preprocess',
     'max_queue_size':             'performance.max_queue_size',
     'detect_interval':            'performance.timing.detect_interval',
     'screenshot_interval':        'performance.timing.capture_interval',
@@ -237,6 +254,7 @@ _FIELD_MAP = {
     'tracer_from_bottom':         'display.tracer_from_bottom',
     'show_aim_prediction_marker': 'display.show_aim_prediction_marker',
     'show_anchor_debug':          'display.show_anchor_debug',
+    'show_target_link':           'display.show_target_link',
     'show_stick_gauge':           'display.show_stick_gauge',
     'box_color_theme':            'display.box_color_theme',
     'chroma_box_speed':           'display.chroma_box_speed',
@@ -326,6 +344,10 @@ _FIELD_MAP = {
     'hud_udp_enabled':            'weapon_detection.hud_udp_enabled',
     'hud_udp_bind_ip':            'weapon_detection.hud_udp_bind_ip',
     'hud_udp_bind_port':          'weapon_detection.hud_udp_bind_port',
+    'ocr_udp_enabled':            'weapon_detection.ocr_udp_enabled',
+    'ocr_udp_bind_ip':            'weapon_detection.ocr_udp_bind_ip',
+    'ocr_udp_bind_port':          'weapon_detection.ocr_udp_bind_port',
+    'ocr_roi_coords':             'weapon_detection.ocr_roi_coords',
 }
 
 
@@ -497,6 +519,11 @@ class Config:
         self.current_provider: str = "DmlExecutionProvider"
         self.inference_backend: str = "auto"
         self.thread_priority: str = "high"   # "normal", "above_normal", "high", "time_critical"
+        # Python's GIL hand-over interval in ms (core/perf_tuning.py): 0 = interpreter default (5 ms), else 2 / 1 / 0.5.
+        # Applied live and at start-up; AXIOM_SWITCH_INTERVAL_MS overrides it.
+        self.switch_interval_ms: float = 0
+        # Normalise + upload frames on the GPU with a tiny preprocessing model (core/gpu_preprocess.py); CUDA/TensorRT only.
+        self.gpu_preprocess_enabled: bool = False
         self.ndi_installer_ran_once: bool = False
         # Hybrid computing: Automatically fallback to CPU when operators are not supported by DirectML
         # ONNX Runtime providers = ['DmlExecutionProvider', 'CPUExecutionProvider']
@@ -537,6 +564,12 @@ class Config:
         # Dynamic mode only: (1) cap tightness by boundary proximity like Adaptive does,
         # (2) don't trust speed/direction until the lock has settled. Off = original feel.
         self.fov_dynamic_safeguards: bool = False
+        # FOV: Radius (Adaptive and Dynamic). 'fixed' = the mode's own signals set the radius (the original
+        # behaviour); 'distance' = the radius follows the target's distance from the crosshair, like Anchor's
+        # Distance Adaptive: Min Size up to the start distance, then widening to the full size at the end distance.
+        self.fov_radius_mode: str = 'fixed'
+        self.fov_shrink_start: float = 0.10      # normalised distance up to which the FOV stays at its minimum
+        self.fov_expand_end: float = 0.80        # normalised distance at which the FOV is back at full size
         # Lock retention: a locked target that falls outside the shrunk FOV keeps its identity
         # (tracked, not aimed at) while inside the retention FOV = configured FOV * pct. Needs
         # Sticky Target Lock + Reduce FOV. Off = the lock is dropped as soon as the FOV excludes it.
@@ -550,7 +583,9 @@ class Config:
         self.afov_offset_x: int = 0              # px added to the anchor point (manual source: from the crosshair)
         self.afov_offset_y: int = 0
         self.afov_follow_speed: float = 12.0     # 1/s approach rate (higher = tighter)
+        self.afov_smart_tracking: bool = False   # Smart Centre Tracking (core/fov_centre.py): bounded tracker lead + one adaptive follow stage
         self.afov_lost_behavior: str = 'hold'    # 'hold' / 'return' / 'search'
+        self.afov_search_radius_pct: int = 150   # Search: how far the FOV grows, as a % of its own size
         self.afov_radius_mode: str = 'distance'  # 'distance' (crosshair-distance adaptive) / 'fixed'
         self.afov_shrink_start: float = 0.10     # normalised distance where the radius starts to widen
         self.afov_expand_end: float = 0.80       # normalised distance of full size
@@ -677,6 +712,12 @@ class Config:
         # Target priority scoring
         self.target_priority_mode: str = "composite"      # "distance" | "confidence" | "composite"
         self.target_priority_confidence_weight: float = 0.75  # Weight for confidence in composite mode
+        # Target proximity analysis (core/target_relations.py): an opt-in layer that rates how stable each
+        # detection is and keeps the near/far order of two competing neighbours steady, feeding Composite.
+        self.proximity_enabled: bool = False
+        self.proximity_strength: int = 50          # % (0-100): how strongly it shifts the composite score
+        self.proximity_compete_pct: int = 150      # % of a box width within which two detections compete
+        self.proximity_dwell_ms: int = 120         # a near/far swap must hold this long
 
         # Confidence box color theme
         self.box_color_theme: str = "default"  # "default" | "cyan" | "red" | "yellow" | "white" | "purple"
@@ -696,6 +737,11 @@ class Config:
         # direction, velocity, confidence). Off by default; nothing is built or
         # published for it while off — see anchor_debug below.
         self.show_anchor_debug: bool = False
+        # Connecting line between the two competing detections (near / far colours). Off by default.
+        self.show_target_link: bool = False
+        # Runtime-only (unpersisted): the competing pair published by core/target_relations.py,
+        # None or (near_x, near_y, far_x, far_y); cleared whenever no pair competes.
+        self.target_link = None
 
         self.show_stick_gauge: bool = True  # vigem_network stick gauge on the overlays
 
@@ -893,6 +939,17 @@ class Config:
         self.prediction_max_velocity: float = 1200.0  # 最大有效速度 (px/s)
         self.prediction_history_len: int = 3         # 歷史點數量
         self.prediction_adaptive_lead: bool = False
+        # Quadratic-fit acceleration term of the lead (noise-gated; core/target_predictor.py), 0 = off.
+        self.prediction_accel_comp: int = 0
+        # Recoil pattern (core/recoil_pattern.py): per-weapon pull-down added to the aim output while firing, off by default.
+        self.recoil_enabled: bool = False
+        self.recoil_strength: int = 100                     # % of the profile's pattern (0-200)
+        self.recoil_on_target: bool = True                  # add the pattern while a target is being aimed at (off = only without target)
+        self.recoil_without_target: bool = False            # keep compensating while aim is engaged but no target is in view
+        self.recoil_scale: float = 1.0                      # counts per pattern unit (imported data is in normalized units)
+        # Runtime-only: the detected weapon context (core/weapon_context.py Context) or None, and whether the fire button is held.
+        self.recoil_context = None
+        self.fire_active: bool = False
         # Velocity-estimate refinements — all off by default so existing
         # configs keep their current prediction feel until opted in.
         self.prediction_capture_timestamps: bool = False  # time samples by frame capture, not processing
@@ -1017,6 +1074,8 @@ class Config:
         self.udp_dropped_fps: float = 0.0     # incomplete frames evicted/sec (packet loss)
         self.udp_stats: dict = {}             # runtime: UdpJpegReceiver.snapshot_stats() (Speed Test UDP block)
         self.udp_stats_t: float = 0.0         # runtime: perf_counter() when udp_stats was published
+        self.pipeline_stats: dict = {}        # runtime: per-stage timing summary (core/pipeline_stats.py)
+        self.pipeline_stats_t: float = 0.0    # runtime: perf_counter() when pipeline_stats was published
 
         # Secondary inference (V1 = PaddleOCR, V2 = ONNX HUD detector)
         self.second_inference_mode: str = "off"          # "off" | "v1_ocr" | "v2_onnx"
@@ -1038,6 +1097,14 @@ class Config:
         self.hud_udp_enabled: bool = False
         self.hud_udp_bind_ip: str = "0.0.0.0"
         self.hud_udp_bind_port: int = 5601
+        # Same idea for OCR1 (V1): its own UDP stream from the OBS "Weapon HUD"
+        # filter, already cropped to the weapon HUD. Port differs from the
+        # main (5600) and V2 HUD (5601) streams. ocr_roi_coords is the crop
+        # applied to the shared capture frame when this stream is off.
+        self.ocr_udp_enabled: bool = False
+        self.ocr_udp_bind_ip: str = "0.0.0.0"
+        self.ocr_udp_bind_port: int = 5602
+        self.ocr_roi_coords: str = "1500,954,1869,1057"  # OCR1 crop "x1,y1,x2,y2"
 
         # Humanization post-processing layer (operates only on final dx/dy output)
         self.humanization: HumanizationConfig = HumanizationConfig()
@@ -1293,12 +1360,14 @@ def validate_config(config_instance: Config) -> None:
     _validate_tracking(config_instance)
     _validate_box_style(config_instance)
     _validate_web_esp(config_instance)
+    _validate_ocr_stream(config_instance)
     _validate_gpu_monitor(config_instance)
     _validate_ui_look(config_instance)
 
     # 向後兼容：修正推理後端選擇
     _validate_inference_backend(config_instance)
     _validate_thread_priority(config_instance)
+    _validate_switch_interval(config_instance)
 
     # 向後兼容：確保偵測範圍在合理範圍內
     _validate_detect_range_size(config_instance)
@@ -1478,6 +1547,16 @@ def _validate_web_esp(config: Config) -> None:
     config.web_esp_fps = int(max(15, min(240, _finite(getattr(config, 'web_esp_fps', 60), 60))))
 
 
+def _validate_ocr_stream(config: Config) -> None:
+    """OCR1 stream: port 1-65535, and an ocr_roi_coords string that parses (else the default crop)."""
+    from .roi_utils import OCR_ROI_DEFAULT, parse_roi
+    config.ocr_udp_bind_port = int(max(1, min(65535, _finite(getattr(config, 'ocr_udp_bind_port', 5602), 5602))))
+    if parse_roi(getattr(config, 'ocr_roi_coords', None)) is None:
+        config.ocr_roi_coords = OCR_ROI_DEFAULT
+    if not str(getattr(config, 'ocr_udp_bind_ip', '') or '').strip():
+        config.ocr_udp_bind_ip = "0.0.0.0"
+
+
 DEFAULT_ACCENT_COLOR = '#7c6cf0'
 NAV_DOCKS = ('top', 'left')
 UI_STYLES = ('glass', 'classic')
@@ -1518,6 +1597,12 @@ def _validate_aim_math(config: Config) -> None:
     config.aim_ema_smoothing = max(0.01, min(1.0, float(getattr(config, 'aim_ema_smoothing', 0.5) or 0.5)))
     config.prediction_velocity_deadzone_px_s = max(
         0.0, min(500.0, float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
+    config.prediction_accel_comp = int(max(0, min(100, _finite(getattr(config, 'prediction_accel_comp', 0), 0))))
+    config.recoil_enabled = bool(getattr(config, 'recoil_enabled', False))
+    config.recoil_without_target = bool(getattr(config, 'recoil_without_target', False))
+    config.recoil_on_target = bool(getattr(config, 'recoil_on_target', True))
+    config.recoil_strength = int(max(0, min(200, _finite(getattr(config, 'recoil_strength', 100), 100))))
+    config.recoil_scale = float(max(0.1, min(100.0, _finite(getattr(config, 'recoil_scale', 1.0), 1.0))))
 
 
 def migrate_anchor_settings(config) -> None:
@@ -1578,6 +1663,8 @@ def _validate_anchor_fov(config: Config) -> None:
     num('afov_offset_x', 0, -1000, 1000, int)
     num('afov_offset_y', 0, -1000, 1000, int)
     num('afov_follow_speed', 12.0, 0.5, 100.0)
+    config.afov_smart_tracking = bool(getattr(config, 'afov_smart_tracking', False))
+    num('afov_search_radius_pct', 150, 100, 400, int)
     num('afov_shrink_start', 0.10, 0.0, 2.0)
     num('afov_expand_end', 0.80, 0.05, 2.0)
     if config.afov_expand_end < config.afov_shrink_start + 0.05:      # the curve needs a span to widen over
@@ -1603,6 +1690,12 @@ def _validate_tracking(config: Config) -> None:
     config.fov_min_size_pct = float(max(1.0, min(100.0, _finite(getattr(config, 'fov_min_size_pct', 50.0), 50.0))))
     config.fov_min_size_duration = float(max(0.0, min(30.0, _finite(getattr(config, 'fov_min_size_duration', 1.0), 1.0))))
     config.fov_dynamic_safeguards = bool(getattr(config, 'fov_dynamic_safeguards', False))
+    if getattr(config, 'fov_radius_mode', 'fixed') not in ('fixed', 'distance'):
+        config.fov_radius_mode = 'fixed'
+    config.fov_shrink_start = float(max(0.0, min(2.0, _finite(getattr(config, 'fov_shrink_start', 0.10), 0.10))))
+    config.fov_expand_end = float(max(0.05, min(2.0, _finite(getattr(config, 'fov_expand_end', 0.80), 0.80))))
+    if config.fov_expand_end < config.fov_shrink_start + 0.05:       # the curve needs a span to widen over
+        config.fov_expand_end = min(2.0, config.fov_shrink_start + 0.05)
     config.fov_retention_enabled = bool(getattr(config, 'fov_retention_enabled', False))
     config.fov_retention_pct = float(max(100.0, min(400.0, _finite(getattr(config, 'fov_retention_pct', 100.0), 100.0))))
     config.fov_expand_delay_ms = int(max(0, min(5000, _finite(getattr(config, 'fov_expand_delay_ms', 200), 200))))
@@ -1612,6 +1705,10 @@ def _validate_tracking(config: Config) -> None:
     config.min_lock_duration_ms = int(max(0, min(5000, _finite(getattr(config, 'min_lock_duration_ms', 150), 150))))
     config.target_switch_threshold = max(0.0, min(1.0, _finite(getattr(config, 'target_switch_threshold', 0.35), 0.35)))
     config.reacquire_radius_px = int(max(0, min(1000, _finite(getattr(config, 'reacquire_radius_px', 150), 150))))
+    config.proximity_enabled = bool(getattr(config, 'proximity_enabled', False))
+    config.proximity_strength = int(max(0, min(100, _finite(getattr(config, 'proximity_strength', 50), 50))))
+    config.proximity_compete_pct = int(max(100, min(300, _finite(getattr(config, 'proximity_compete_pct', 150), 150))))
+    config.proximity_dwell_ms = int(max(40, min(500, _finite(getattr(config, 'proximity_dwell_ms', 120), 120))))
     # 0 = "same as min_confidence"; otherwise it can't exceed it (a lock-keeping
     # bar higher than the acquisition bar would drop locks you just made).
     tc = max(0.0, min(1.0, _finite(getattr(config, 'tracking_confidence', 0.0), 0.0)))
@@ -1723,6 +1820,11 @@ def _validate_inference_backend(config: Config) -> None:
     valid_backends = ("auto", "tensorrt", "cuda", "directml", "cpu")
     if getattr(config, "inference_backend", "auto") not in valid_backends:
         config.inference_backend = "auto"
+
+
+def _validate_switch_interval(config: Config) -> None:
+    from .perf_tuning import normalize_switch_interval_ms
+    config.switch_interval_ms = normalize_switch_interval_ms(getattr(config, "switch_interval_ms", 0))
 
 
 def _validate_thread_priority(config: Config) -> None:

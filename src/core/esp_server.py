@@ -237,6 +237,17 @@ def _build_snapshot() -> dict:
         except (TypeError, ValueError):
             fov_center_pt = afov = None
 
+    # Target link: the competing pair (core/target_relations.py), shifted like the boxes; None when the
+    # toggle is off or no pair competes.
+    link = None
+    _lk = getattr(c, "target_link", None)
+    if _lk and getattr(c, "show_target_link", False):
+        try:
+            link = {"near": {"x": int(round(_lk[0])) + offset_x, "y": int(round(_lk[1])) + offset_y},
+                    "far": {"x": int(round(_lk[2])) + offset_x, "y": int(round(_lk[3])) + offset_y}}
+        except (TypeError, ValueError, IndexError):
+            link = None
+
     return {
         "t": int(time.monotonic() * 1000),
         # Detection counter (ai_loop bumps it per inference result); lets the page tell new data
@@ -250,6 +261,7 @@ def _build_snapshot() -> dict:
         # FOV centre when it is not the crosshair (Anchor FOV); null otherwise.
         "fov_center": fov_center_pt,
         "afov": afov,
+        "link": link,
         "settings": {
             # fov_effective_size/_height, not the raw fov_size/fov_height
             # fields — reflects any live shrink from "Reduce FOV on Active
@@ -279,6 +291,7 @@ def _build_snapshot() -> dict:
             "show_detect_range": bool(getattr(c, "show_detect_range", True)),
             "show_aim_prediction_marker": bool(getattr(c, "show_aim_prediction_marker", True)),
             "show_anchor_debug": bool(getattr(c, "show_anchor_debug", False)) and anchor_active(c),
+            "show_target_link": bool(getattr(c, "show_target_link", False)),
             "show_stick_gauge": bool(getattr(c, "show_stick_gauge", True))
                                 and getattr(c, "mouse_move_method", "") == "vigem_network",
             # Line widths (px) of the FOV / Detection Range / Tracer / Predicted Aim Point.

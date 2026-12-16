@@ -13,6 +13,8 @@ from .inference import PIDController
 from .kalman_filter import KalmanFilter2D
 from .aim_paths import adaptive_lead_s, ema_step
 from .target_predictor import VelocityPredictor
+from .target_relations import apply_proximity, effective_strength
+from .recoil_pattern import frame_delta as _recoil_frame_delta
 from .target_tracking import box_iou, edge_ratio, lost_timeout_s, select_target
 
 if TYPE_CHECKING:
@@ -39,6 +41,9 @@ def _get_predictor(config: Config) -> VelocityPredictor:
     """Return (and lazily create/reconfigure) the module-level VelocityPredictor."""
     global _predictor
     history_len = int(getattr(config, 'prediction_history_len', 3))
+    _accel = max(0.0, min(1.0, float(getattr(config, 'prediction_accel_comp', 0) or 0) / 100.0))
+    if _accel > 0.0:
+        history_len = max(history_len, 6)          # the acceleration fit needs more samples than the default 3
     max_vel = float(getattr(config, 'prediction_max_velocity', 1200.0))
     if _predictor is None:
         _predictor = VelocityPredictor(history_len=history_len, max_velocity_px_per_s=max_vel)
@@ -48,6 +53,7 @@ def _get_predictor(config: Config) -> VelocityPredictor:
             _predictor._history, maxlen=history_len
         )
     _predictor.lsq_fit = bool(getattr(config, 'prediction_lsq_fit', False))
+    _predictor.accel_comp = _accel
     _predictor.velocity_deadzone = float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)
     return _predictor
 
@@ -213,6 +219,12 @@ def process_aiming(
         if priority_mode == 'confidence':
             valid_targets.sort(key=lambda x: -(x[1]))
         elif priority_mode == 'composite':
+            # Target proximity layer (core/target_relations.py, opt-in): unstable detections and the far
+            # member of a competing pair look a little farther. The factor goes into the squared-distance
+            # slot, which the sort, candidate_score() and select_target() all read, so they stay consistent.
+            _prox = effective_strength(config)
+            _rels = getattr(state, 'relations', None)
+            valid_targets = apply_proximity(valid_targets, _rels, _prox, current_time, conf_weight)
             valid_targets.sort(key=lambda x: x[0] * (1.0 - x[1] * conf_weight))
         else:
             valid_targets.sort(key=lambda x: x[0])
@@ -320,6 +332,11 @@ def process_aiming(
         # lock-acquisition jump itself.
         _in_acquisition = (current_time - state.lock_acquired_t) < _ACQUISITION_GUARD_S
 
+        # --- Lead horizon: the configured latency horizon (+ adaptive lead) ---
+        _base_horizon_s = float(getattr(config, 'prediction_horizon_ms', 10.0)) / 1000.0
+        if getattr(config, 'prediction_adaptive_lead', False):
+            _base_horizon_s = adaptive_lead_s(_base_horizon_s, float(getattr(state, 'last_mouse_speed_px_s', 0.0)))
+
         # --- Velocity prediction (optional) ---
         # Extrapolates the aim point forward by prediction_horizon_ms to
         # compensate for capture->inference->move pipeline latency — this is
@@ -334,9 +351,7 @@ def process_aiming(
         if getattr(config, 'prediction_enabled', False):
             if _in_acquisition:
                 _get_predictor(config).reset()
-            horizon_s = float(getattr(config, 'prediction_horizon_ms', 10.0)) / 1000.0
-            if getattr(config, 'prediction_adaptive_lead', False):
-                horizon_s = adaptive_lead_s(horizon_s, float(getattr(state, 'last_mouse_speed_px_s', 0.0)))
+            horizon_s = _base_horizon_s       # the base horizon (incl. adaptive lead)
             # Optionally time each sample by when its frame was captured, so
             # a slow inference doesn't look like the target slowing down.
             if getattr(config, 'prediction_capture_timestamps', False) and state.frame_capture_t > 0.0:
@@ -399,6 +414,14 @@ def process_aiming(
         return
 
 
+def _add_recoil(config, state, current_time, dx, dy):
+    """Add this frame's share of the active weapon's recoil pattern (core/recoil_pattern.py)."""
+    rdx, rdy = _recoil_frame_delta(config, state, current_time)      # always advance: the pattern stays continuous
+    if not getattr(config, 'recoil_on_target', True):
+        return dx, dy                                                  # "Recoil While On Target" is off
+    return dx + rdx, dy + rdy
+
+
 def _finish_aim_move(
     config, state, pid_x, pid_y, mouse_method, current_time,
     errorX, errorY, target_y, box_height,
@@ -444,6 +467,9 @@ def _finish_aim_move(
                 else:
                     factor = floor
                 dy *= factor
+
+    if getattr(config, 'recoil_enabled', False):
+        dx, dy = _add_recoil(config, state, current_time, dx, dy)
 
     _hcfg = getattr(config, 'humanization', None)
     if _hcfg is not None and _hcfg.enabled:
@@ -512,3 +538,34 @@ def apply_idle_micro_jitter(config: "Config", state: LoopState, mouse_method: st
 
     if move_x != 0 or move_y != 0:
         send_mouse_move(move_x, move_y, method=mouse_method)
+
+
+def apply_idle_recoil(config: "Config", state: LoopState, mouse_method: str, current_time: float) -> None:
+    """Recoil Pattern while the aim is engaged but no target is being aimed at (opt-in ``recoil_without_target``).
+
+    ``process_aiming()`` (and so ``_add_recoil``) only runs with a target in view; this advances the same
+    ``state.recoil`` player on the other frames, so the pull-down is compensated on an empty angle and the
+    pattern does not restart when a target appears or is lost mid-spray. Same sub-pixel carry as the
+    on-target path. Called from ai_loop.py on frames where aim is engaged and nothing was aimed at.
+    """
+    if not (getattr(config, 'recoil_enabled', False) and getattr(config, 'recoil_without_target', False)):
+        return
+    dx, dy = _recoil_frame_delta(config, state, current_time)
+    raw_x = dx + state.aim_carry_x
+    raw_y = dy + state.aim_carry_y
+    move_x = int(raw_x)
+    move_y = int(raw_y)
+    state.aim_carry_x = raw_x - move_x
+    state.aim_carry_y = raw_y - move_y
+    if move_x != 0 or move_y != 0:
+        send_mouse_move(move_x, move_y, method=mouse_method)
+
+
+def advance_recoil(config: "Config", state: LoopState, current_time: float) -> None:
+    """Run the recoil pattern clock without sending anything.
+
+    Called while the aim is held but the Aim Start Delay has not elapsed: no mouse movement may be sent
+    yet, but the pattern must keep counting from when firing began, so it is not late once the delay ends.
+    """
+    if getattr(config, 'recoil_enabled', False):
+        _recoil_frame_delta(config, state, current_time)

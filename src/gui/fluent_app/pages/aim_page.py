@@ -12,7 +12,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from qfluentwidgets import (
     FluentIcon,
     ComboBox, SegmentedWidget,
-    BodyLabel, PushButton, CheckBox,
+    BodyLabel, CaptionLabel, PushButton, CheckBox,
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from core.aim_coupling import click_method_for_move
@@ -49,10 +49,39 @@ _TUNING_TEXT = (
     ("aimYOffsetCard", "aim_y_offset_frac", "Aim Y Offset", None, ""),
 )
 
+# Recoil pattern cards (core/recoil_pattern.py): attr -> (i18n key, English title, English description).
+_RECOIL_TEXT = {
+    "recoilEnableCard": ("recoil_enabled", "Recoil Pattern",
+                         "While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Follows the Aim Start Delay (the pattern counts from your first shot) and by default is only applied while the aim is on a target (see Recoil While On Target / Recoil Without Target)."),
+    "recoilStrengthCard": ("recoil_strength", "Recoil Strength",
+                           "How much of the recorded pattern is applied (100% = as recorded)."),
+    "recoilScaleCard": ("recoil_scale", "Recoil Scale",
+                        "Mouse counts per pattern unit. Hand-written patterns in mouse counts keep 1.0; imported trajectory data is in normalized units and needs a larger value (see docs/RECOIL_PATTERN.md)."),
+    "recoilOnTargetCard": ("recoil_on_target", "Recoil While On Target",
+                           "Add the pattern while a target is being aimed at. Turn off to use recoil control only when no target is in view (needs Recoil Without Target; with both off no recoil is applied)."),
+    "recoilNoTargetCard": ("recoil_without_target", "Recoil Without Target",
+                           "Keep compensating the pattern while you fire with the aim engaged but no target in view (aiming at an empty angle, or a target just lost). Needs the aim to be engaged (aim key, toggle or Always Aim): detection does not run otherwise."),
+    "recoilContextCard": ("recoil_context", "Detected Weapon",
+                          "Weapon currently read by the detector and whether its profile has a recoil pattern."),
+}
+
 # Lock timing / switching cards, all behind Sticky Target Lock (they used to be on the Inference page):
 # (attribute, title key, English title, English description, icon, min, max, suffix, config field, scale, default).
 # The value is stored as `field = widget / scale`. One table drives construction, load, wiring, visibility
 # and retranslateUi().
+# Target proximity layer (core/target_relations.py) cards in the Target Priority group:
+# attr, i18n key, title, description.
+_PROXIMITY_TEXT = {
+    "proximityEnableCard": ("proximity_enabled", "Target Proximity Analysis",
+                            "Rates how steady each detection is and keeps two neighbouring targets from swapping back and forth: a lucky confidence spike no longer decides, and the Anchor FOV holds its pick. Feeds the Composite score; draw the near/far link under Visuals."),
+    "proximityStrengthCard": ("proximity_strength", "Proximity Strength",
+                              "How strongly the analysis changes the Composite score and the Anchor FOV's choice. 0 = no effect."),
+    "proximityCompeteCard": ("proximity_compete", "Competing Distance",
+                             "Two detections compete when their centres are within this share of a box width."),
+    "proximityDwellCard": ("proximity_dwell", "Swap Delay",
+                           "How long a rival must stay clearly closer before the near/far order (and the Anchor FOV pick) swaps."),
+}
+
 _LOCK_CARDS = (
     ("lostTimeoutCard", "lost_target_timeout", "Lost Target Timeout",
      "Longest time without a valid detection before the lock is released and the target forgotten. Aim is held only for Lock Persistence (which is capped by this); the target stays reacquirable until this elapses. Anchor FOV's FOV Lost Delay (Inference page) is separate and only delays the FOV.",
@@ -93,7 +122,6 @@ _ANCHOR_EST_TEXT = (
     ("anchorMaxDistCard", "anchor_max_distance_pct", "Maximum Prediction Distance",
      "Longest predicted movement, as a % of the FOV size. 0 = no limit"),
 )
-
 
 class _AimPointPreview(QWidget):
     """Live canvas: simulated ESP box with head/body zones and aim-point X mark."""
@@ -930,6 +958,21 @@ class AimPage(BasePage):
             parent=self.targetPriorityGroup
         )
 
+        # Target proximity analysis (core/target_relations.py); Composite score + Anchor FOV persistence.
+        _pt = _PROXIMITY_TEXT
+        self.proximityEnableCard = SwitchSettingCard(
+            FluentIcon.PEOPLE, t(_pt["proximityEnableCard"][0], _pt["proximityEnableCard"][1]),
+            t(_pt["proximityEnableCard"][0] + "_desc", _pt["proximityEnableCard"][2]),
+            parent=self.targetPriorityGroup)
+        for _a, _ico, _lo, _hi, _fmt in (
+                ("proximityStrengthCard", FluentIcon.SPEED_HIGH, 0, 100, lambda v: f"{v}%"),
+                ("proximityCompeteCard", FluentIcon.ZOOM_IN, 100, 300, lambda v: f"{v}%"),
+                ("proximityDwellCard", FluentIcon.HISTORY, 40, 500, lambda v: f"{v} ms")):
+            setattr(self, _a, SliderLabelCard(
+                _ico, t(_pt[_a][0], _pt[_a][1]), _lo, _hi, format_func=_fmt,
+                description=t(_pt[_a][0] + "_desc", _pt[_a][2]), slider_width=160,
+                parent=self.targetPriorityGroup))
+
         # === Target Tracking ===
         self.trackingGroup = SettingCardGroup(t("target_tracking", "Target Tracking"), self.scrollWidget)
 
@@ -952,10 +995,10 @@ class AimPage(BasePage):
         self.predictionMaxVelCard = SliderLabelCard(
             FluentIcon.SPEED_HIGH,
             t("prediction_max_velocity", "Max Velocity Cap"),
-            300, 3000,
+            300, 8000,
             format_func=lambda v: f"{v} px/s",
             label_width=70,
-            description=t("prediction_max_vel_desc", "Velocity spikes above this are treated as detection jumps and reset prediction"),
+            description=t("prediction_max_vel_desc", "Speeds above this (times the Scope Zoom) only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead"),
             parent=self.trackingGroup
         )
 
@@ -1217,6 +1260,8 @@ class AimPage(BasePage):
         # Target Priority
         self.targetPriorityGroup.addSettingCard(self.targetPriorityModeCard)
         self.targetPriorityGroup.addSettingCard(self.targetPriorityWeightCard)
+        for _a in _PROXIMITY_TEXT:
+            self.targetPriorityGroup.addSettingCard(getattr(self, _a))
         self.addContent(self.targetPriorityGroup)
 
         # Target Tracking
@@ -1283,6 +1328,40 @@ class AimPage(BasePage):
             self.mathGroup.addSettingCard(card)
         self.addContent(self.mathGroup)
 
+        # === Recoil Pattern (core/recoil_pattern.py) ===
+        self.recoilGroup = SettingCardGroup(t("recoil_group", "Recoil Pattern"), self.scrollWidget)
+
+        def _rtext(attr):
+            k, title, desc = _RECOIL_TEXT[attr]
+            return t(k, title), t(k + "_desc", desc)
+        _ti, _de = _rtext("recoilEnableCard")
+        self.recoilEnableCard = SwitchSettingCard(FluentIcon.DOWN, _ti, _de, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilStrengthCard")
+        self.recoilStrengthCard = SliderLabelCard(FluentIcon.SPEED_HIGH, _ti, 0, 200, format_func=lambda v: f"{v}%",
+                                                  description=_de, slider_width=160, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilScaleCard")
+        self.recoilScaleCard = SliderLabelCard(FluentIcon.ZOOM, _ti, 1, 1000, format_func=lambda v: f"{v / 10:.1f}",
+                                               description=_de, slider_width=160, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilOnTargetCard")
+        self.recoilOnTargetCard = SwitchSettingCard(FluentIcon.PIN, _ti, _de, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilNoTargetCard")
+        self.recoilNoTargetCard = SwitchSettingCard(FluentIcon.VIEW, _ti, _de, parent=self.recoilGroup)
+        _ti, _de = _rtext("recoilContextCard")
+        self.recoilContextCard = SettingCard(FluentIcon.TAG, _ti, _de, self.recoilGroup)
+        self.recoilContextLabel = CaptionLabel("—")
+        self.recoilContextCard.hBoxLayout.addWidget(self.recoilContextLabel, 0)
+        self.recoilContextCard.hBoxLayout.addSpacing(16)
+        for _attr in _RECOIL_TEXT:
+            self.recoilGroup.addSettingCard(getattr(self, _attr))
+        self.addContent(self.recoilGroup)
+        # Acceleration term of the Aim Lead (core/target_predictor.py), in the lead cards above
+        self.predictionAccelCard = SliderLabelCard(
+            FluentIcon.SPEED_HIGH, t("prediction_accel", "Lead Acceleration"), 0, 100,
+            format_func=lambda v: "Off" if v == 0 else f"{v}%",
+            description=t("prediction_accel_desc", "Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points."),
+            slider_width=160, parent=self.mathGroup)
+        self.mathGroup.addSettingCard(self.predictionAccelCard)
+
         # Anchor Estimator: the one home for the Inference page's Box Prediction tuning
         # (it used to live on the Inference page).
         self.anchorEstGroup = SettingCardGroup(t("anchor_estimator", "Anchor Estimator"), self.scrollWidget)
@@ -1345,9 +1424,10 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             humanizationResetCard
             predictionMaxVelCard predictionHistoryCard kalmanProcessNoiseCard kalmanMeasNoiseCard
             headWidthCard headHeightCard bodyWidthCard adaptiveRatioRefHCard crouchAspectCard
-            captureTimestampsCard lsqFitCard velocityDeadzoneCard
+            captureTimestampsCard lsqFitCard velocityDeadzoneCard predictionAccelCard
             emaSmoothingCard emaAmountCard
             anchorStrengthCard anchorSmoothingCard anchorAccelCard anchorConfCard anchorHistoryCard anchorMaxDistCard
+            proximityCompeteCard proximityDwellCard
             lostTimeoutCard minLockCard switchThresholdCard reacquireRadiusCard trackConfCard
             """.split())
 
@@ -1422,12 +1502,22 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         # Target Priority
         self.targetPriorityModeCombo.currentTextChanged.connect(self._onTargetPriorityModeChanged)
         self.targetPriorityWeightCard.valueChanged.connect(self._onTargetPriorityWeightChanged)
+        self.proximityEnableCard.checkedChanged.connect(self._onProximityEnableChanged)
+        self.proximityStrengthCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_strength', int(v)))
+        self.proximityCompeteCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_compete_pct', int(v)))
+        self.proximityDwellCard.valueChanged.connect(lambda v: self._setCfgValue('proximity_dwell_ms', int(v)))
 
         # Target Tracking
         self.predictionEnableCard.checkedChanged.connect(self._onPredictionEnableChanged)
         self.predictionAdaptiveLeadCard.checkedChanged.connect(self._onAimMathChanged)
         self.captureTimestampsCard.checkedChanged.connect(self._onAimMathChanged)
         self.lsqFitCard.checkedChanged.connect(self._onAimMathChanged)
+        self.predictionAccelCard.valueChanged.connect(self._onAimMathChanged)
+        self.recoilEnableCard.checkedChanged.connect(self._onRecoilChanged)
+        self.recoilStrengthCard.valueChanged.connect(self._onRecoilChanged)
+        self.recoilScaleCard.valueChanged.connect(self._onRecoilChanged)
+        self.recoilNoTargetCard.checkedChanged.connect(self._onRecoilChanged)
+        self.recoilOnTargetCard.checkedChanged.connect(self._onRecoilChanged)
         self.velocityDeadzoneCard.valueChanged.connect(self._onAimMathChanged)
         self.emaSmoothingCard.checkedChanged.connect(self._onAimMathChanged)
         self.emaAmountCard.valueChanged.connect(self._onAimMathChanged)
@@ -1550,6 +1640,10 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             mode_text = mode_map.get(str(getattr(self._config, 'target_priority_mode', 'distance')), "Distance")
             self.targetPriorityModeCombo.setCurrentText(mode_text)
             self.targetPriorityWeightCard.setValue(int(round(getattr(self._config, 'target_priority_confidence_weight', 0.5) * 100)))
+            self.proximityEnableCard.setChecked(bool(getattr(self._config, 'proximity_enabled', False)))
+            self.proximityStrengthCard.setValue(int(getattr(self._config, 'proximity_strength', 50)))
+            self.proximityCompeteCard.setValue(int(getattr(self._config, 'proximity_compete_pct', 150)))
+            self.proximityDwellCard.setValue(int(getattr(self._config, 'proximity_dwell_ms', 120)))
 
             # Target Tracking
             self.predictionEnableCard.setChecked(bool(getattr(self._config, 'prediction_enabled', False)))
@@ -1572,6 +1666,8 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self.predictionAdaptiveLeadCard.setChecked(bool(getattr(self._config, 'prediction_adaptive_lead', False)))
             self.captureTimestampsCard.setChecked(bool(getattr(self._config, 'prediction_capture_timestamps', False)))
             self.lsqFitCard.setChecked(bool(getattr(self._config, 'prediction_lsq_fit', False)))
+            self.predictionAccelCard.setValue(int(getattr(self._config, 'prediction_accel_comp', 0)))
+            self._loadRecoilFromConfig()
             self.velocityDeadzoneCard.setValue(int(float(getattr(self._config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
             self.emaSmoothingCard.setChecked(bool(getattr(self._config, 'aim_ema_smoothing_enabled', False)))
             self.emaAmountCard.setValue(int(round(float(getattr(self._config, 'aim_ema_smoothing', 0.5)) * 100)))
@@ -2149,11 +2245,40 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self._config.target_priority_mode = str(text).lower()
         self._updateAimTuningVisibility()
 
+    def _onProximityEnableChanged(self, checked):
+        self._setCfgValue('proximity_enabled', bool(checked))
+        self._updateAimTuningVisibility()
+
     def _onTargetPriorityWeightChanged(self, value):
         if self._config:
             self._config.target_priority_confidence_weight = value / 100.0
 
     # === Target Tracking Callbacks ===
+
+    def _loadRecoilFromConfig(self):
+        c = self._config
+        self.recoilEnableCard.setChecked(bool(getattr(c, 'recoil_enabled', False)))
+        self.recoilStrengthCard.setValue(int(getattr(c, 'recoil_strength', 100)))
+        self.recoilScaleCard.setValue(int(round(float(getattr(c, 'recoil_scale', 1.0)) * 10)))
+        self.recoilNoTargetCard.setChecked(bool(getattr(c, 'recoil_without_target', False)))
+        self.recoilOnTargetCard.setChecked(bool(getattr(c, 'recoil_on_target', True)))
+        self._refreshRecoilContext()
+        self._updateAimTuningVisibility()
+
+    def _refreshRecoilContext(self):
+        from core.recoil_pattern import describe_context
+        self.recoilContextLabel.setText(describe_context(getattr(self._config, 'recoil_context', None)) or "—")
+
+    def _onRecoilChanged(self, *_args):
+        if not self._config or self._isLoadingConfig:
+            return
+        c = self._config
+        c.recoil_enabled = bool(self.recoilEnableCard.isChecked())
+        c.recoil_strength = int(self.recoilStrengthCard.value())
+        c.recoil_scale = max(0.1, min(100.0, self.recoilScaleCard.value() / 10.0))
+        c.recoil_without_target = bool(self.recoilNoTargetCard.isChecked())
+        c.recoil_on_target = bool(self.recoilOnTargetCard.isChecked())
+        self._updateAimTuningVisibility()
 
     def _onAimMathChanged(self, *_args):
         # Reads all 14 Advanced Aim Tuning widgets; while _loadFromConfig()
@@ -2164,6 +2289,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self._config.prediction_adaptive_lead = bool(self.predictionAdaptiveLeadCard.isChecked())
         self._config.prediction_capture_timestamps = bool(self.captureTimestampsCard.isChecked())
         self._config.prediction_lsq_fit = bool(self.lsqFitCard.isChecked())
+        self._config.prediction_accel_comp = int(self.predictionAccelCard.value())
         self._config.prediction_velocity_deadzone_px_s = float(self.velocityDeadzoneCard.value())
         self._config.aim_ema_smoothing_enabled = bool(self.emaSmoothingCard.isChecked())
         self._config.aim_ema_smoothing = self.emaAmountCard.value() / 100.0
@@ -2179,6 +2305,13 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.predictionAdaptiveLeadCard.setVisible(pred_on)
         self.captureTimestampsCard.setVisible(pred_on)
         self.lsqFitCard.setVisible(pred_on)
+        self.predictionAccelCard.setVisible(pred_on)
+        r_on = self.recoilEnableCard.isChecked()
+        self.recoilStrengthCard.setVisible(r_on)
+        self.recoilScaleCard.setVisible(r_on)
+        self.recoilNoTargetCard.setVisible(r_on)
+        self.recoilOnTargetCard.setVisible(r_on)
+        self.recoilContextCard.setVisible(r_on)
         self.velocityDeadzoneCard.setVisible(pred_on)
         self.emaAmountCard.setVisible(self.emaSmoothingCard.isChecked())
 
@@ -2200,6 +2333,9 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
                      self.pidYReduceSettleCard, self.pidYReduceVelCard):
             card.setVisible(y_on)
         self.targetPriorityWeightCard.setVisible(self.targetPriorityModeCombo.currentText() == "Composite")
+        prox_on = self.proximityEnableCard.isChecked()          # hidden, never greyed out
+        for _a in ("proximityStrengthCard", "proximityCompeteCard", "proximityDwellCard"):
+            getattr(self, _a).setVisible(prox_on)
         self._updateAnchorEstimatorVisibility()
 
     def _updateAnchorEstimatorVisibility(self):
@@ -2413,10 +2549,21 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.humanizationResetBtn.setText(t("humanization_reset", "Reset to Defaults"))
 
         self.targetPriorityGroup.titleLabel.setText(t("target_priority", "Target Priority"))
+        self.recoilGroup.titleLabel.setText(t("recoil_group", "Recoil Pattern"))
+        for _a, (_k, _title, _desc) in _RECOIL_TEXT.items():
+            _c = getattr(self, _a)
+            _c.titleLabel.setText(t(_k, _title))
+            _c.contentLabel.setText(t(_k + "_desc", _desc))
+        self.predictionAccelCard.titleLabel.setText(t("prediction_accel", "Lead Acceleration"))
+        self.predictionAccelCard.contentLabel.setText(t("prediction_accel_desc", "Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points."))
         self.targetPriorityModeCard.titleLabel.setText(t("target_priority_mode", "Priority Mode"))
         self.targetPriorityModeCard.contentLabel.setText(t("target_priority_mode_desc", "How to select the best target"))
         self.targetPriorityWeightCard.titleLabel.setText(t("target_priority_confidence_weight", "Confidence Weight"))
         self.targetPriorityWeightCard.contentLabel.setText(t("target_priority_weight_desc", "Used in Composite mode only"))
+        for _a, (_k, _title, _desc) in _PROXIMITY_TEXT.items():
+            _c = getattr(self, _a)
+            _c.titleLabel.setText(t(_k, _title))
+            _c.contentLabel.setText(t(_k + "_desc", _desc))
 
         self.trackingGroup.titleLabel.setText(t("target_tracking", "Target Tracking"))
         self.mathGroup.titleLabel.setText(t("aim_tuning_group", "Advanced Aim Tuning"))
@@ -2442,7 +2589,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.predictionEnableCard.contentLabel.setText(t("prediction_desc", "Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon."))
         self.predictionHorizonCard.titleLabel.setText(t("prediction_horizon", "Aim Lead Horizon"))
         self.predictionMaxVelCard.titleLabel.setText(t("prediction_max_velocity", "Max Velocity Cap"))
-        self.predictionMaxVelCard.contentLabel.setText(t("prediction_max_vel_desc", "Velocity spikes above this are treated as detection jumps and reset prediction"))
+        self.predictionMaxVelCard.contentLabel.setText(t("prediction_max_vel_desc", "Speeds above this (times the Scope Zoom) only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead"))
         self.predictionHistoryCard.titleLabel.setText(t("prediction_history", "Aim Lead History"))
         self.predictionHistoryCard.contentLabel.setText(t("prediction_history_desc", "How many recent detections the Aim Lead velocity estimate uses."))
         self.stickyLockCard.titleLabel.setText(t("sticky_lock_enabled", "Sticky Target Lock"))

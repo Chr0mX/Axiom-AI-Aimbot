@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from typing import List
 
-from PyQt6.QtCore import QEvent, QObject, QTimer
+from PyQt6.QtCore import QEvent, QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from core import ui_layout
 
 
 class TwoColumnBand(QWidget):
+    reflowed = pyqtSignal()          # after every reflow pass (visible-group set may have changed)
+
     def __init__(self, parent: QWidget | None = None, max_columns: int = 2):
         super().__init__(parent)
         self._max = max_columns
@@ -41,6 +43,9 @@ class TwoColumnBand(QWidget):
 
     def columnCount(self) -> int:
         return len(self._columns)
+
+    def visibleGroupCount(self) -> int:
+        return sum(1 for g in self._groups if g.isVisibleTo(self))
 
     def _build(self, n: int) -> None:
         while self._row.count():
@@ -71,6 +76,12 @@ class TwoColumnBand(QWidget):
         self._schedule()
 
     def _reflow(self) -> None:
+        try:
+            self._reflowImpl()
+        finally:
+            self.reflowed.emit()
+
+    def _reflowImpl(self) -> None:
         self._pending = False
         n = ui_layout.columns_for_width(self.width() or 10_000, self._max)
         vis = tuple(g.isVisibleTo(self) for g in self._groups)

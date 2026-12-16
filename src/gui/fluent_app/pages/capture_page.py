@@ -7,29 +7,25 @@ import sys
 import subprocess
 import time
 from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal
-from PyQt6.QtGui import QImage, QPixmap
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QMessageBox, QVBoxLayout
 from qfluentwidgets import (
     FluentIcon,
     ComboBox, PushButton, BodyLabel, SegmentedWidget,
-    CaptionLabel, SwitchButton, LineEdit,
+    CaptionLabel, LineEdit,
 )
 from ..components.ui_kit import Card, SettingCard, SwitchSettingCard, SettingCardGroup
 from ..components.slider_spin_card import SliderSpinCard
 from ..components.notify import notify
 from ..base_page import BasePage
 from ..language_manager import t
-from ..theme_colors import ThemeColors
 from core.hud_categories import CATEGORY_ORDER, CATEGORY_LABELS, parse_hud_status
 from core.paths import src_dir
 from core.uvc_engine import ENGINES, apply_engine, engine_from_config, saved_engine, video_format_choices
 
 # DirectShow engine choice (core/uvc_engine.py): labels in ENGINES order.
 _UVC_ENGINE_LABELS = ("OpenCV (default)", "Native DLL (v2)", "FFmpeg subprocess")
-_PREVIEW_DESC = ("Live view of what Axiom captures (UVC / NDI / UDP). Weapon detection reads its "
-                 "region from this preview, so keep it on while a weapon-detection method is used.")
-_PREVIEW_DESC_NEEDED = ("Off, but weapon detection is on and has no frame to read: turn this on, "
-                        "or give the HUD its own UDP stream.")
+_PREVIEW_DESC = ("Shows the live capture stream (UVC / NDI / UDP) in the side panel. "
+                 "Weapon detection works with this off.")
 
 _UVC_ENGINE_DESC = (
     "OpenCV: the standard DirectShow wrapper. Native DLL: directshow_capture.dll owns the "
@@ -572,12 +568,31 @@ class CapturePage(BasePage):
             parent=self.udpGroup,
         )
 
+        # Dedicated UDP stream for OCR1 (V1 weapon-name reader): the OBS
+        # "UDP Stream (Weapon HUD)" filter sends the weapon text crop here.
+        self.ocrUdpEnabledCard = SwitchSettingCard(
+            FluentIcon.WIFI,
+            "OCR UDP Stream",
+            "Read the weapon text for OCR from its own UDP stream/port "
+            "(OBS \"UDP Stream (Weapon HUD)\" filter) instead of cropping the capture frame",
+            parent=self.udpGroup,
+        )
+
+        self.ocrUdpPortCard = SliderSpinCard(
+            FluentIcon.CONNECT,
+            "OCR UDP Port",
+            1, 65535,
+            suffix="",
+            description="Port the Weapon HUD filter sends its OCR crop to (default 5602)",
+            parent=self.udpGroup,
+        )
+
         # === Preview ===
         self.previewGroup = SettingCardGroup(t("preview_group", "Preview"), self.scrollWidget)
 
         self.uvcPreviewCard = SwitchSettingCard(
             FluentIcon.VIEW,
-            "Capture Preview Window",
+            "Capture Preview Stream",
             _PREVIEW_DESC,
             parent=self.previewGroup
         )
@@ -627,14 +642,14 @@ class CapturePage(BasePage):
         self.ocrScanCard = SettingCard(
             FluentIcon.SEARCH,
             "Scan ROI",
-            "Run OCR on the fixed region once and update the preview below",
+            "Run OCR on the fixed region once and update the ROI preview",
             self.ocrGroup
         )
         self.ocrScanCard.hBoxLayout.addWidget(self.ocrScanBtn, 0, Qt.AlignmentFlag.AlignRight)
         self.ocrScanCard.hBoxLayout.addSpacing(16)
 
         self.ocrResultLabel = BodyLabel("—")
-        self.ocrResultLabel.setWordWrap(True)
+        self.ocrResultLabel.setWordWrap(False)      # a wrapped value was clipped by the fixed-height row
         self.ocrResultCard = SettingCard(
             FluentIcon.DOCUMENT,
             t("ocr_result_title", "Detected"),
@@ -644,40 +659,23 @@ class CapturePage(BasePage):
         self.ocrResultCard.hBoxLayout.addWidget(self.ocrResultLabel, 1, Qt.AlignmentFlag.AlignRight)
         self.ocrResultCard.hBoxLayout.addSpacing(16)
 
+        # Smart Detected: only the held weapon + optic from the OCR1 weapon state (v1_ocr only).
+        self.smartDetectedLabel = BodyLabel("\u2014")
+        self.smartDetectedLabel.setWordWrap(False)
+        self.smartDetectedCard = SettingCard(
+            FluentIcon.ACCEPT,
+            t("smart_detected_title", "Smart Detected"),
+            t("smart_detected_desc", "Held weapon and optic, matched against your weapon profiles"),
+            self.ocrGroup
+        )
+        self.smartDetectedCard.hBoxLayout.addWidget(self.smartDetectedLabel, 1, Qt.AlignmentFlag.AlignRight)
+        self.smartDetectedCard.hBoxLayout.addSpacing(16)
+
         # Categorized weapon/fire-mode/attachment status — only shown for
         # second_inference_mode == 'v2_onnx' (see _refreshOcrDisplay); hidden
         # otherwise, with ocrResultCard's plain text line shown in its place.
         self.weaponStatusWidget = _WeaponStatusPanel(self)
         self.weaponStatusWidget.setVisible(False)
-
-        self.ocrRoiFrame = QFrame(self)
-        self.ocrRoiFrame.setObjectName("ocrRoiFrame")
-        self.ocrRoiFrame.setStyleSheet(
-            "#ocrRoiFrame { background: rgba(255,255,255,0.04); border-radius: 8px; }"
-        )
-        _roi_vbox = QVBoxLayout(self.ocrRoiFrame)
-        _roi_vbox.setContentsMargins(16, 8, 16, 8)
-        _roi_vbox.setSpacing(6)
-
-        _roi_hdr = QHBoxLayout()
-        _roi_hdr.addWidget(CaptionLabel("ROI Preview"))
-        _roi_hdr.addStretch(1)
-        self.ocrLiveToggle = SwitchButton(self.ocrRoiFrame)
-        self.ocrLiveToggle.setText("Live")
-        self.ocrLiveToggle.setChecked(False)
-        _roi_hdr.addWidget(self.ocrLiveToggle)
-        _roi_vbox.addLayout(_roi_hdr)
-
-        self.ocrRoiLabel = QLabel()
-        self.ocrRoiLabel.setFixedHeight(58)
-        self.ocrRoiLabel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.ocrRoiLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.ocrRoiLabel.setStyleSheet(
-            f"background: {ThemeColors.CARD_BACKGROUND.get()}; "
-            f"border: 1px solid {ThemeColors.CARD_BORDER.get()}; "
-            f"border-radius: 8px;"
-        )
-        _roi_vbox.addWidget(self.ocrRoiLabel)
 
         self._ocrRefreshTimer = QTimer(self)
         self._ocrRefreshTimer.setInterval(500)
@@ -719,6 +717,8 @@ class CapturePage(BasePage):
         self.udpGroup.addSettingCard(self.udpRefreshCard)
         self.udpGroup.addSettingCard(self.hudUdpEnabledCard)
         self.udpGroup.addSettingCard(self.hudUdpPortCard)
+        self.udpGroup.addSettingCard(self.ocrUdpEnabledCard)
+        self.udpGroup.addSettingCard(self.ocrUdpPortCard)
         self.addContent(self.udpGroup)
         self.udpGroup.setVisible(False)
 
@@ -732,9 +732,9 @@ class CapturePage(BasePage):
         self.ocrGroup.addSettingCard(self.ocrFpsCard)
         self.ocrGroup.addSettingCard(self.ocrScanCard)
         self.ocrGroup.addSettingCard(self.ocrResultCard)
+        self.ocrGroup.addSettingCard(self.smartDetectedCard)
         self.addContent(self.ocrGroup)
         self.addContent(self.weaponStatusWidget)
-        self.addContent(self.ocrRoiFrame)
 
         self.scrollLayout.addStretch(1)
 
@@ -748,6 +748,7 @@ class CapturePage(BasePage):
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
 uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
+            ocrUdpEnabledCard ocrUdpPortCard
             previewCropCard uvcAlwaysOnTopCard previewFpsCapCard ocrFpsCard
             """.split())
 
@@ -777,6 +778,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.udpRefreshBtn.clicked.connect(self._onUdpRefreshClicked)
         self.hudUdpEnabledCard.checkedChanged.connect(self._onHudUdpEnabledChanged)
         self.hudUdpPortCard.valueChanged.connect(self._onHudUdpPortChanged)
+        self.ocrUdpEnabledCard.checkedChanged.connect(self._onOcrUdpEnabledChanged)
+        self.ocrUdpPortCard.valueChanged.connect(self._onOcrUdpPortChanged)
         self.ocrFpsCard.valueChanged.connect(self._onOcrFpsChanged)
         self.ocrScanBtn.clicked.connect(self._onOcrScanClicked)
 
@@ -890,12 +893,13 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             self.udpPortCard.setValue(int(getattr(self._config, 'udp_bind_port', 5600)))
             self.hudUdpEnabledCard.setChecked(bool(getattr(self._config, 'hud_udp_enabled', False)))
             self.hudUdpPortCard.setValue(int(getattr(self._config, 'hud_udp_bind_port', 5601)))
+            self.ocrUdpEnabledCard.setChecked(bool(getattr(self._config, 'ocr_udp_enabled', False)))
+            self.ocrUdpPortCard.setValue(int(getattr(self._config, 'ocr_udp_bind_port', 5602)))
 
             self.ocrFpsCard.setValue(int(getattr(self._config, 'second_inference_fps', 2)))
 
             self._updateCaptureControlsVisibility(screenshot_method)
             self._updateWeaponDetectVisibility()
-            self._syncRoiLabelSize()
         finally:
             self._isLoadingConfig = False
 
@@ -942,28 +946,24 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         active = mode in ('v1_ocr', 'v2_onnx')
         hud_udp = bool(getattr(cfg, 'hud_udp_enabled', False)) if cfg else False
         self.ocrGroup.setVisible(active)
-        self.ocrRoiFrame.setVisible(active)
+        if active != getattr(self, '_roiActiveShown', None):
+            self._roiActiveShown = active              # the ROI preview section follows weapon detection
+            win = self.window()
+            if hasattr(win, 'updatePreviewPanelVisibility'):
+                win.updatePreviewPanelVisibility()
         if not active:
             self.weaponStatusWidget.setVisible(False)
         self.hudUdpEnabledCard.setVisible(mode == 'v2_onnx')
         self.hudUdpPortCard.setVisible(mode == 'v2_onnx' and hud_udp)
-        # Weapon scans read the preview frame; with the preview off (and no dedicated HUD stream) they get nothing.
+        ocr_udp = bool(getattr(cfg, 'ocr_udp_enabled', False)) if cfg else False
+        self.ocrUdpEnabledCard.setVisible(mode == 'v1_ocr')
+        self.ocrUdpPortCard.setVisible(mode == 'v1_ocr' and ocr_udp)
+        # Weapon scans no longer depend on this switch (the preview frame is always produced on demand).
         preview_on = bool(getattr(cfg, 'uvc_show_window', True)) if cfg else True
-        starved = active and not preview_on and not (mode == 'v2_onnx' and hud_udp)
-        self.uvcPreviewCard.contentLabel.setText(_PREVIEW_DESC_NEEDED if starved else _PREVIEW_DESC)
+        self.uvcPreviewCard.contentLabel.setText(_PREVIEW_DESC)
         # The preview's own options only exist while the preview is on (hidden, values kept).
         for card in (self.previewCropCard, self.uvcAlwaysOnTopCard, self.previewFpsCapCard):
             card.setVisible(preview_on)
-
-    def _syncRoiLabelSize(self):
-        mode = getattr(self._config, 'second_inference_mode', 'off') if self._config else 'off'
-        if mode == 'v2_onnx':
-            from core.hud_inference import _parse_roi, _HUD_ROI_DEFAULT_STR
-            coords = getattr(self._config, 'hud_roi_coords', _HUD_ROI_DEFAULT_STR) or _HUD_ROI_DEFAULT_STR
-            r = _parse_roi(coords) or _parse_roi(_HUD_ROI_DEFAULT_STR)
-            self.ocrRoiLabel.setFixedHeight(r["height"] if r else 88)
-        else:
-            self.ocrRoiLabel.setFixedHeight(58)
 
     def _updateCaptureControlsVisibility(self, screenshot_method):
         is_uvc = (screenshot_method == "uvc")
@@ -1476,6 +1476,16 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             return
         self._config.hud_udp_bind_port = int(value)
 
+    def _onOcrUdpEnabledChanged(self, checked):
+        if self._config:
+            self._config.ocr_udp_enabled = bool(checked)
+            self._updateWeaponDetectVisibility()
+
+    def _onOcrUdpPortChanged(self, value):
+        if self._isLoadingConfig or not self._config:
+            return
+        self._config.ocr_udp_bind_port = int(value)
+
     def _onOcrFpsChanged(self, value: int):
         if self._isLoadingConfig or not self._config:
             return
@@ -1493,77 +1503,12 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             trigger_hud_scan()
         QTimer.singleShot(1500, self._updateRoiPreview)
 
-    _box_logged: bool = False
-    _last_roi_render_sig: tuple | None = None
-
-    @staticmethod
-    def _draw_hud_boxes(roi_rgb: "np.ndarray", boxes: list) -> "np.ndarray":
-        if not boxes:
-            return roi_rgb
-        try:
-            import cv2
-            from core.hud_inference import get_hud_model_size
-            inp_w, inp_h = get_hud_model_size()
-            roi_h, roi_w = roi_rgb.shape[:2]
-            scale = min(inp_w / roi_w, inp_h / roi_h)
-            pad_x = (inp_w - roi_w * scale) / 2
-            pad_y = (inp_h - roi_h * scale) / 2
-            for (x1m, y1m, x2m, y2m, _cid, score) in boxes:
-                px1 = int((x1m - pad_x) / scale)
-                py1 = int((y1m - pad_y) / scale)
-                px2 = int((x2m - pad_x) / scale)
-                py2 = int((y2m - pad_y) / scale)
-                below = score < 0
-                color = (255, 140, 0) if below else (0, 255, 80)  # orange hint / green confirmed
-                label = f"~{abs(score):.0%}" if below else f"{score:.0%}"
-                print(f"[HUD box] model({inp_w}×{inp_h}) scale={scale:.3f} pad=({pad_x:.1f},{pad_y:.1f}) "
-                      f"model_coords=({x1m:.0f},{y1m:.0f},{x2m:.0f},{y2m:.0f}) "
-                      f"roi_px=({px1},{py1},{px2},{py2}) {'HINT' if below else 'DETECT'}")
-                cv2.rectangle(roi_rgb, (px1, py1), (px2, py2), color, 1)
-                cv2.putText(roi_rgb, label, (max(px1, 0), max(py1 - 2, 8)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
-        except Exception as exc:
-            print(f"[HUD box] draw error: {exc}")
-        return roi_rgb
-
     def _updateRoiPreview(self):
-        mode = getattr(self._config, 'second_inference_mode', 'off') if self._config else 'off'
-        if mode == 'v1_ocr':
-            from core.ocr_inference import get_roi_image
-            roi = get_roi_image()
-            boxes = []
-        elif mode == 'v2_onnx':
-            from core.hud_inference import get_hud_roi_image, get_hud_boxes, _parse_roi, _HUD_ROI_DEFAULT_STR
-            roi = get_hud_roi_image()
-            boxes = get_hud_boxes()
-            coords_str = getattr(self._config, 'hud_roi_coords', _HUD_ROI_DEFAULT_STR) or _HUD_ROI_DEFAULT_STR
-            _r = _parse_roi(coords_str) or _parse_roi(_HUD_ROI_DEFAULT_STR)
-            self.ocrRoiLabel.setFixedHeight((_r["height"] if _r else 88))
-        else:
-            return
-        if roi is None:
-            return
-        if roi.ndim != 3 or roi.shape[2] < 3:
-            return
-
-        # Skip redraw when ROI and boxes haven't changed
-        sig = (id(roi), len(boxes), tuple(round(b[5], 3) for b in boxes))
-        if sig == self._last_roi_render_sig:
-            return
-        self._last_roi_render_sig = sig
-
-        h, w = roi.shape[:2]
-        roi_rgb = roi[:, :, :3][:, :, ::-1].copy()  # BGR(A) → RGB
-        if boxes:
-            roi_rgb = self._draw_hud_boxes(roi_rgb, boxes)
-        buf = roi_rgb.tobytes()
-        qimg = QImage(buf, w, h, w * 3, QImage.Format.Format_RGB888)
-        pix = QPixmap.fromImage(qimg)
-        self.ocrRoiLabel.setPixmap(
-            pix.scaled(self.ocrRoiLabel.width(), self.ocrRoiLabel.height(),
-                       Qt.AspectRatioMode.KeepAspectRatio,
-                       Qt.TransformationMode.SmoothTransformation)
-        )
+        """The ROI preview lives in the right-hand preview panel now."""
+        win = self.window()
+        panel = getattr(win, 'previewPanel', None)
+        if panel is not None and hasattr(panel, 'refreshRoiOnce'):
+            panel.refreshRoiOnce()
 
     def _refreshOcrDisplay(self):
         mode = getattr(self._config, 'second_inference_mode', 'off') if self._config else 'off'
@@ -1578,18 +1523,24 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             from core.hud_inference import get_hud_results
             lines = get_hud_results()
             self.weaponStatusWidget.setStatus(parse_hud_status(lines))
-            if getattr(self, 'ocrLiveToggle', None) and self.ocrLiveToggle.isChecked():
-                self._updateRoiPreview()
             return
 
         self.weaponStatusWidget.setVisible(False)
+        self.smartDetectedCard.setVisible(mode == 'v1_ocr')
         if mode != 'v1_ocr':
             return                                  # off: the whole group is hidden by _updateWeaponDetectVisibility()
         self.ocrResultCard.setVisible(True)
+        from core.weapon_state import format_smart_detected
+        self.smartDetectedLabel.setText(format_smart_detected(
+            getattr(self._config, 'weapon_state', None),
+            t("smart_weapon", "Weapon"), t("smart_optic", "Optic"), t("smart_carried", "Carried"),
+            attachments_label=t("smart_attachments", "Attachments")))
+        self._fitValueLabel(self.smartDetectedLabel, self.smartDetectedCard)
         from core.ocr_inference import get_ocr_results
         lines = get_ocr_results()
         if lines:
             self.ocrResultLabel.setText("\n".join(lines))
+            self._fitValueLabel(self.ocrResultLabel, self.ocrResultCard)
         elif self.ocrResultLabel.text() == "Scanning...":
             elapsed = time.monotonic() - getattr(self, '_scan_started', 0)
             if elapsed > 5:
@@ -1597,8 +1548,14 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         else:
             self.ocrResultLabel.setText("—")
 
-        if getattr(self, 'ocrLiveToggle', None) and self.ocrLiveToggle.isChecked():
-            self._updateRoiPreview()
+    @staticmethod
+    def _fitValueLabel(label, card) -> None:
+        """Grow the card to the label's line count: the glass row sizes itself from its title and
+        description only, so a multi-line value would otherwise be clipped (second weapon hidden)."""
+        lines = max(1, label.text().count("\n") + 1)
+        need = lines * label.fontMetrics().lineSpacing() + 24
+        if card.minimumHeight() != need:
+            card.setMinimumHeight(max(need, 56))
 
     # ──────────────────────────────────────────────
     # Retranslate
@@ -1685,22 +1642,26 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             "itself a center crop that excludes the HUD"
         )
         self.hudUdpPortCard.titleLabel.setText("HUD UDP Port")
+        self.ocrUdpEnabledCard.titleLabel.setText("OCR UDP Stream")
+        self.ocrUdpEnabledCard.contentLabel.setText(
+            "Read the weapon text for OCR from its own UDP stream/port "
+            "(OBS \"UDP Stream (Weapon HUD)\" filter) instead of cropping the capture frame"
+        )
+        self.ocrUdpPortCard.titleLabel.setText("OCR UDP Port")
         self.udpRefreshBtn.setText(t("refresh"))
         self.previewGroup.titleLabel.setText(t("preview_group", "Preview"))
-        self.uvcPreviewCard.titleLabel.setText("Capture Preview Window")
+        self.uvcPreviewCard.titleLabel.setText("Capture Preview Stream")
         self._updateWeaponDetectVisibility()
         self.previewCropCard.titleLabel.setText(t("preview_crop_label"))
         self.previewCropCard.contentLabel.setText(t("preview_crop_desc"))
         self.uvcAlwaysOnTopCard.titleLabel.setText("Always On Top")
         self.previewFpsCapCard.titleLabel.setText("Preview FPS Cap")
         self.ocrGroup.titleLabel.setText(t("ocr_inferred_text", "Active Weapon"))
-        self.ocrRoiLabel.setStyleSheet(
-            f"background: {ThemeColors.CARD_BACKGROUND.get()}; "
-            f"border: 1px solid {ThemeColors.CARD_BORDER.get()}; "
-            f"border-radius: 8px;"
-        )
         self.ocrFpsCard.titleLabel.setText("OCR Capture FPS")
         self.ocrScanCard.titleLabel.setText("Scan ROI")
-        self.ocrScanCard.contentLabel.setText("Run OCR on the fixed region once and update the preview below")
+        self.ocrScanCard.contentLabel.setText("Run OCR on the fixed region once and update the ROI preview")
         self.ocrScanBtn.setText("Scan ROI")
         self.ocrResultCard.titleLabel.setText(t("ocr_result_title", "Detected"))
+        self.smartDetectedCard.titleLabel.setText(t("smart_detected_title", "Smart Detected"))
+        self.smartDetectedCard.contentLabel.setText(
+            t("smart_detected_desc", "Held weapon and optic, matched against your weapon profiles"))

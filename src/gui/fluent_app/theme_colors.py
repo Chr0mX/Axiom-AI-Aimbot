@@ -423,6 +423,20 @@ class ThemeColors:
         default_dark=(255, 170, 40, 235)
     )
 
+    # Target link (core/target_relations.py): the connecting line between the two competing detections.
+    # Near = the one closer to the crosshair, far = the other; the same pair of colours is used for the
+    # line gradient and the end markers on every overlay surface.
+    OVERLAY_LINK_NEAR = ColorPairWithAlpha.from_config(
+        "overlay_colors", "link_near",
+        default_light=(0, 160, 80, 235),
+        default_dark=(60, 235, 130, 235)
+    )
+    OVERLAY_LINK_FAR = ColorPairWithAlpha.from_config(
+        "overlay_colors", "link_far",
+        default_light=(200, 40, 140, 235),
+        default_dark=(255, 100, 200, 235)
+    )
+
     # vigem_network stick gauge (overlay.py's _draw_stick_gauge)
     OVERLAY_STICK_RING = ColorPairWithAlpha.from_config(
         "overlay_colors", "stick_ring",

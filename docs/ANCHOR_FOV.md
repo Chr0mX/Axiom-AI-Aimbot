@@ -39,7 +39,8 @@ selection `state.locked_box`; the Tracker source comes from the existing `Target
 ## Anchor source and position
 
 * **Detection** - the detection overlapping the locked target (IoU >= 0.1). With no lock, the detection
-  nearest the FOV centre that intersects the FOV, so the FOV can pick a target up without aiming. A lock
+  the aim would pick (priority from the **crosshair**, `target_priority_mode`) among those that intersect the
+  FOV, so the FOV can pick a target up without aiming and agrees with the aim about the closest target. A lock
   whose box is not among this frame's detections counts as lost.
 * **Tracker** - the tracker's box advanced by its own short extrapolation (it lags the detections by one
   frame; `predicted_center` while temporarily lost). Smoother and survives short detection gaps; ends with
@@ -66,8 +67,13 @@ gliding to the last anchor):
 
 * **Hold** - stay where it is (until an anchor shows up inside the FOV).
 * **Return to Centre** - glide back to the crosshair at the normal follow speed.
-* **Search** - stay and expand the radius to `SEARCH_RADIUS_PX` (300 px, never below the base size) so the
-  tracking system can reacquire.
+* **Search** - stay and expand the radius to `afov_search_radius_pct` (default 150 % of the FOV's own
+  radius, 100-400 %; a config without the setting keeps the old fixed 300 px headroom) so a new target can be
+  found. Among the detections touching the growing FOV it picks the one **the aim would choose**: the same
+  priority rule as target selection (`target_priority_mode` - crosshair distance / confidence / composite),
+  measured from the **crosshair**, not from the stale FOV centre (`resolve_closest_anchor()`, reusing
+  `find_closest_target()`); the FOV then glides to it and shrinks back to its normal size. A lock that
+  reappears among the detections still wins over that pick.
 
 A new anchor is always followed at the normal speed. The radius returns to its base smoothly.
 
@@ -115,7 +121,9 @@ for Anchor too and are the limits and speed of the radius.
 | `afov_position` | center | center / top / bottom |
 | `afov_offset_x/y` | 0 | -1000..1000 px |
 | `afov_follow_speed` | 12 /s | 0.5..100 |
+| `afov_smart_tracking` | off | on / off -- Smart Centre Tracking (see below) |
 | `afov_lost_behavior` | hold | hold / return / search |
+| `afov_search_radius_pct` | 150 % | 100..400 -- Search only: how far the FOV grows, as a share of its own size |
 | `afov_radius_mode` | distance | distance / fixed |
 | `afov_shrink_start` | 0.10 (10 %) | 0..2 -- distance below which the FOV stays at its minimum |
 | `afov_expand_end` | 0.80 (80 %) | start + 0.05..2 -- distance of full size |
@@ -153,3 +161,37 @@ Removed as redundant or too fine-grained; old files, presets and scripts still l
 | FOV Look-ahead (`afov_predict_time_ms`) | opt-in, default off; the aim point has its own Aim Lead | removed, with the predicted-anchor marker on every overlay |
 | `afov_smoothing`, `afov_max_speed`, `afov_lost_delay_ms`, `afov_max_radius` | fine-tuning nobody needed to change | fixed constants (`SMOOTHING`, `MAX_SPEED_PX_S`, `LOST_DELAY_S`, `SEARCH_RADIUS_PX`) |
 | `afov_reacquire` (smooth / fast), `afov_dynamic_radius` | opt-in, default off | removed |
+
+## Centre controller and Smart Centre Tracking
+
+The centre is its own piece, `core/fov_centre.py` (`FovCentreController`): anchor source resolution, smoothing, the
+speed cap and the lost phases. It never computes a radius. `AnchorFovController` (`core/anchor_fov.py`) subclasses
+it and adds only the radius (Anchor's distance / fixed radius and Search widening). Only Anchor mode runs it; Fixed, Adaptive,
+Dynamic and Off keep the FOV centred on the crosshair.
+
+`afov_smart_tracking` (Inference page → *FOV: Movement*, off by default) changes only how the centre moves:
+
+- **Tracker data used**: the tracker's smoothed velocity (`vx/vy`), its last-step velocity (`inst_vx/vy`), `turn_ema`,
+  `conf_ema/hit_ema/stab_ema`, `lock_id`, state and `last_update_t`. Every field is read defensively; a tracker
+  without a field simply gives no lead. Anchor Prediction is not required and not used.
+- **One adaptive follow stage** instead of the input low-pass plus fixed-rate follow: the rate is the Follow Speed
+  scaled by the track's reliability and opened up (up to x3) for a fast target or a large tracking error (real
+  motion, not jitter). Same 4000 px/s speed cap.
+- **Bounded lead** that cancels the follow lag: smoothed velocity x lead time x reliability, never above 60 px or 35 % of
+  the FOV radius. A deceleration, stop, reversal or zig-zag cuts it at once (last-step velocity along the smoothed
+  direction, `turn_ema`); acceleration is only picked up as the smoothed velocity catches up. Speeds below 40 px/s
+  (detector jitter) give none, a lost target's lead fades over 0.3 s, a tracker not updated for 0.5 s gives none.
+- **Switch / reacquire**: a new `lock_id` restarts the lead blend at 0 (ramp 0.25 s), a reacquisition at 0 (ramp 0.15 s),
+  so the old track's velocity never applies to a new target.
+- Tracker source: the measured position (the lead is applied once, not on top of the tracker's own extrapolation).
+  Detection source: the same lead, only while a lock exists. Manual point and closest-candidate picks: no lead.
+- The radius is never touched (tested). An explicit acceleration limit was tried and dropped:
+  with a proportional follow it also limits braking (10000 px/s² overshot a 400 px jump by about 115 px).
+
+Simulation (anchor mode, detection source, Follow Speed 12, 30/60/144 FPS): lag on a 200 px/s target 25-30 px → 1-3 px,
+RMS error on a reversal 31-36 px → 8-10 px, on a 0.7 Hz sweep 43-51 px → 10-14 px, jitter of a still target with 1.5 px
+detector noise unchanged (within 3 %), no overshoot after a stop. Numbers are from the test harness, not a real game.
+
+## Distance Adaptive radius for Adaptive and Dynamic
+
+Adaptive and Dynamic have their own **FOV: Radius** group (`fov_radius_mode`, `fov_shrink_start`, `fov_expand_end`) using the same `distance_scale()` smoothstep as Anchor's Distance Adaptive. The settings are separate from Anchor's `afov_*` ones. *Fixed* (default) keeps each mode's own signals, so nothing changes until *Distance Adaptive* is chosen. The distance is measured from the crosshair to the locked target in `compute_effective_fov()`; the FOV centre stays on the crosshair in these modes.
