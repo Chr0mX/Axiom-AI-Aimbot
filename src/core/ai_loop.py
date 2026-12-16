@@ -20,7 +20,12 @@ from win_utils import is_key_pressed
 logger = logging.getLogger(__name__)
 
 from . import ai_aiming
+from . import pipeline_stats as _ps
+from . import startup_timing as _startup_timing
+from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
 from .ai_aiming import process_aiming
+from .target_relations import TargetRelations, link_endpoints
+from .weapon_context import ContextTracker, load_book, refresh_context
 from .ai_loop_state import LoopState
 from .detection_semantics import filter_detections_by_target_class, sync_detection_class_names_from_backend
 from .anchor_fov import anchor_fov_active, clear_anchor_fov, update_anchor_fov
@@ -49,6 +54,7 @@ from .inference import (
     non_max_suppression,
     postprocess_outputs,
     preprocess_image,
+    prepare_frame_u8,
 )
 from .session_utils import inference_controller
 from .target_tracking import (
@@ -168,6 +174,10 @@ def _probe_model_input_size(session, abs_model_path: str) -> int:
     except Exception:
         logger.warning("[AI] Could not probe the model input size from %s", abs_model_path, exc_info=True)
     return 0
+
+
+def _gpu_pre_create(model):
+    return create_preprocessor(model)
 
 
 _hot_swap_skip_logged: tuple | None = None
@@ -421,6 +431,34 @@ _CMC_SIZE = 128
 IDLE_DETECT_INTERVAL_S = 0.05
 
 
+def _hud_weapon_status(config=None):
+    """Current weapon / optic readings: the V2 HUD detector's (``parse_hud_status`` of its result lines),
+    or, with V1 OCR, the confirmed OCR weapon state (``active`` is only set when one slot is readable)."""
+    if config is not None and getattr(config, 'second_inference_mode', 'off') == 'v1_ocr':
+        from .ocr_inference import get_weapon_state
+        from .weapon_state import status_from_state
+        return status_from_state(get_weapon_state())
+    from .hud_categories import parse_hud_status
+    from .hud_inference import get_hud_results
+    return parse_hud_status(get_hud_results())
+
+
+_VK_LBUTTON = 0x01
+
+
+def _fire_held(config) -> bool:
+    """Is the player firing right now: the left mouse button (also set by Axiom's own spray, which presses it)
+    or one of the Auto-Fire keys."""
+    try:
+        if is_key_pressed(_VK_LBUTTON):
+            return True
+        return any(k and is_key_pressed(k) for k in (getattr(config, 'auto_fire_key', 0),
+                                                    getattr(config, 'auto_fire_key2', 0)))
+    except Exception:
+        log_throttled(logger, "recoil_fire_key", logging.WARNING, "[Recoil] fire-key read failed", exc_info=True)
+        return False
+
+
 def ai_logic_loop(
     config: Config,
     model: ort.InferenceSession,
@@ -438,6 +476,8 @@ def ai_logic_loop(
     def _is_active() -> bool:
         return config.Running and _active_loop_token is loop_token
 
+    _ps.install_gc_hook()   # GC pauses show up as the 'gc' pipeline stage
+    _ps.start_watchdog()    # 1 ms sleeper: oversleep = 'gil_lag' (GIL / OS stall)
     input_name = model.get_inputs()[0].name
     is_end2end = detect_end2end_output(model)
     logger.info("[AI Loop] Model output format: %s", "end-to-end [N, 6]" if is_end2end else "raw grid")
@@ -503,6 +543,7 @@ def ai_logic_loop(
     ema_post = 0.0
     last_stats_print = time.perf_counter()
     last_detection_run_time = 0.0
+    _last_detection_end = [0.0]          # end of the previous detection pass (pipeline_stats loop_period)
     capture_resume_t = 0.0  # perf_counter() when capture last resumed after a detection pause
 
     # Two independent locks to eliminate cross-contention:
@@ -637,6 +678,8 @@ def ai_logic_loop(
                     captured_t = last_capture_perf
                     captured_frame = capture_frame(_capture_backend[0], target_region)
                     captured_region = target_region
+                    if captured_frame is not None:
+                        _ps.add('grab', time.perf_counter() - captured_t)
 
                     if captured_frame is not None and _capture_backend_is_stale(
                         _capture_backend[0], _SOURCE_FRAME_MAX_AGE_S
@@ -694,6 +737,8 @@ def ai_logic_loop(
             if _capture_backend[0] is not None:
                 _cleanup_capture(_capture_backend[0])
 
+    _gpu_pre: dict = {'pre': None, 'model_id': None, 'failed': False}
+
     def _preprocess_worker() -> None:
         _set_thread_priority(getattr(config, 'thread_priority', 'high'))
         last_frame_seq: int = -1
@@ -739,9 +784,26 @@ def ai_logic_loop(
                     state.cam_drift_y = 0.0
 
                 _frame_is_square = frame.shape[0] == frame.shape[1]
-                tensor, lb_scale, lb_pad_x, lb_pad_y = preprocess_image(
-                    frame, config.model_input_size, fast_resize=_frame_is_square
-                )
+                _pp0 = time.perf_counter()
+                tensor = None
+                if gpu_pre_decide(config, _io_binding[0] is not None, _gpu_pre):
+                    if _gpu_pre['pre'] is None or _gpu_pre['model_id'] != id(model):
+                        _gpu_pre['pre'] = _gpu_pre_create(model)
+                        _gpu_pre['model_id'] = id(model)
+                        _gpu_pre['failed'] = _gpu_pre['pre'] is None
+                        logger.info("[AI] GPU preprocessing %s",
+                                    "active" if _gpu_pre['pre'] is not None else "unavailable, using CPU preprocessing")
+                    if _gpu_pre['pre'] is not None:
+                        _u8, lb_scale, lb_pad_x, lb_pad_y = prepare_frame_u8(
+                            frame, config.model_input_size, fast_resize=_frame_is_square)
+                        tensor = _gpu_pre['pre'].run(_u8)
+                        if tensor is None:                       # runtime failure: CPU path from now on
+                            _gpu_pre['failed'] = True
+                if tensor is None:
+                    tensor, lb_scale, lb_pad_x, lb_pad_y = preprocess_image(
+                        frame, config.model_input_size, fast_resize=_frame_is_square
+                    )
+                _ps.add('preprocess', time.perf_counter() - _pp0)
                 put_latest(_tensor_queue, (tensor, lb_scale, lb_pad_x, lb_pad_y, region, frame_t), timeout=0.05)
             except Exception:
                 now_err = time.perf_counter()
@@ -961,6 +1023,9 @@ def ai_logic_loop(
                     config.display_locked_box_is_decaying = False
                     config.aim_prediction_active = False
                     config.anchor_debug = None
+                    config.target_link = None
+                    if state.relations is not None:
+                        state.relations.reset()
                     _set_makcu_move_lock(config, False)
                     # Pause capture and preprocessing as well, so the capture
                     # thread, the uvc/udp decode (see _decode_wanted() in
@@ -1020,7 +1085,7 @@ def ai_logic_loop(
                 input_tensor, lb_scale, lb_pad_x, lb_pad_y, latest_region, state.frame_capture_t = _pre_result
                 if state.frame_capture_t < capture_resume_t:
                     continue  # preprocessed before a detection pause; too old to aim at
-                if input_tensor.shape[2] != config.model_input_size:
+                if tensor_spatial_size(input_tensor) != config.model_input_size:
                     continue  # stale tensor from a size transition; discard silently
                 t1 = time.perf_counter()
                 t2 = t3 = t4 = None
@@ -1030,17 +1095,29 @@ def ai_logic_loop(
                     iob = _io_binding[0]
                     if iob is not None:
                         try:
-                            iob.bind_cpu_input(input_name, input_tensor)
+                            if isinstance(input_tensor, np.ndarray):
+                                iob.bind_cpu_input(input_name, input_tensor)
+                            else:                                    # device tensor from GPU preprocessing
+                                iob.bind_ortvalue_input(input_name, input_tensor)
                             for out in model.get_outputs():
                                 iob.bind_output(out.name)
+                            _t_run0 = time.perf_counter()
                             model.run_with_iobinding(iob)
+                            _t_run1 = time.perf_counter()
                             outputs = iob.copy_outputs_to_cpu()
+                            _ps.add('infer_run', _t_run1 - _t_run0)
+                            _ps.add('infer_copy', time.perf_counter() - _t_run1)
                         except Exception:
                             _io_binding[0] = None
+                            if not isinstance(input_tensor, np.ndarray):
+                                continue                             # device tensor can't feed model.run(); next frame is CPU
                             outputs = model.run(None, {input_name: input_tensor})
                     else:
+                        if not isinstance(input_tensor, np.ndarray):
+                            continue
                         outputs = model.run(None, {input_name: input_tensor})
                     t3 = time.perf_counter()
+                    _startup_timing.mark_once("AI first inference completed")   # first successful model run
                     boxes, confidences, class_ids = postprocess_outputs(
                         outputs,
                         latest_region['width'],
@@ -1054,6 +1131,7 @@ def ai_logic_loop(
                         letterbox_pad_y=lb_pad_y,
                         is_end2end=is_end2end,
                     )
+                    _t_nms0 = time.perf_counter()
                     # class_ids must go through NMS with the boxes: NMS drops
                     # detections and reorders the survivors by confidence, so
                     # a separately-held class_ids list stops matching boxes
@@ -1062,6 +1140,10 @@ def ai_logic_loop(
                         boxes, confidences, class_ids=class_ids,
                     )
                     t4 = time.perf_counter()
+                    _ps.add('queue_wait', t1 - t0)
+                    _ps.add('infer', t3 - t2)             # bind + run + copy outputs to the CPU
+                    _ps.add('postprocess', _t_nms0 - t3)
+                    _ps.add('nms', t4 - _t_nms0)
                     config.last_detection_time = time.time()
                     config.detection_frame_count = int(getattr(config, 'detection_frame_count', 0)) + 1
                 except (RuntimeError, ValueError) as e:
@@ -1107,12 +1189,13 @@ def ai_logic_loop(
                     # (the shrink modes never run). boxes = every detection that
                     # passed the class/confidence filters, in capture coordinates.
                     _fov_cx, _fov_cy, _effective_fov_size, _effective_fov_height = update_anchor_fov(
-                        config, state, all_boxes, crosshair_x, crosshair_y, region, current_time)
+                        config, state, all_boxes, crosshair_x, crosshair_y, region, current_time,
+                        confidences=all_confidences)
                 else:
                     clear_anchor_fov(config, state)
                     _fov_cx, _fov_cy = crosshair_x, crosshair_y
                     _effective_fov_size, _effective_fov_height = compute_effective_fov(
-                        config, state, current_time)
+                        config, state, current_time, crosshair_x, crosshair_y)
                 # Published every frame (not just while shrunk) so the in-game
                 # overlay, the UVC/NDI/UDP preview's baked-in overlay, and the
                 # Web ESP overlay all draw/reason about the FOV actually in
@@ -1122,6 +1205,24 @@ def ai_logic_loop(
                 boxes, confidences = filter_boxes_by_fov(
                     boxes, confidences, _fov_cx, _fov_cy, _effective_fov_size, config,
                     fov_height=_effective_fov_height)
+                # Target relationship analysis (opt-in; core/target_relations.py): runs on the same
+                # FOV-filtered candidates process_aiming scores, before it, so its factor and the
+                # published near/far link describe this frame.
+                if getattr(config, 'proximity_enabled', False) or getattr(config, 'show_target_link', False):
+                    _rel = state.relations
+                    if _rel is None:
+                        _rel = state.relations = TargetRelations()
+                    _aim_part = str(getattr(config, 'aim_part', 'head'))
+                    _head_ratio = float(getattr(config, 'head_height_ratio', 0.26))
+                    _aim_xy = [ai_aiming.calculate_aim_target(b, _aim_part, _head_ratio, config) for b in boxes]
+                    _rel.update(boxes, confidences, _aim_xy, crosshair_x, crosshair_y, current_time,
+                                compete_pct=float(getattr(config, 'proximity_compete_pct', 150)),
+                                dwell_s=float(getattr(config, 'proximity_dwell_ms', 120)) / 1000.0)
+                    config.target_link = link_endpoints(_rel.relation)
+                elif state.relations is not None or getattr(config, 'target_link', None) is not None:
+                    if state.relations is not None:
+                        state.relations.reset()
+                    config.target_link = None
                 # NOTE: single_target_mode's reduction to one box used to happen
                 # here, before process_aiming() ever saw the candidate list. That
                 # meant sticky lock's IOU search — which needs the FULL list to
@@ -1144,6 +1245,17 @@ def ai_logic_loop(
                 # New inference result: lets the Web ESP broadcaster send immediately instead of polling.
                 config.detection_seq = (int(getattr(config, 'detection_seq', 0)) + 1) & 0x7FFFFFFF
                 config.latest_all_confidences = all_confidences
+
+                # Recoil pattern: which weapon is in use (HUD detector / OCR1), throttled; off = cleared.
+                if getattr(config, 'recoil_enabled', False):
+                    config.fire_active = _fire_held(config)
+                else:
+                    config.fire_active = False
+                if getattr(config, 'recoil_enabled', False) or getattr(config, 'recoil_context', None) is not None:
+                    if state.weapon_ctx is None:
+                        state.weapon_ctx = ContextTracker(load_book())
+                    state.weapon_ctx_t = refresh_context(
+                        state.weapon_ctx, config, current_time, state.weapon_ctx_t, lambda: _hud_weapon_status(config))
 
                 # aim_start_delay_ms: detection keeps running, but no mouse
                 # movement is sent until the delay since aim engaged has passed.
@@ -1245,6 +1357,14 @@ def ai_logic_loop(
                     if aim_engaged:
                         ai_aiming.apply_idle_micro_jitter(config, state, state.cached_mouse_move_method)
 
+                # Recoil Pattern with no target (opt-in): same player as the on-target path. Also on track-only
+                # frames (a lock held outside the shrunk FOV), hence outside the block above.
+                if aim_engaged and not aimed_this_frame and getattr(config, 'recoil_without_target', False):
+                    ai_aiming.apply_idle_recoil(config, state, state.cached_mouse_move_method, current_time)
+                elif is_aiming and not aim_engaged:
+                    # Inside the Aim Start Delay: nothing is sent, but the pattern clock counts from the first shot.
+                    ai_aiming.advance_recoil(config, state, current_time)
+
                 if config.single_target_mode:
                     config.latest_boxes, config.latest_confidences = reduce_boxes_for_single_target(
                         boxes, confidences,
@@ -1254,6 +1374,13 @@ def ai_logic_loop(
                         confidence_weight=getattr(config, 'target_priority_confidence_weight', 0.5),
                     )
 
+                _t_end = time.perf_counter()
+                _ps.add('aim', _t_end - t4)               # FOV filtering, target selection, aiming, overlay hand-off
+                _ps.add('frame_age', _t_end - state.frame_capture_t)
+                if _last_detection_end[0]:
+                    _ps.add('loop_period', _t_end - _last_detection_end[0])
+                _last_detection_end[0] = _t_end
+                _ps.publish(config)
                 update_queues(
                     overlay_boxes_queue,
                     overlay_confidences_queue,

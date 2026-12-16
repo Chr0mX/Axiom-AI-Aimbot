@@ -35,3 +35,10 @@ commercial licence is held) and the bundled FFmpeg is a GPL v3 build.
 Distributing them together may be a licence conflict. Resolve by obtaining
 commercial licences, replacing the GPL components, or relicensing, and record
 the decision here.
+
+## User-supplied attachment icon packs
+
+`tools/build_attachment_templates.py` turns an icon pack the user already owns into masks in
+`user/attachment_icons/` (git-ignored) so OCR1 can name the attachments in the HUD boxes. Axiom
+ships no such artwork and never commits or uploads it; the pack's own licence and source terms
+stay with whoever supplies it.

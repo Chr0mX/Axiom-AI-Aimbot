@@ -1,0 +1,162 @@
+{
+  "_readme": "Starter template for the Recoil Pattern (Aim page > Recoil Pattern). Axiom copies it to user/weapon_profiles.json the first time Recoil Pattern is on; edit that copy. Per weapon set \"recoil\": {\"pattern\": [[dx, dy], ...], \"interval_ms\": 80, \"loop\": false}: each [dx, dy] is the mouse counts added while that step plays (positive dy pulls down), every step lasts interval_ms, and the last total is held after the end unless loop is true. null = no pattern, no compensation. Names are matched ignoring case and punctuation. 'optics' maps an optic to its zoom and is only used to recognise optic names. The same names also drive OCR1's Smart Detected: OCR text is fuzzy-matched against the weapon and optic names here (OCR confusions like 0/O, dropped hyphens and cut-off names are tolerated; ambiguous text is never guessed). To make a misread name resolve, add \"aliases\": [\"text OCR returns\"] inside that weapon's entry.",
+  "weapons": {
+    "30-30 Repeater": {
+      "recoil": null
+    },
+    "Alternator SMG": {
+      "recoil": null
+    },
+    "Bocek Compound Bow": {
+      "recoil": null
+    },
+    "C.A.R. SMG": {
+      "recoil": null
+    },
+    "Charge Rifle": {
+      "recoil": null
+    },
+    "Devotion LMG": {
+      "recoil": null
+    },
+    "EVA-8 Auto": {
+      "recoil": null
+    },
+    "G7 Scout": {
+      "recoil": null
+    },
+    "Havoc Rifle": {
+      "recoil": null
+    },
+    "Hemlok Burst AR": {
+      "recoil": null
+    },
+    "Kraber": {
+      "recoil": null
+    },
+    "L-STAR EMG": {
+      "recoil": null
+    },
+    "Longbow DMR": {
+      "recoil": null
+    },
+    "M600 Spitfire": {
+      "recoil": null
+    },
+    "Mastiff Shotgun": {
+      "recoil": null
+    },
+    "Mozambique": {
+      "recoil": null
+    },
+    "Mozambique Akimbo": {
+      "recoil": null
+    },
+    "Nemesis Burst AR": {
+      "recoil": null
+    },
+    "P2020": {
+      "recoil": null
+    },
+    "P2020 Akimbo": {
+      "recoil": null
+    },
+    "Peacekeeper": {
+      "recoil": null
+    },
+    "Prowler Burst PDW": {
+      "recoil": null
+    },
+    "R-301 Carbine": {
+      "recoil": null
+    },
+    "R-99 SMG": {
+      "recoil": null
+    },
+    "RE-45": {
+      "recoil": null
+    },
+    "Rampage LMG": {
+      "recoil": null
+    },
+    "Sentinel": {
+      "recoil": null
+    },
+    "Triple Take": {
+      "recoil": null
+    },
+    "VK-47 Flatline": {
+      "recoil": null
+    },
+    "Volt SMG": {
+      "recoil": null
+    },
+    "Wingman": {
+      "recoil": null
+    },
+    "_short_names_used_by_the_smaller_HUD_models": "Same guns again under the shorter names the 25-class HUD models emit; fill in both.",
+    "Alternator": {
+      "recoil": null
+    },
+    "Car": {
+      "recoil": null
+    },
+    "Devotion": {
+      "recoil": null
+    },
+    "Flatline": {
+      "recoil": null
+    },
+    "G7": {
+      "recoil": null
+    },
+    "Havoc": {
+      "recoil": null
+    },
+    "Hemlock": {
+      "recoil": null
+    },
+    "L-star": {
+      "recoil": null
+    },
+    "Nemesis": {
+      "recoil": null
+    },
+    "Prowler": {
+      "recoil": null
+    },
+    "R301": {
+      "recoil": null
+    },
+    "R99": {
+      "recoil": null
+    },
+    "Rampage": {
+      "recoil": null
+    },
+    "Re-45": {
+      "recoil": null
+    },
+    "Spitfire": {
+      "recoil": null
+    },
+    "Volt": {
+      "recoil": null
+    },
+    "p2020": {
+      "recoil": null
+    }
+  },
+  "optics": {
+    "1x Digital Threat": 1,
+    "1x HCOG Classic": 1,
+    "1x Holo": 1,
+    "1x-2x Variable Holo": 2,
+    "2x HCOG Bruiser": 2,
+    "2x-4x Variable AOG": 4,
+    "3x HCOG Ranger": 3,
+    "4x-10x Digital Sniper Threat": 10,
+    "4x-8x Variable Sniper": 8,
+    "6x Sniper": 6
+  }
+}

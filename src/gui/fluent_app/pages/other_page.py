@@ -4,7 +4,7 @@
 import os
 import sys
 from PyQt6.QtCore import Qt, QUrl, QTimer
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication, QFileDialog, QMessageBox
 from PyQt6.QtGui import QDesktopServices, QIcon
 from qfluentwidgets import (
     FluentIcon, PrimaryPushButton,
@@ -19,6 +19,11 @@ from ..theme_colors import ThemeColors
 from ..components.no_wheel_widgets import NoWheelSpinBox
 from win_utils.makcu_mouse import makcu_mouse as _makcu_mouse, is_makcu_connected
 from version import __version__
+
+_RECOIL_IMPORT_DESC = ("Imports per-weapon recoil patterns (auto and burst weapons) from a trajectory JSON file into "
+                       "user/weapon_profiles.json. Then set Recoil Scale on the Aim page.")
+_ATTACH_DESC = ("Names the attachments in the weapon HUD boxes (V1 OCR) from your own icon pack. "
+                "Built once on this PC from the pack's .zip; nothing is uploaded.")
 
 
 class OtherPage(BasePage):
@@ -76,6 +81,70 @@ class OtherPage(BasePage):
         )
         self.threadPriorityCard.hBoxLayout.addWidget(self.threadPriorityCombo, 0, Qt.AlignmentFlag.AlignRight)
         self.threadPriorityCard.hBoxLayout.addSpacing(16)
+
+        # GIL switch interval (core/perf_tuning.py): applied live; the same as launching with AXIOM_SWITCH_INTERVAL_MS.
+        self.switchIntervalCombo = ComboBox()
+        self.switchIntervalCombo.addItems(self._switchIntervalLabels())
+        self.switchIntervalCombo.setMinimumWidth(150)
+        self.switchIntervalCard = SettingCard(
+            FluentIcon.SPEED_OFF,
+            t("switch_interval", "GIL Switch Interval"),
+            t("switch_interval_desc", "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately."),
+            self.perfGroup
+        )
+        self.switchIntervalCard.hBoxLayout.addWidget(self.switchIntervalCombo, 0, Qt.AlignmentFlag.AlignRight)
+        self.switchIntervalCard.hBoxLayout.addSpacing(16)
+
+        # GPU preprocessing (core/gpu_preprocess.py): CUDA / TensorRT only, automatic CPU fallback.
+        self.gpuPreprocessCard = SwitchSettingCard(
+            FluentIcon.SPEED_HIGH,
+            t("gpu_preprocess", "GPU Preprocessing"),
+            t("gpu_preprocess_desc", "Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only, falls back automatically). Compare the Preprocess row in Pipeline Timing."),
+            parent=self.perfGroup
+        )
+
+        # Pipeline timing (core/pipeline_stats.py): live per-stage numbers + a copyable report to share.
+        self.pipelineCard = SettingCard(
+            FluentIcon.SPEED_HIGH,
+            t("pipeline_timing", "Pipeline Timing"),
+            t("pipeline_timing_desc", "Where each frame's time goes while detection runs."),
+            self.perfGroup
+        )
+        self.pipelineCopyBtn = PushButton(t("pipeline_copy", "Copy report"))
+        self.pipelineCard.hBoxLayout.addWidget(self.pipelineCopyBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.pipelineCard.hBoxLayout.addSpacing(16)
+        self.pipelineCopyBtn.clicked.connect(self._onCopyPipelineReport)
+        self._pipelineTimer = QTimer(self)
+        self._pipelineTimer.timeout.connect(self._refreshPipelineText)
+        self._pipelineTimer.start(1000)
+
+        # === Attachment Icons (core/attachment_icon_builder.py) ===
+        # One click: pick the user's own icon pack (.zip) and build user/attachment_icons/ with Qt's SVG
+        # renderer, so OCR1 can name the attachments in the HUD boxes. No terminal, no cairosvg.
+        self.attachGroup = SettingCardGroup(t("attach_icons_group", "Weapon HUD"), self.scrollWidget)
+        self.attachIconsCard = SettingCard(
+            FluentIcon.PHOTO,
+            t("attach_icons_title", "Attachment Icons"),
+            t("attach_icons_desc", _ATTACH_DESC),      # non-empty: an empty card hides its content label for good
+            self.attachGroup
+        )
+        self.attachIconsBtn = PushButton("")
+        self.attachIconsCard.hBoxLayout.addWidget(self.attachIconsBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.attachIconsCard.hBoxLayout.addSpacing(16)
+        self._refreshAttachmentIconsText()
+
+        # === Recoil Patterns (core/recoil_import.py) ===
+        # Import auto/burst trajectory data from a JSON file into user/weapon_profiles.json.
+        self.recoilImportCard = SettingCard(
+            FluentIcon.DOWN,
+            t("recoil_import_title", "Recoil Patterns"),
+            t("recoil_import_desc", _RECOIL_IMPORT_DESC),
+            self.attachGroup
+        )
+        self.recoilImportBtn = PushButton(t("recoil_import_btn", "Import from JSON…"))
+        self.recoilImportCard.hBoxLayout.addWidget(self.recoilImportBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.recoilImportCard.hBoxLayout.addSpacing(16)
+        self._refreshRecoilImportText()
 
         # === 程式控制 ===
         self.programGroup = SettingCardGroup(t("program_control"), self.scrollWidget)
@@ -284,7 +353,15 @@ class OtherPage(BasePage):
 
         # Performance
         self.perfGroup.addSettingCard(self.threadPriorityCard)
+        self.perfGroup.addSettingCard(self.switchIntervalCard)
+        self.perfGroup.addSettingCard(self.gpuPreprocessCard)
+        self.perfGroup.addSettingCard(self.pipelineCard)
         self.addContent(self.perfGroup)
+
+        # Attachment icon library
+        self.attachGroup.addSettingCard(self.attachIconsCard)
+        self.attachGroup.addSettingCard(self.recoilImportCard)
+        self.addContent(self.attachGroup)
 
         # 程式控制
         self.programGroup.addSettingCard(self.showConsoleCard)
@@ -367,6 +444,12 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
 
         # Performance
         self.threadPriorityCombo.currentTextChanged.connect(self._onThreadPriorityChanged)
+        self.switchIntervalCombo.currentIndexChanged.connect(self._onSwitchIntervalChanged)
+        self.gpuPreprocessCard.checkedChanged.connect(self._onGpuPreprocessChanged)
+
+        # Attachment icons
+        self.attachIconsBtn.clicked.connect(self._onBuildAttachmentIcons)
+        self.recoilImportBtn.clicked.connect(self._onImportRecoil)
 
         # 程式控制
         self.showConsoleCard.checkedChanged.connect(self._onShowConsoleChanged)
@@ -381,7 +464,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
 
         # TensorRT 環境檢查
         self.trtRecheckBtn.clicked.connect(self._checkTensorRT)
-        self._checkTensorRT()
+        # The check imports tensorrt and probes DLL folders; run it just after the window is up instead of
+        # while the page is being constructed (the cards fill in a moment later).
+        from PyQt6.QtCore import QTimer as _TrtTimer
+        _TrtTimer.singleShot(1500, self._checkTensorRT)
 
         # MAKCU Hardware — auto-refresh every 3 s
         from PyQt6.QtCore import QTimer as _QTimer
@@ -409,6 +495,15 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             _prio_rev.get(getattr(self._config, 'thread_priority', 'high'), "High"))
         self.threadPriorityCombo.blockSignals(False)
 
+        from core.perf_tuning import SWITCH_INTERVAL_CHOICES_MS, normalize_switch_interval_ms
+        self.switchIntervalCombo.blockSignals(True)
+        self.switchIntervalCombo.setCurrentIndex(
+            SWITCH_INTERVAL_CHOICES_MS.index(normalize_switch_interval_ms(getattr(self._config, 'switch_interval_ms', 0))))
+        self.switchIntervalCombo.blockSignals(False)
+        self.gpuPreprocessCard.blockSignals(True)
+        self.gpuPreprocessCard.setChecked(bool(getattr(self._config, 'gpu_preprocess_enabled', False)))
+        self.gpuPreprocessCard.blockSignals(False)
+
         web_control_on = bool(getattr(self._config, 'web_control_enabled', False))
         self.webControlEnableCard.setChecked(web_control_on)
         self.webControlPortSpin.blockSignals(True)
@@ -435,6 +530,21 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             dlg.exec()
         except Exception as e:
             print(f"[Language] Failed to open language dialog: {e}")
+
+    @staticmethod
+    def _switchIntervalLabels():
+        return [t("switch_interval_default", "Default (5 ms)"), "2 ms", "1 ms", "0.5 ms"]
+
+    def _onSwitchIntervalChanged(self, index):
+        if not self._config or index < 0:
+            return
+        from core import perf_tuning
+        self._config.switch_interval_ms = perf_tuning.SWITCH_INTERVAL_CHOICES_MS[index]
+        perf_tuning.apply_switch_interval(self._config)          # takes effect immediately
+
+    def _onGpuPreprocessChanged(self, checked):
+        if self._config:
+            self._config.gpu_preprocess_enabled = bool(checked)         # the preprocess worker re-reads it per frame
 
     def _onThreadPriorityChanged(self, text):
         if not self._config:
@@ -549,6 +659,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
     def showEvent(self, event):
         super().showEvent(event)
         self._refreshMakcuHwInfo()
+        self._refreshAttachmentIconsText()      # also picks up a library built with the command line tool
 
     def _refreshMakcuHwInfo(self, query: bool = True):
         """Update the MAKCU Hardware labels. query=True also asks the device
@@ -812,9 +923,145 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         if os.path.exists(icon_path):
             self.discordOriginalBtn.setIcon(QIcon(icon_path))
 
+    def _pipelineSummary(self):
+        from core import pipeline_stats as _ps
+        cfg = getattr(self, "_config", None)
+        return _ps.fresh(cfg) if cfg is not None else {}
+
+    def _refreshPipelineText(self):
+        """1 s timer; only does work while this page is visible."""
+        if not self.isVisible():
+            return
+        from core import pipeline_stats as _ps
+        summ = self._pipelineSummary()
+        base = t("pipeline_timing_desc", "Where each frame's time goes while detection runs.")
+        if not summ:
+            self.pipelineCard.contentLabel.setText(base + "  " + t("pipeline_no_data", "No data yet."))
+            return
+        parts = [f"{k} {summ[k]['p50']:.1f}/{summ[k]['p95']:.1f}" for k in _ps.STAGES if k in summ and k not in ("loop_period", "frame_age")]
+        sl = _ps.slowest(summ)
+        self.pipelineCard.contentLabel.setText(base + " p50/p95 ms: " + ", ".join(parts) + (f". Slowest: {sl}" if sl else ""))
+
+    def _onCopyPipelineReport(self):
+        from core import pipeline_stats as _ps
+        cfg = getattr(self, "_config", None)
+        summ = self._pipelineSummary()
+        ctx = {}
+        if cfg is not None:
+            ctx = {"version": __version__, "capture": getattr(cfg, "screenshot_method", ""),
+                   "provider": getattr(cfg, "current_provider", ""), "model": os.path.basename(str(getattr(cfg, "model_path", ""))),
+                   "capture_fps_limit": round(1.0 / cfg.screenshot_interval) if getattr(cfg, "screenshot_interval", 0) else "",
+                   "fov_size": getattr(cfg, "fov_size", ""), "model_input": getattr(cfg, "model_input_size", "")}
+        QApplication.clipboard().setText(_ps.format_report(summ, ctx) if summ else "No pipeline data yet (detection must be running).")
+        from ..components.notify import notify
+        notify(self, "success", t("pipeline_timing", "Pipeline Timing"), t("pipeline_copied", "Report copied to the clipboard"))
+
+    def _refreshAttachmentIconsText(self):
+        """Description + button text of the Attachment Icons card from what is on disk."""
+        from core import attachment_icon_builder as _aib
+        from core import attachment_icons as _ai
+        icons, items = _aib.library_status(_ai.library_dir())
+        base = t("attach_icons_desc", _ATTACH_DESC)
+        if icons:
+            status = t("attach_icons_ready", "{items} attachments ready ({icons} icons).").format(items=items, icons=icons)
+            btn = t("attach_icons_rebuild", "Rebuild from zip…")
+        else:
+            status = t("attach_icons_none", "Not built yet.")
+            btn = t("attach_icons_build", "Build from zip…")
+        self.attachIconsCard.contentLabel.setText(base + "  " + status)
+        self.attachIconsBtn.setText(btn)
+
+    def _onBuildAttachmentIcons(self):
+        """Pick the icon pack zip and build the library synchronously (a few dozen tiny SVGs)."""
+        from core import attachment_icon_builder as _aib
+        from core import attachment_icons as _ai
+        from ..components.notify import notify
+        from ..components.svg_mask import render_svg_mask
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("attach_icons_pick", "Select the attachment icon pack"), "", "Zip archives (*.zip)")
+        if not path:
+            return
+        title = t("attach_icons_title", "Attachment Icons")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = _aib.build_library(path, _ai.library_dir(), render_svg_mask, force=True)
+        except _aib.BuildError as e:
+            notify(self, "error", title, f"{t('attach_icons_failed', 'Could not build the library')}: {e}")
+            return
+        except Exception as e:  # noqa: BLE001 - a missing cv2 or a Qt problem must show, not crash the page
+            notify(self, "error", title, f"{t('attach_icons_failed', 'Could not build the library')}: {type(e).__name__}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._refreshAttachmentIconsText()
+        notify(self, "success", title,
+               t("attach_icons_built", "{items} attachments built ({icons} icons).").format(items=res.items, icons=res.icons))
+
+    def _refreshRecoilImportText(self):
+        """Description of the Recoil Patterns card: how many weapons already have a pattern."""
+        from core import recoil_import as _ri
+        from core.paths import user_path
+        n = 0
+        try:
+            p = user_path("weapon_profiles.json")
+            if os.path.exists(p):
+                n = _ri.count_patterns(_ri.read_json(p))
+        except (OSError, ValueError):
+            n = 0
+        base = t("recoil_import_desc", _RECOIL_IMPORT_DESC)
+        status = (t("recoil_import_status", "{n} weapons have a pattern.").format(n=n) if n
+                  else t("recoil_import_none", "No patterns yet."))
+        self.recoilImportCard.contentLabel.setText(base + "  " + status)
+
+    def _onImportRecoil(self):
+        """Pick a trajectory JSON and merge its auto/burst patterns into user/weapon_profiles.json."""
+        from core import recoil_import as _ri
+        from ..components.notify import notify
+        title = t("recoil_import_title", "Recoil Patterns")
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("recoil_import_pick", "Select the recoil trajectory file"), "", "JSON Files (*.json)")
+        if not path:
+            return
+        force = False
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = _ri.run_import(path, dry_run=False, force=False)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if res.error:
+            notify(self, "error", title, f"{t('recoil_import_failed', 'Could not import')}: {res.error}")
+            self._refreshRecoilImportText()
+            return
+        if res.blocked:
+            ask = QMessageBox.question(
+                self, title,
+                t("recoil_import_replace", "{n} weapons already have a pattern. Replace them?").format(n=res.blocked),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if ask == QMessageBox.StandardButton.Yes:
+                force = True
+        if force:
+            res = _ri.run_import(path, force=True)
+            if res.error:
+                notify(self, "error", title, f"{t('recoil_import_failed', 'Could not import')}: {res.error}")
+                self._refreshRecoilImportText()
+                return
+        self._refreshRecoilImportText()
+        if not res.imports:
+            notify(self, "warning", title, t("recoil_import_nothing", "No weapons imported ({n} skipped).").format(n=len(res.skipped)))
+            return
+        notify(self, "success", title,
+               t("recoil_import_done", "{n} weapons imported, {s} skipped. Set Recoil Scale on the Aim page.")
+               .format(n=len(res.imports), s=len(res.skipped)))
+
     def retranslateUi(self):
         """刷新翻譯"""
         super().retranslateUi()
+        self.recoilImportCard.titleLabel.setText(t("recoil_import_title", "Recoil Patterns"))
+        self.recoilImportBtn.setText(t("recoil_import_btn", "Import from JSON…"))
+        self._refreshRecoilImportText()
+        self.attachGroup.titleLabel.setText(t("attach_icons_group", "Weapon HUD"))
+        self.attachIconsCard.titleLabel.setText(t("attach_icons_title", "Attachment Icons"))
+        self._refreshAttachmentIconsText()
 
         # 群組標題
         self.appSettingsGroup.titleLabel.setText(t("app_settings", "Application"))
@@ -827,6 +1074,17 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.threadPriorityCard.titleLabel.setText(t("thread_priority", "Thread Priority"))
         self.threadPriorityCard.contentLabel.setText(
             t("thread_priority_desc", "CPU priority for inference, capture and preprocess threads. Takes effect on next inference start."))
+        self.switchIntervalCard.titleLabel.setText(t("switch_interval", "GIL Switch Interval"))
+        self.switchIntervalCard.contentLabel.setText(
+            t("switch_interval_desc", "How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately."))
+        self.gpuPreprocessCard.titleLabel.setText(t("gpu_preprocess", "GPU Preprocessing"))
+        self.gpuPreprocessCard.contentLabel.setText(
+            t("gpu_preprocess_desc", "Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only, falls back automatically). Compare the Preprocess row in Pipeline Timing."))
+        _si = self.switchIntervalCombo.currentIndex()
+        self.switchIntervalCombo.blockSignals(True)
+        self.switchIntervalCombo.setItemText(0, t("switch_interval_default", "Default (5 ms)"))
+        self.switchIntervalCombo.setCurrentIndex(_si)
+        self.switchIntervalCombo.blockSignals(False)
 
         # 程式控制
         self.showConsoleCard.titleLabel.setText(t("show_console"))
@@ -870,6 +1128,8 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.dmlDllCard.titleLabel.setText(t("dml_dll_path", "DirectML DLL Path"))
         self.dmlEmbeddedPathCard.titleLabel.setText(t("dml_embedded_path", "Embedded ORT-DirectML Path"))
 
+        self.pipelineCard.titleLabel.setText(t("pipeline_timing", "Pipeline Timing"))
+        self.pipelineCopyBtn.setText(t("pipeline_copy", "Copy report"))
         self._checkTensorRT()
 
         # 關於內容

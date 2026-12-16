@@ -38,6 +38,42 @@ try:
 except ImportError:
     HAS_THEME_COLORS = False
 
+# --- Optional-module availability, resolved off the GUI thread ---
+# update_display() runs on the GUI thread every 50 ms. A first-time `import dxcam` / `import cyndilib` there would
+# block the panel for as long as the import takes, so the import is attempted once on a worker thread and the
+# panel shows a neutral state until the result is known.
+_optional_import_state: dict = {}          # module name -> True / False once the attempt finished
+_optional_import_started: set = set()
+_optional_import_lock = threading.Lock()
+
+
+def _optional_module_available(name: str):
+    """True / False once ``import name`` has been attempted; None while the first attempt is still running.
+
+    Never imports on the calling thread, except that a module already in ``sys.modules`` counts as available.
+    """
+    if sys.modules.get(name) is not None:
+        return True
+    with _optional_import_lock:
+        if name in _optional_import_state:
+            return _optional_import_state[name]
+        if name in _optional_import_started:
+            return None
+        _optional_import_started.add(name)
+
+    def _probe() -> None:
+        try:
+            __import__(name)
+            ok = True
+        except Exception:
+            ok = False
+        with _optional_import_lock:
+            _optional_import_state[name] = ok
+
+    threading.Thread(target=_probe, name=f"status-probe-{name}", daemon=True).start()
+    return None
+
+
 # --- Structures required for Win32 Acrylic effect ---
 class _ACCENT_POLICY(ctypes.Structure):
     _fields_ = [
@@ -963,15 +999,13 @@ class StatusPanel(QWidget):
         screenshot_color = None
 
         if current_screenshot_method == 'dxcam':
-            try:
-                import dxcam  # type: ignore[import-not-found]
-                if dxcam is not None:
-                    disp_screenshot += " ✓"
-                    screenshot_color = FluentColors.to_css_rgba(FluentColors.get_success_color())
-                else:
-                    disp_screenshot += " ✗"
-                    screenshot_color = FluentColors.to_css_rgba(FluentColors.get_error_color())
-            except Exception:
+            _dx_ok = _optional_module_available('dxcam')
+            if _dx_ok is None:                   # first import still running on a worker thread
+                disp_screenshot += " …"
+            elif _dx_ok:
+                disp_screenshot += " ✓"
+                screenshot_color = FluentColors.to_css_rgba(FluentColors.get_success_color())
+            else:
                 disp_screenshot += " ✗"
                 screenshot_color = FluentColors.to_css_rgba(FluentColors.get_error_color())
         elif current_screenshot_method == 'mss':
@@ -981,12 +1015,13 @@ class StatusPanel(QWidget):
             disp_screenshot += " ✓"
             screenshot_color = FluentColors.to_css_rgba(FluentColors.get_success_color())
         elif current_screenshot_method == 'ndi':
-            try:
-                import cyndilib  # type: ignore[import-not-found]
-                if cyndilib is not None:
-                    disp_screenshot += " ✓"
-                    screenshot_color = FluentColors.to_css_rgba(FluentColors.get_success_color())
-            except Exception:
+            _ndi_ok = _optional_module_available('cyndilib')
+            if _ndi_ok is None:                  # first import still running on a worker thread
+                disp_screenshot += " …"
+            elif _ndi_ok:
+                disp_screenshot += " ✓"
+                screenshot_color = FluentColors.to_css_rgba(FluentColors.get_success_color())
+            else:
                 disp_screenshot += " ✗"
                 screenshot_color = FluentColors.to_css_rgba(FluentColors.get_error_color())
         elif current_screenshot_method == 'udp':

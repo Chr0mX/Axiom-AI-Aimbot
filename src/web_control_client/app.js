@@ -985,10 +985,10 @@
           updateUvcSubVisibility();
         }
         if (tab === "inference" && (key === "fov_mode" || key === "fov_retention_enabled")) updateFovReduceVisibility();
-        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode")) updateAnchorFovVisibility();
+        if (tab === "inference" && (key === "afov_source" || key === "afov_lost_behavior" || key === "afov_radius_mode" || key === "fov_radius_mode")) updateAnchorFovVisibility();
         if (tab === "inference" && (key === "anchor_enabled" || key === "fov_mode")) updateAnchorVisibility();
         if (tab === "inference" && key === "second_inference_mode") updateWeaponDetectVisibility(value);
-        if (tab === "capture" && key === "hud_udp_enabled") updateWeaponDetectVisibility();
+        if (tab === "capture" && (key === "hud_udp_enabled" || key === "ocr_udp_enabled")) updateWeaponDetectVisibility();
         if (tab === "inference" && key === "detect_mode") updateDetectModeVisibility();
         if (tab === "aim" && HUMANIZATION_TOGGLE_KEYS.indexOf(key) !== -1) updateHumanizationVisibility();
         if (tab === "aim" && AIM_TUNING_TOGGLE_KEYS.indexOf(key) !== -1) updateAimTuningVisibility();
@@ -1009,8 +1009,9 @@
   }
 
   // Mirrors inference_page.py's _updateFovReduceVisibility()/_updateTrackingVisibility():
-  // the shrink settings need a shrinking FOV mode (Fixed/Adaptive/Dynamic); Dynamic Safeguards only in
-  // Dynamic; the retention cards need Sticky Target Lock too (the lock settings are on the Aim tab).
+  // Dynamic Safeguards only in Dynamic; the retention cards need a shrinking mode and Sticky Target
+  // Lock too (the lock settings are on the Aim tab). The size cards live in FOV: Radius
+  // (updateAnchorFovVisibility()).
   function updateFovReduceVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
@@ -1019,42 +1020,48 @@
     var sticky = !!d.sticky_lock_enabled;
     var ret = el("inf-fov_retention_enabled") ? el("inf-fov_retention_enabled").checked : !!d.fov_retention_enabled;
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    // Anchor FOV owns the centre and radius: the shrink cards only apply to Fixed/Adaptive/Dynamic.
     var shrink = on;
-    show("inf-fov-min-size-card", shrink);
-    show("inf-fov-min-duration-card", shrink);
     show("inf-fov-mode-card", true);
     show("inf-fov-dynsafe-card", shrink && mode === "dynamic");
-    show("inf-fov-recovery-card", shrink);
     show("inf-fov-retention-card", shrink && sticky);
     show("inf-fov-retention-pct-card", shrink && sticky && ret);
     updateAnchorFovVisibility();
     show("inf-sticky-hint-card", shrink && !sticky);
   }
 
-  // Mirrors inference_page.py's _updateAnchorFovVisibility(): the Anchor FOV groups appear only
-  // in Anchor mode; Position needs a box source (Manual is a point from the crosshair; the
-  // offsets apply to every source).
+  // Mirrors inference_page.py's _updateAnchorFovVisibility(): Anchor mode shows all four FOV groups
+  // (FOV: Radius is Anchor-only). Min Size / Duration / Recovery sit next to FOV Mode and show for the
+  // shrinking modes and Anchor's distance radius. Position needs a box source (Manual is a point from
+  // the crosshair).
   function updateAnchorFovVisibility() {
     var d = lastSettings.inference || {};
     var el = function (id) { return document.getElementById(id); };
     var val = function (key, fallback) { var e = el("inf-" + key); return e ? (e.type === "checkbox" ? e.checked : e.value) : (d[key] !== undefined ? d[key] : fallback); };
     var mode = val("fov_mode", "off");
     var anchor = mode === "anchor";
+    var shrink = mode === "fixed" || mode === "adaptive" || mode === "dynamic";
     var src = val("afov_source", "detection");
     var show = function (id, v) { var c = el(id); if (c) c.classList.toggle("hidden", !v); };
-    ["anchor", "move", "radius", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
+    ["anchor", "move", "lost"].forEach(function (k) { show("inf-afov-sec-" + k, anchor); });
+    show("inf-afov-sec-radius", anchor);
     show("inf-afov-position-card", anchor && src !== "manual");
-    // Distance Adaptive: the start/end distances apply, and the shared shrink settings (minimum size
-    // and the two durations) are shown for Anchor too (inference_page.py does the same).
     var dist = val("afov_radius_mode", "distance") === "distance";
+    show("inf-afov-searchradius-card", anchor && val("afov_lost_behavior", "hold") === "search");
+    show("inf-afov-radiusmode-card", anchor);
     show("inf-afov-shrinkstart-card", anchor && dist);
     show("inf-afov-expandend-card", anchor && dist);
-    if (anchor && dist) {
-      show("inf-fov-min-size-card", true);
-      show("inf-fov-min-duration-card", true);
-      show("inf-fov-recovery-card", true);
-    }
+    // FOV: Radius for Adaptive / Dynamic (own settings, same curve)
+    var adaptiveLike = mode === "adaptive" || mode === "dynamic";
+    var fdist = val("fov_radius_mode", "fixed") === "distance";
+    show("inf-fov-sec-radius", adaptiveLike);
+    show("inf-fov-radiusmode-card", adaptiveLike);
+    show("inf-fov-shrinkstart-card", adaptiveLike && fdist);
+    show("inf-fov-expandend-card", adaptiveLike && fdist);
+    // Distance Adaptive reuses the shared shrink settings (minimum size and the two durations)
+    var reuse = shrink || (anchor && dist);
+    show("inf-fov-min-size-card", reuse);
+    show("inf-fov-min-duration-card", reuse);
+    show("inf-fov-recovery-card", reuse);
   }
 
   // Mirrors inference_page.py's _updateAnchorVisibility(): Anchor Box Prediction shows only what is
@@ -1108,9 +1115,12 @@
       if (el) el.classList.toggle("hidden", !show);
     }
     var hudUdp = document.getElementById("cap-hud_udp_enabled");
+    var ocrUdp = document.getElementById("cap-ocr_udp_enabled");
     toggle("cap-weapon-module", active);
     toggle("cap-hud-udp-enable-card", onnx);
     toggle("cap-hud-udp-port-card", onnx && !!(hudUdp && hudUdp.checked));
+    toggle("cap-ocr-udp-enable-card", weaponMode === "v1_ocr");
+    toggle("cap-ocr-udp-port-card", weaponMode === "v1_ocr" && !!(ocrUdp && ocrUdp.checked));
     toggle("model-hud-module", onnx);
   }
 
@@ -1130,7 +1140,7 @@
   // tunes is active, mirroring aim_page.py's _updateAimTuningVisibility().
   var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
     "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
-    "target_priority_mode", "anchor_mode"];
+    "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled"];
 
   function updateAimTuningVisibility() {
     function el(id) { return document.getElementById(id); }
@@ -1160,6 +1170,17 @@
       setCard("aim-" + k, on("aim-aim_y_reduce_enabled"));
     });
     setCard("aim-target_priority_confidence_weight", !!(el("aim-target_priority_mode") && el("aim-target_priority_mode").value === "composite"));
+    ["proximity_strength", "proximity_compete_pct", "proximity_dwell_ms"].forEach(function (k) { setCard("aim-" + k, on("aim-proximity_enabled")); });
+    // Recoil pattern: strength + status need the switch (aim_page._updateAimTuningVisibility()).
+    var rOn = on("aim-recoil_enabled");
+    setCard("aim-recoil_strength", rOn);
+    setCard("aim-recoil_scale", rOn);
+    setCard("aim-recoil_without_target", rOn);
+    setCard("aim-recoil_on_target", rOn);
+    var rStat = el("aim-recoil-status"), rCard = rStat && rStat.closest(".field-card");
+    if (rCard) rCard.classList.toggle("hidden", !rOn);
+    if (rStat) rStat.textContent = (lastSettings.aim && lastSettings.aim.recoil_status) || "—";
+    setCard("aim-prediction_accel_comp", predOn);
 
     // Anchor Estimator: shown while Box Prediction (Inference tab, server extra anchor_enabled) uses it
     // (same rule as aim_page._updateAnchorEstimatorVisibility()).
@@ -1186,6 +1207,7 @@
     gate("aim-humanization-motion-variation-enabled", "aim-humanization-motion-variation-subgroup");
     gate("aim-humanization-speed-shaping-enabled", "aim-humanization-speed-shaping-subgroup");
   }
+
 
   document.getElementById("aim-humanization-reset-btn").addEventListener("click", function () {
     var btn = document.getElementById("aim-humanization-reset-btn");
@@ -2529,6 +2551,27 @@
   var advancedPending = false;
   var setAdvancedFromServer = null;
 
+  // Other tab: per-stage timing from /api/status (core/pipeline_stats.py); empty when detection is not running.
+  var PIPELINE_ORDER = ["udp_assembly", "jpeg_decode", "grab", "preprocess", "queue_wait", "infer", "infer_run", "infer_copy", "postprocess", "nms", "aim", "gil_lag", "qt_lag", "qt_paint", "gc", "loop_period", "frame_age"];
+  function pipelineText(p, slowest) {
+    if (!p) return "No data yet (detection must be running).";
+    var lines = ["stage            p50     p95     max"];
+    PIPELINE_ORDER.forEach(function (k) {
+      var v = p[k];
+      if (!v) return;
+      var pad = function (x, n) { x = String(x); while (x.length < n) x = " " + x; return x; };
+      lines.push((k + "                ").slice(0, 14) + pad(v.p50.toFixed(2), 8) + pad(v.p95.toFixed(2), 8) + pad(v.max.toFixed(2), 8));
+    });
+    if (slowest) lines.push("slowest work stage (p95): " + slowest);
+    return lines.join("\n");
+  }
+  function applyPipeline(s) {
+    var el = document.getElementById("other-pipeline-text");
+    if (!el) return;
+    var t = pipelineText(s.pipeline, s.pipeline_slowest);
+    if (el.textContent !== t) el.textContent = t;
+  }
+
   function applyStatus(s) {
     if (setAdvancedFromServer && typeof s.show_advanced_settings === "boolean" && !advancedPending) {
       setAdvancedFromServer(s.show_advanced_settings);
@@ -2547,6 +2590,7 @@
     document.getElementById("s-capfps").textContent = s.capture_fps != null ? s.capture_fps.toFixed(1) : "—";
     document.getElementById("s-inffps").textContent = s.inference_fps != null ? s.inference_fps.toFixed(1) : "—";
 
+    applyPipeline(s);
     var streamStat = document.getElementById("s-stream-fps-stat");
     var streamLabel = STREAM_FPS_LABELS[s.screenshot_method];
     if (streamLabel) {
@@ -3136,7 +3180,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "29") return;
+    if (cssVer !== "52") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
@@ -3489,6 +3533,17 @@
     }
     return next(0);
   }
+
+  (function () {
+    var btn = document.getElementById("other-pipeline-copy");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var text = (document.getElementById("other-pipeline-text") || {}).textContent || "";
+      var done = function () { notify("Pipeline timing copied", false); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { notify("Could not copy", true); });
+      else notify("Clipboard not available here (needs https or localhost)", true);
+    });
+  })();
 
   function initSpeedTest() {
     var btn = document.getElementById("other-speed-btn");

@@ -110,11 +110,12 @@ class ClassicWindowMixin:
         """Show/hide preview panel based on screenshot method and uvc_show_window toggle."""
         if not hasattr(self, 'previewPanel') or self._config is None:
             return
-        method = str(getattr(self._config, 'screenshot_method', 'mss')).lower()
-        show = bool(getattr(self._config, 'uvc_show_window', True))
-        active = method in ('ndi', 'uvc', 'udp') and show
+        from .components.capture_preview import preview_sections
+        stream, roi = preview_sections(self._config)
+        active = stream or roi
         self._previewArrow.setVisible(active)
         if active:
+            self.previewPanel.setSections(stream, roi)
             self.previewPanel.show()
             self.previewPanel.start()
         else:

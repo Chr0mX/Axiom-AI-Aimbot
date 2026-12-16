@@ -53,6 +53,7 @@ class LoopState:
     fov_scale: float = 1.0
     fov_last_t: float = 0.0
     fov_lost_since: float = 0.0
+    fov_dist: Optional[float] = None   # FOV: Radius = Distance Adaptive — jitter-filtered crosshair distance (None = no lock)
     retained_last_t: float = 0.0  # last time that stretch was evaluated (stale-gap detection)
     retained_since: float = 0.0   # start of the current track-only (outside control FOV) stretch; 0 = not retained
 
@@ -71,6 +72,14 @@ class LoopState:
     anchor_params_t: float = 0.0
     # Anchor FOV controller (core/anchor_fov.py), created lazily, only used in that mode.
     afov: Any = None
+    # Target relationship analysis (core/target_relations.py), created lazily, only used while
+    # proximity_enabled.
+    relations: Any = None
+    # Weapon/optic context for the recoil pattern (core/weapon_context.py): tracker + last poll time.
+    weapon_ctx: Any = None
+    weapon_ctx_t: float = 0.0
+    # Recoil pattern playback (core/recoil_pattern.py), created lazily.
+    recoil: Any = None
 
     # Y-reduce velocity gate — track target Y position across frames to estimate vy.
     aim_y_last_target_y: float = 0.0

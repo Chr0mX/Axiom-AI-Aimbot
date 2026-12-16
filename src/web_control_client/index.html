@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=29">
+  <link rel="stylesheet" href="styles.css?v=52">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -524,6 +524,27 @@
                 <input type="number" id="cap-hud_udp_bind_port" data-key="hud_udp_bind_port" data-advanced="1" data-type="number" min="1" max="65535" step="1">
               </div>
             </div>
+            <div class="field-card hidden" id="cap-ocr-udp-enable-card">
+              <div class="field-info">
+                <div class="field-title">OCR UDP Stream</div>
+                <div class="field-desc">Read the weapon text for OCR from its own UDP port (OBS "UDP Stream (Weapon HUD)" filter).</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="cap-ocr_udp_enabled" data-key="ocr_udp_enabled" data-advanced="1" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card hidden" id="cap-ocr-udp-port-card">
+              <div class="field-info">
+                <div class="field-title">OCR UDP Port</div>
+                <div class="field-desc">Default 5602 — must differ from the other stream ports.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="cap-ocr_udp_bind_port" data-key="ocr_udp_bind_port" data-advanced="1" data-type="number" min="1" max="65535" step="1">
+              </div>
+            </div>
           </div>
           </section>
 
@@ -696,7 +717,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-anchor">
-          <div class="field-group-title">Anchor FOV: Anchor</div>
+          <div class="field-group-title">FOV: Anchor</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-source-card">
               <div class="field-info">
@@ -748,7 +769,7 @@
           </section>
 
           <section class="module hidden" id="inf-afov-sec-move">
-          <div class="field-group-title">Anchor FOV: Movement</div>
+          <div class="field-group-title">FOV: Movement</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-follow-card">
               <div class="field-info">
@@ -760,11 +781,23 @@
                 <span class="field-slider-value">/s</span>
               </div>
             </div>
+            <div class="field-card" id="inf-afov-smarttrack-card">
+              <div class="field-info">
+                <div class="field-title">Smart Centre Tracking</div>
+                <div class="field-desc">A steadier, lower-lag FOV centre: one adaptive follow stage (calmer on a still or unreliable target, quicker on a fast one) and a small bounded lead from the tracker's velocity that fades on stops, reversals, target switches and reacquisition. Never changes the FOV size. Off = the original centre movement.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="inf-afov_smart_tracking" data-key="afov_smart_tracking" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
           </div>
           </section>
 
           <section class="module hidden" id="inf-afov-sec-radius">
-          <div class="field-group-title">Anchor FOV: Radius</div>
+          <div class="field-group-title">FOV: Radius</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-radiusmode-card">
               <div class="field-info">
@@ -801,13 +834,51 @@
           </div>
           </section>
 
+          <section class="module hidden" id="inf-fov-sec-radius">
+          <div class="field-group-title">FOV: Radius</div>
+          <div class="field-group">
+            <div class="field-card" id="inf-fov-radiusmode-card">
+              <div class="field-info">
+                <div class="field-title">Radius Control</div>
+                <div class="field-desc">Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: the FOV Mode's own signals set the radius (Adaptive: position and tracking quality; Dynamic: speed and direction changes).</div>
+              </div>
+              <div class="field-control">
+                <select id="inf-fov_radius_mode" data-key="fov_radius_mode" data-type="choice">
+                  <option value="distance">Distance Adaptive</option>
+                  <option value="fixed">Fixed</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-fov-shrinkstart-card">
+              <div class="field-info">
+                <div class="field-title">Shrink Start Distance</div>
+                <div class="field-desc">Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-fov_shrink_start" data-key="fov_shrink_start" data-type="number" min="0" max="200" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" id="inf-fov-expandend-card">
+              <div class="field-info">
+                <div class="field-title">Full Expansion Distance</div>
+                <div class="field-desc">Target distance from the crosshair at which the FOV is back at its full configured size.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-fov_expand_end" data-key="fov_expand_end" data-type="number" min="5" max="200" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+          </div>
+          </section>
+
           <section class="module hidden" id="inf-afov-sec-lost">
-          <div class="field-group-title">Anchor FOV: Lost Anchor</div>
+          <div class="field-group-title">FOV: Lost</div>
           <div class="field-group">
             <div class="field-card" id="inf-afov-lostmode-card">
               <div class="field-info">
                 <div class="field-title">Lost Target Behaviour</div>
-                <div class="field-desc">Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV so a new anchor can be found.</div>
+                <div class="field-desc">Hold: keep the last FOV position. Return to Centre: glide back to the crosshair. Search: stay and expand the FOV, then go to the closest target it finds.</div>
               </div>
               <div class="field-control">
                 <select id="inf-afov_lost_behavior" data-key="afov_lost_behavior" data-type="choice">
@@ -815,6 +886,16 @@
                   <option value="return">Return to Centre</option>
                   <option value="search">Search (Expand)</option>
                 </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-afov-searchradius-card">
+              <div class="field-info">
+                <div class="field-title">Search Radius</div>
+                <div class="field-desc">How far the FOV grows while it searches, as a share of its normal size (100 % = no growth). While searching, the FOV goes to the target closest to the crosshair that it finds.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-afov_search_radius_pct" data-key="afov_search_radius_pct" data-type="number" min="100" max="400" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
           </div>
@@ -942,6 +1023,38 @@
               <div class="field-control">
                 <label class="switch">
                   <input type="checkbox" id="inf-single_target_mode" data-key="single_target_mode" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module">
+          <div class="field-group-title">Performance</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">GIL Switch Interval</div>
+                <div class="field-desc">How long a Python thread may hold the GIL before another can take over. Shorter can smooth out latency spikes (compare Pipeline Timing p99). Applies immediately.</div>
+              </div>
+              <div class="field-control">
+                <select id="inf-switch_interval_ms" data-key="switch_interval_ms" data-type="choice">
+                  <option value="0">Default (5 ms)</option>
+                  <option value="2">2 ms</option>
+                  <option value="1">1 ms</option>
+                  <option value="0.5">0.5 ms</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card" id="inf-gpu-preprocess-card">
+              <div class="field-info">
+                <div class="field-title">GPU Preprocessing</div>
+                <div class="field-desc">Colour swap, scaling and upload of each frame on the GPU instead of the CPU (CUDA / TensorRT only; falls back automatically). Compare the Preprocess row in Pipeline Timing.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="inf-gpu_preprocess_enabled" data-key="gpu_preprocess_enabled" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -1314,6 +1427,45 @@
                 <span class="field-slider-value">%</span>
               </div>
             </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Target Proximity Analysis</div>
+                <div class="field-desc">Rates how steady each detection is and keeps two neighbouring targets from swapping back and forth: a lucky confidence spike no longer decides, and the Anchor FOV holds its pick. Feeds the Composite score; draw the near/far link under Visuals.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-proximity_enabled" data-key="proximity_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Proximity Strength</div>
+                <div class="field-desc">How strongly the analysis changes the Composite score and the Anchor FOV's choice. 0 = no effect.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-proximity_strength" data-key="proximity_strength" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" data-advanced="1">
+              <div class="field-info">
+                <div class="field-title">Competing Distance</div>
+                <div class="field-desc">Two detections compete when their centres are within this share of a box width.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-proximity_compete_pct" data-key="proximity_compete_pct" data-type="number" min="100" max="300" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card" data-advanced="1">
+              <div class="field-info">
+                <div class="field-title">Swap Delay</div>
+                <div class="field-desc">How long a rival must stay clearly closer before the near/far order (and the Anchor FOV pick) swaps.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-proximity_dwell_ms" data-key="proximity_dwell_ms" data-type="number" min="40" max="500" step="1">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
           </div>
           </section>
 
@@ -1350,6 +1502,13 @@
               <div class="field-info"><div class="field-title">Capture Timestamps</div><div class="field-desc">Time each sample by when its frame was captured, not when it was processed</div></div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="aim-prediction_capture_timestamps" data-key="prediction_capture_timestamps" data-advanced="1" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Lead Acceleration</div><div class="field-desc">Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points.</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-prediction_accel_comp" data-key="prediction_accel_comp" data-advanced="1" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
@@ -1396,10 +1555,10 @@
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Max Velocity Cap</div>
-                <div class="field-desc">Velocity spikes above this are treated as detection jumps and reset prediction</div>
+                <div class="field-desc">Speeds above this (times the Scope Zoom) only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead</div>
               </div>
               <div class="field-control">
-                <input type="number" id="aim-prediction_max_velocity" data-key="prediction_max_velocity" data-advanced="1" data-type="number" min="300" max="3000" step="10">
+                <input type="number" id="aim-prediction_max_velocity" data-key="prediction_max_velocity" data-advanced="1" data-type="number" min="300" max="8000" step="10">
                 <span class="field-slider-value">px/s</span>
               </div>
             </div>
@@ -1521,6 +1680,49 @@
                   <input type="checkbox" id="aim-cam_motion_comp_enabled" data-key="cam_motion_comp_enabled" data-type="bool">
                   <span class="slider"></span>
                 </label>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module" id="aim-recoil-sec">
+          <div class="field-group-title">Recoil Pattern</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Recoil Pattern</div><div class="field-desc">While you fire, add the active weapon's recorded pull-down pattern to the aim movement. The weapon comes from the weapon detector (Weapon Detection on the Inference page); the patterns are yours: edit user/weapon_profiles.json (see docs/RECOIL_PATTERN.md). A weapon without a pattern gets no compensation. Follows the Aim Start Delay (the pattern counts from your first shot) and by default is only applied while the aim is on a target (see Recoil While On Target / Recoil Without Target).</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-recoil_enabled" data-key="recoil_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Recoil Strength</div><div class="field-desc">How much of the recorded pattern is applied (100% = as recorded).</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-recoil_strength" data-key="recoil_strength" data-type="number" min="0" max="200" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Recoil Scale</div><div class="field-desc">Mouse counts per pattern unit. Hand-written patterns in mouse counts keep 1.0; imported trajectory data is in normalized units and needs a larger value (see docs/RECOIL_PATTERN.md).</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-recoil_scale" data-key="recoil_scale" data-type="number" min="0.1" max="100" step="0.1">
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Recoil While On Target</div><div class="field-desc">Add the pattern while a target is being aimed at. Turn off to use recoil control only when no target is in view (needs Recoil Without Target; with both off no recoil is applied).</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-recoil_on_target" data-key="recoil_on_target" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Recoil Without Target</div><div class="field-desc">Keep compensating the pattern while you fire with the aim engaged but no target in view (aiming at an empty angle, or a target just lost). Needs the aim to be engaged (aim key, toggle or Always Aim): detection does not run otherwise.</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-recoil_without_target" data-key="recoil_without_target" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Detected Weapon</div><div class="field-desc">Weapon currently read by the detector and whether its profile has a recoil pattern.</div></div>
+              <div class="field-control">
+                <span id="aim-recoil-status">—</span>
               </div>
             </div>
           </div>
@@ -2264,6 +2466,15 @@
                 <label class="switch"><input type="checkbox" id="vis-show_anchor_debug" data-key="show_anchor_debug" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
+            <div class="field-card" id="vis-target-link-card">
+              <div class="field-info">
+                <div class="field-title">Target Link</div>
+                <div class="field-desc">Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_target_link" data-key="show_target_link" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
             <div class="field-card" id="vis-stick-gauge-card">
               <div class="field-info">
                 <div class="field-title">Stick Gauge</div>
@@ -2748,6 +2959,14 @@
                 <button id="other-speed-stop" type="button" hidden>Stop</button>
               </div>
             </div>
+            <div class="field-card" id="other-pipeline-card">
+              <div class="field-info">
+                <div class="field-title">Pipeline Timing</div>
+                <div class="field-desc">Where each frame's time goes (ms): UDP assembly, JPEG decode, grab, preprocess, inference, postprocess, NMS, aiming. Updates while detection is running.</div>
+                <pre class="field-desc speed-result" id="other-pipeline-text">No data yet.</pre>
+              </div>
+              <div class="field-control"><button id="other-pipeline-copy" type="button">Copy</button></div>
+            </div>
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Clear Saved Token</div>
@@ -2774,6 +2993,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=29"></script>
+  <script src="app.js?v=52"></script>
 </body>
 </html>
