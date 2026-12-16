@@ -36,7 +36,7 @@ These are early/incomplete — used at your own risk, and feedback is welcome:
 
 - **Weapon detector (Apex Legends only, for now)** — selectable in Inference settings as `second_inference_mode` (Off / OCR / ONNX), runs in its own process so it never blocks the main aim loop.
   - **PaddleOCR-based** weapon-name reader — functional but currently not reliable/useful enough to depend on; left in the codebase but effectively unused (`src/core/ocr_inference.py`).
-  - **YOLO-based** weapon HUD detector — trained models ship in `Model_Hud/`, selected from the Model page's HUD Model dropdown (the Game Profile there sets where the HUD is cropped from). Results show on the Capture page's Active Weapon section as a Weapon Status board: weapon, fire mode, optic, barrel, stock, mag, hop-up and turbo, with rarity colours. For a 2-PC setup whose UDP stream is cropped to the center, turn on **HUD UDP Stream** so the HUD arrives on its own port. Still beta: detections aren't used to change aiming yet.
+  - **YOLO-based** weapon HUD detector — trained models are downloaded into `Model_Hud/` from the Model Library, selected from the Model page's HUD Model dropdown (the Game Profile there sets where the HUD is cropped from). Results show on the Capture page's Active Weapon section as a Weapon Status board: weapon, fire mode, optic, barrel, stock, mag, hop-up and turbo, with rarity colours. For a 2-PC setup whose UDP stream is cropped to the center, turn on **HUD UDP Stream** so the HUD arrives on its own port. Still beta: detections aren't used to change aiming yet.
   - Goal once this is trusted enough: automatically apply the matching recoil-control pattern for the detected weapon.
 
 Found a feature in the code that isn't listed above? Let us know rather than assuming — some things in progress aren't ready to be called a "feature" yet.
@@ -156,12 +156,16 @@ Found a feature in the code that isn't listed above? Let us know rather than ass
 
 ## Supported Games (Pre-trained Models)
 
-| Model | File |
-|-------|------|
-| Apex Legends | multiple variants in `Model/`, e.g. `Apex_16.5k_ep100_Y26_640.onnx` (pick by epoch/resolution/architecture) |
+Axiom no longer bundles models. Open **Model → Model Library** and press **Download** on the ones you want; they are
+fetched from the [`axiom-models`](https://github.com/Chr0mX/axiom-models) releases, verified (size and SHA-256) and saved
+into `Model/` (or `Model_Hud/` for HUD models). A model you already have shows **Downloaded**.
+
+| Game | Models in the library |
+|------|------|
+| Apex Legends | many variants (pick by epoch/resolution/architecture), e.g. `Apex_16.5k_ep100_Y26_640.onnx` |
 | Counter-Strike 2 | `CS2_8n.onnx` |
 | Fortnite | `Fornite_8n.onnx` |
-| PUBG | `Pubg_8n.onnx`, `Pubg-640x640.onnx` |
+| PUBG | `Pubg_8n.onnx` |
 | Roblox | `Roblox_8n.onnx` |
 | Valorant | `Valorant[PURPLE]_8s.onnx` |
 | Delta Force | `Delta Force Hawk 640 300 epoch.onnx` |
@@ -377,8 +381,8 @@ Axiom/
 │   ├── UI_REDESIGN.md            # Glass interface + Classic switch + Web Control PWA: design, testing, limits
 │   ├── images/                   # Screenshots used by this README
 │   └── ui_redesign/              # Before/after screenshots for UI_REDESIGN.md
-├── Model/                        # ONNX detection model files
-├── Model_Hud/                    # Beta: YOLO weapon/attachment HUD detector models
+├── Model/                        # ONNX detection models (downloaded from the Model Library, not in git)
+├── Model_Hud/                    # Beta: HUD detector models (downloaded the same way)
 ├── trt_cache/                    # Built TensorRT engines (auto-created)
 ├── user/                         # Your settings: config.json, state.json, language.json,
 │                                 #   model_notes.json, presets/, configs/ (see core/paths.py)
