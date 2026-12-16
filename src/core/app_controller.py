@@ -143,6 +143,11 @@ def stop_ai_threads(config: "Config", join_timeout: float = 3.0) -> None:
 
     config.Running = False
     _inference_controller.request_stop()
+    try:      # a loop stopped on purpose must not be auto-started again (core/ai_autostart.py)
+        from .ai_autostart import AUTOSTART
+        AUTOSTART.note_stopped(resolve_model_path(getattr(config, 'model_path', ''))[0])
+    except Exception:
+        logger.debug("autostart note_stopped failed", exc_info=True)
 
     with _ai_threads_lock:
         if ai_thread is not None and ai_thread.is_alive():

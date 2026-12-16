@@ -30,6 +30,7 @@ from .components.status_pill import StatusPill
 from .components.caption_buttons import CaptionIconButton, style_caption_buttons
 from .components.motion import Tween, fade_in, DUR, DUR_SLOW
 from .components.notify import notify
+from core.ai_autostart import NO_MODEL_MESSAGE as _NO_MODEL_MESSAGE
 from core import ui_accent, ui_motion, ui_status, ui_style
 from core import startup_timing as _stt
 from .window_classic import ClassicWindowMixin
@@ -747,7 +748,13 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         if err == self._lastShownModelLoadError:
             return
         self._lastShownModelLoadError = err
-        if err:
+        if err == _NO_MODEL_MESSAGE:
+            InfoBar.warning(
+                t("model_none_installed", "No model installed"), err,
+                duration=15000, isClosable=True,
+                position=InfoBarPosition.TOP, parent=self,
+            )
+        elif err:
             InfoBar.error(
                 t("model_load_failed", "Model failed to load"), err,
                 duration=10000, isClosable=True,

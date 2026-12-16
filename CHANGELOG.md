@@ -2,6 +2,8 @@
 
 ## [6.6] – 2026-12-16
 
+- **AI loop (capture, UDP receiver) starts by itself when a model appears.** Capture lives inside the AI loop, so with no loadable model nothing ran (no UDP receiver, no preview, no FPS) until Axiom was restarted. A model that is missing at start-up now shows a notice ("No model installed"), and the loop starts within a second once the selected model exists: picked on the Model page, downloaded from the Model Library, loaded from a preset or copied into `Model/`. It is not retried every second after a failure, stays stopped after **AI Stop** until the model changes, and leaves TensorRT builds to the Convert tab (`core/ai_autostart.py`).
+
 ### New Features
 - **FOV: Radius for Adaptive and Dynamic** (Inference → FOV: Radius, Web Control Inference tab): **Radius Control** (*Distance Adaptive* / *Fixed*), **Shrink Start Distance** and **Full Expansion Distance**, the same distance curve Anchor uses. *Distance Adaptive* keeps the FOV at its Minimum Size while the locked target is near the crosshair and widens it to the full size as the target moves away (shrink / recovery speed from the shared FOV durations). *Fixed* (the default) is the original behaviour, where the mode's own signals set the radius, so existing configs are unchanged.
 - **`tools/replay_fov_detections.py`**: records a model's detections from your own gameplay clip and replays them through the real FOV / lock code of any checkout with your preset (`--mode`, `--src`), reporting FOV width stability, candidate flips, lock losses and selected-target jumps, so Adaptive/Dynamic changes can be compared on real data instead of synthetic noise.
