@@ -85,6 +85,17 @@ parser the app uses.
 file name, so a re-uploaded file under the same name would silently reuse a stale engine. A new version gets a
 new name (and the old one can stay or be removed).
 
+### Automatic publishing (GitHub Action)
+
+`Chr0mX/axiom-models` keeps the files in `Model/` and `Model_Hud/` and runs `.github/workflows/publish-models.yml`:
+on a push to `main` that touches those folders (or **Actions → Publish models → Run workflow**, with a *dry run* option)
+it checks out the publish tools from this repository (`app_ref`, currently the `models-revamp` branch; switch the two
+`models-revamp` defaults in the workflow to `main` once the tools are merged), and runs
+`publish_models.py --root $GITHUB_WORKSPACE --repo $GITHUB_REPOSITORY` with the workflow's `GITHUB_TOKEN`
+(`contents: write`). Same behaviour as the local run: only missing or changed assets are uploaded, the manifest goes up
+last, then every asset and the public manifest are verified. To add a model: commit the `.onnx` to the models
+repository and push.
+
 ## Safety rules the app enforces
 
 A model is loaded by onnxruntime, so it is treated as untrusted input.
