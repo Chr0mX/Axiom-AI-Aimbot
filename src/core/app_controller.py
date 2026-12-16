@@ -142,7 +142,13 @@ def stop_ai_threads(config: "Config", join_timeout: float = 3.0) -> None:
     global ai_thread, auto_fire_thread
 
     config.Running = False
+    config.ai_idle_reason = "AI stopped"
     _inference_controller.request_stop()
+    try:      # a loop stopped on purpose must not be auto-started again (core/ai_autostart.py)
+        from .ai_autostart import AUTOSTART
+        AUTOSTART.note_stopped(resolve_model_path(getattr(config, 'model_path', ''))[0])
+    except Exception:
+        logger.debug("autostart note_stopped failed", exc_info=True)
 
     with _ai_threads_lock:
         if ai_thread is not None and ai_thread.is_alive():
@@ -261,7 +267,41 @@ def get_model_cache_status(config: "Config") -> dict:
     }
 
 
+_REASON_TEXT = {
+    "no_model_path": "no model selected. Open Model > Model Library",
+    "invalid_model_path": "the selected file is not an .onnx model",
+    "not_found": "no model installed. Open Model > Model Library, download one and select it",
+}
+
+
 def start_ai_threads(
+    config: "Config",
+    overlay_boxes_queue: queue.Queue,
+    overlay_confidences_queue: queue.Queue,
+    auto_fire_boxes_queue: queue.Queue,
+    model_path: str,
+) -> bool:
+    """Load a model and start/restart the AI inference + auto-fire threads (see ``_start_ai_threads_impl``).
+
+    Wraps it so the idle capture feed (core/idle_capture.py) lets go of the source before the loop opens its own, and
+    so a failed start leaves the reason (``config.ai_idle_reason``) that the preview banner and Web Control show.
+    """
+    from .idle_capture import IDLE
+    IDLE.suspend()
+    try:
+        ok = _start_ai_threads_impl(config, overlay_boxes_queue, overlay_confidences_queue,
+                                    auto_fire_boxes_queue, model_path)
+        if ok:
+            config.ai_idle_reason = ""
+        else:
+            _resolved, why = resolve_model_path(model_path)
+            config.ai_idle_reason = "AI off: " + _REASON_TEXT.get(why or "", "the model could not be loaded (see the log)")
+        return ok
+    finally:
+        IDLE.resume()
+
+
+def _start_ai_threads_impl(
     config: "Config",
     overlay_boxes_queue: queue.Queue,
     overlay_confidences_queue: queue.Queue,

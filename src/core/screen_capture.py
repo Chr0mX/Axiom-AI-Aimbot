@@ -410,6 +410,22 @@ def _get_ellipse_intersects_bbox():
     return _ellipse_intersects_bbox
 
 
+def _draw_reason_banner(frame: np.ndarray, text: str, has_alpha: bool) -> None:
+    """A dark strip along the top of ``frame`` with ``text`` (ASCII, cv2's Hershey font)."""
+    h, w = frame.shape[:2]
+    scale = max(0.45, min(0.9, w / 1400.0))
+    thick = 1 if scale < 0.7 else 2
+    (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+    while tw > w - 16 and scale > 0.3:               # shrink to fit narrow crops instead of clipping
+        scale -= 0.05
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)
+    bar_h = th + base + 12
+    bg = (20, 20, 20, 255) if has_alpha else (20, 20, 20)
+    fg = (60, 190, 255, 255) if has_alpha else (60, 190, 255)
+    cv2.rectangle(frame, (0, 0), (w, bar_h), bg, -1)
+    cv2.putText(frame, text, (8, th + 6), cv2.FONT_HERSHEY_SIMPLEX, scale, fg, thick, cv2.LINE_AA)
+
+
 def _draw_detection_overlay(
     frame: np.ndarray,
     region: dict | None,
@@ -690,6 +706,14 @@ def _draw_detection_overlay(
                 cv2.circle(frame, (gx, gy), int(g["game_dz_r"]), _c(160, 120, 0), 1, cv2.LINE_AA)
             dot_c = _c(0, 230, 140) if g["deflected"] else _c(90, 130, 110)
             cv2.circle(frame, (gx + int(g["dot_dx"]), gy + int(g["dot_dy"])), 5, dot_c, -1, cv2.LINE_AA)
+        except Exception:
+            pass
+
+    # Why the AI loop is not running (no model installed, failed to load, stopped): say it on the stream.
+    _reason = str(getattr(cfg, 'ai_idle_reason', '') or '') if not getattr(cfg, 'Running', False) else ''
+    if _reason:
+        try:
+            _draw_reason_banner(frame, _reason, has_alpha)
         except Exception:
             pass
 

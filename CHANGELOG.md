@@ -1,5 +1,11 @@
 # Changelog
 
+## [6.7] – 2026-12-16
+
+- **AI loop (capture, UDP receiver) starts by itself when a model appears.** Capture lives inside the AI loop, so with no loadable model nothing ran (no UDP receiver, no preview, no FPS) until Axiom was restarted. A model that is missing at start-up now shows a notice ("No model installed"), and the loop starts within a second once the selected model exists: picked on the Model page, downloaded from the Model Library, loaded from a preset or copied into `Model/`. It is not retried every second after a failure, stays stopped after **AI Stop** until the model changes, and leaves TensorRT builds to the Convert tab (`core/ai_autostart.py`).
+
+- **The stream keeps running, and says why, when no model is loaded.** With a UVC / NDI / UDP capture method the source is now opened even while the AI loop is off (no model installed, a model that failed to load, or AI stopped), so the live preview, its FPS and the UDP stats work, and the preview carries a banner with the reason (`AI off: no model installed. Open Model > Model Library ...`). The source is handed over to the AI loop when it starts. Web Control `/api/status` adds `ai_idle_reason` (`core/idle_capture.py`).
+
 ## [6.6] – 2026-12-16
 
 ### New Features

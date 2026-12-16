@@ -579,6 +579,18 @@ def main():
     # Loading the model (an ORT session, or a cached TensorRT engine) takes a while and used to block the
     # GUI thread before the event loop ran, so the window sat unpainted. start_ai_threads() is already
     # called from Web Control's worker threads and guards itself with a lock, so it runs on its own thread.
+    from core.ai_autostart import AUTOSTART as _AUTOSTART, NO_MODEL_MESSAGE as _NO_MODEL_MESSAGE
+    from core.app_controller import resolve_model_path as _resolve_model_path
+    from core.idle_capture import IDLE as _IDLE
+    _startup_model, _ = _resolve_model_path(config.model_path)
+    _AUTOSTART.note_attempt(_startup_model)
+    if _startup_model is None:
+        # Capture (incl. the UDP receiver) lives inside the AI loop, so without a model nothing runs. Say so
+        # (shown once as a notice by window.py and in Web Control) and start by itself once one shows up.
+        logger.warning("No model available (%s): the AI loop starts once a model is installed and selected",
+                       config.model_path or "none selected")
+        config.model_load_error = _NO_MODEL_MESSAGE
+        config.ai_idle_reason = "AI off: " + _NO_MODEL_MESSAGE.rstrip(".").replace("No model installed. ", "no model installed. ")
     if config.model_path:
         def _start_ai_in_background() -> None:
             try:
@@ -649,6 +661,23 @@ def main():
     _qt_lag_timer.setTimerType(_QtLagQt.TimerType.PreciseTimer)
     _qt_lag_timer.timeout.connect(_qt_lag_tick)
     _qt_lag_timer.start(8)
+
+    # Start the AI loop (and with it capture) when a model becomes usable after start-up: picked on the Model
+    # page, downloaded from the Model Library, loaded from a preset, copied into Model/ ... (core/ai_autostart.py)
+    def _can_autostart(resolved: str) -> bool:
+        from core.session_utils import needs_trt_build
+        return not needs_trt_build(config, resolved)       # a TensorRT build goes through the Convert tab
+
+    def _autostart_tick() -> None:
+        try:
+            _IDLE.tick(config)           # keep UVC/NDI/UDP alive (preview, FPS, reason banner) while the loop is off
+            _AUTOSTART.tick(config, _resolve_model_path, start_threads_callback, _can_autostart)
+        except Exception:
+            logger.exception("AI autostart tick failed")
+
+    _autostart_timer = _QtLagTimer()
+    _autostart_timer.timeout.connect(_autostart_tick)
+    _autostart_timer.start(1000)
     _st.mark("event loop starting")
 
     # 啟動 PyQt 應用程式事件循環，這會管理所有 PyQt 視窗

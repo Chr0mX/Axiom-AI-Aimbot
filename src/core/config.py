@@ -627,6 +627,9 @@ class Config:
         self.loaded_model_path: str = ""
         self.loaded_model_fp16: bool = False
         self.model_load_error: str = ""
+        # Why the AI loop is not running ("" = it is, or nothing to say): drawn as a banner on the UVC/NDI/UDP preview,
+        # shown by /api/status. Runtime only.
+        self.ai_idle_reason: str = ""
 
         # AI detection range (square edge length): Separated from fov_size, but must not be smaller than fov_size, and must not be larger than screen height
         self.detect_range_size: int = 320 # AI 偵測範圍（正方形邊長），獨立於 fov_size，但不得小於 fov_size，且不得大於螢幕高度，預設為螢幕高度（與舊版行為相同）
