@@ -106,7 +106,9 @@ def preflight(gh: Gh) -> None:
         if any(hint in text.lower() for hint in _LOGIN_HINTS):
             raise PublishError("gh is not logged in (or its token is invalid). Run: gh auth login")
         raise PublishError(f"Cannot reach {gh.repo}: {text[:160]}")
-    if (probe.stdout or "").strip() != "true":
+    # Only an explicit "false" is a refusal. A workflow's GITHUB_TOKEN may not report `permissions` at all (the probe
+    # then prints "null"/nothing); the first real write fails with a clear message if it truly cannot write.
+    if (probe.stdout or "").strip().lower() == "false":
         raise PublishError(f"Your gh login has no write access to {gh.repo}")
 
 

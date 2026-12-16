@@ -75,7 +75,7 @@ class FakeGh:
                 return self._r(1, err="To get started with GitHub CLI, please run:  gh auth login")
             if not self.reachable:
                 return self._r(1, err="HTTP 404 Not Found")
-            return self._r(out="true\n" if self.push else "false\n")
+            return self._r(out="null\n" if self.push is None else "true\n" if self.push else "false\n")
         if args[1].startswith(f"repos/{REPO}/commits"):
             return self._r(1, err="Git Repository is empty. (HTTP 409)") if self.repo_empty else self._r(out="[{}]")
         if args[1] == "-X" or "contents/README.md" in " ".join(args):
@@ -309,6 +309,13 @@ class TestPreflight:
         gh.push = False
         assert run(pm, models, gh) == 1
         assert "no write access" in capsys.readouterr().err and gh.writes() == []
+
+    def test_a_token_that_does_not_report_permissions_is_tried(self, pm, models):
+        """A workflow's GITHUB_TOKEN may answer `null`; the real writes then decide."""
+        gh = FakeGh()
+        gh.push = None
+        assert run(pm, models, gh) == 0
+        assert gh.commands("release", "upload")
 
     def test_repository_not_reachable(self, pm, models, capsys):
         gh = FakeGh()
