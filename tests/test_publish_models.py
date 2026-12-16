@@ -304,7 +304,8 @@ class TestPreflight:
         assert run(pm, models, gh) == 0
         assert gh.auth_status_calls == 0
 
-    def test_no_write_access(self, pm, models, capsys):
+    def test_no_write_access(self, pm, models, capsys, monkeypatch):
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)     # this suite also runs inside GitHub Actions
         gh = FakeGh()
         gh.push = False
         assert run(pm, models, gh) == 1
@@ -314,6 +315,14 @@ class TestPreflight:
         """A workflow's GITHUB_TOKEN may answer `null`; the real writes then decide."""
         gh = FakeGh()
         gh.push = None
+        assert run(pm, models, gh) == 0
+        assert gh.commands("release", "upload")
+
+    def test_inside_github_actions_the_probe_does_not_decide(self, pm, models, monkeypatch):
+        """GITHUB_TOKEN answers permissions.push=false although `contents: write` lets it upload."""
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        gh = FakeGh()
+        gh.push = False
         assert run(pm, models, gh) == 0
         assert gh.commands("release", "upload")
 
