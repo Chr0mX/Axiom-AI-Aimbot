@@ -71,3 +71,8 @@ src/python/Lib/site-packages/comtypes/gen/stdole.py
 # Config recovery / atomic-write leftovers
 *.corrupt-*
 *.json.tmp
+
+# Models are downloaded from the Model Library (Chr0mX/axiom-models), never committed here
+Model/*.onnx
+Model/*.engine
+Model_Hud/*.onnx

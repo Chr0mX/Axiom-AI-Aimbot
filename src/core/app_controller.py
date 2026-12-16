@@ -867,3 +867,52 @@ def get_conversion_status(since: int = 0) -> dict:
             "log_lines": log[since:],
             "next_since": len(log),
         }
+
+
+# ---------------------------------------------------------------------------
+# Model catalogue — list / download the models published in the models repo.
+# Thin wrappers over core/model_catalog.py (pure, Qt-free), which owns the
+# shared state; the Qt Model page and the Web Control routes both call these
+# and poll, so there is one implementation of the job. A caller only ever
+# names a catalogue *file*; it can never supply a URL or a path.
+# ---------------------------------------------------------------------------
+
+def get_model_catalog(auto_refresh: bool = False) -> dict:
+    """The catalogue as the UIs show it: every entry with its local status
+    (downloaded / available / differs / downloading), the last fetch time,
+    any fetch error, whether a refresh is running, and the download job's
+    state. ``auto_refresh=True`` starts a background refresh when the cached
+    list is missing or older than model_catalog.STALE_AFTER_S (and no attempt
+    was made in the last RETRY_AFTER_S, so being offline is cheap) — call it
+    from page opens, never from a per-second tick."""
+    from . import model_catalog
+    if auto_refresh and model_catalog.should_auto_refresh():
+        model_catalog.refresh_catalog()
+    snapshot = model_catalog.catalog_snapshot()
+    snapshot["download"] = model_catalog.download_status()
+    return snapshot
+
+
+def refresh_model_catalog() -> dict:
+    """Fetch the manifest again on a background thread (poll get_model_catalog())."""
+    from . import model_catalog
+    return {"ok": True, "started": model_catalog.refresh_catalog()}
+
+
+def start_model_download(file_name: str) -> dict:
+    """Download one catalogue model into Model/ (or Model_Hud/). Returns
+    {"ok": True} or {"ok": False, "reason": ...}: not_found, already_running,
+    already_downloaded, name_conflict (a different file has that name) or
+    needs_newer_app. Selecting the model afterwards is left to the user."""
+    from . import model_catalog
+    return model_catalog.start_download(str(file_name or ""))
+
+
+def get_model_download_status() -> dict:
+    from . import model_catalog
+    return model_catalog.download_status()
+
+
+def cancel_model_download() -> dict:
+    from . import model_catalog
+    return model_catalog.cancel_download()

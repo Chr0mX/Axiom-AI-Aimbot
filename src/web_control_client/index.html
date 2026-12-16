@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=28">
+  <link rel="stylesheet" href="styles.css?v=29">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -239,6 +239,17 @@
               <button id="open-model-folder-btn">Open</button>
             </div>
           </div>
+          </section>
+
+          <section class="module" id="model-library-module">
+            <div class="field-group-title">Model Library</div>
+            <div class="field-card stacked">
+              <div class="row row-split">
+                <div class="hint" id="model-library-status">Loading the catalogue…</div>
+                <button id="model-library-refresh-btn" type="button" title="Fetch the list of downloadable models again">Refresh</button>
+              </div>
+              <div class="library-list hidden" id="model-library-list" role="list" aria-label="Downloadable models"></div>
+            </div>
           </section>
 
           <section class="module hidden" id="model-hud-module">
@@ -2763,6 +2774,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=28"></script>
+  <script src="app.js?v=29"></script>
 </body>
 </html>
