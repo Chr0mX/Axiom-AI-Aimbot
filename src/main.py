@@ -581,6 +581,7 @@ def main():
     # called from Web Control's worker threads and guards itself with a lock, so it runs on its own thread.
     from core.ai_autostart import AUTOSTART as _AUTOSTART, NO_MODEL_MESSAGE as _NO_MODEL_MESSAGE
     from core.app_controller import resolve_model_path as _resolve_model_path
+    from core.idle_capture import IDLE as _IDLE
     _startup_model, _ = _resolve_model_path(config.model_path)
     _AUTOSTART.note_attempt(_startup_model)
     if _startup_model is None:
@@ -589,6 +590,7 @@ def main():
         logger.warning("No model available (%s): the AI loop starts once a model is installed and selected",
                        config.model_path or "none selected")
         config.model_load_error = _NO_MODEL_MESSAGE
+        config.ai_idle_reason = "AI off: " + _NO_MODEL_MESSAGE.rstrip(".").replace("No model installed. ", "no model installed. ")
     if config.model_path:
         def _start_ai_in_background() -> None:
             try:
@@ -668,6 +670,7 @@ def main():
 
     def _autostart_tick() -> None:
         try:
+            _IDLE.tick(config)           # keep UVC/NDI/UDP alive (preview, FPS, reason banner) while the loop is off
             _AUTOSTART.tick(config, _resolve_model_path, start_threads_callback, _can_autostart)
         except Exception:
             logger.exception("AI autostart tick failed")

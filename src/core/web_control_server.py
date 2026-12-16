@@ -203,6 +203,7 @@ def _build_status(config) -> dict:
         "loaded_provider": str(getattr(config, "current_provider", "") or ""),
         # Last hot-swap load failure ("" when none) — the Model panel shows it.
         "model_load_error": str(getattr(config, "model_load_error", "") or ""),
+        "ai_idle_reason": "" if getattr(config, "Running", False) else str(getattr(config, "ai_idle_reason", "") or ""),
         "mouse_move_method": str(getattr(config, "mouse_move_method", "")),
         "makcu_connected": makcu_connected,
         "vigem_network_connected": _vigem_net_connected(),
