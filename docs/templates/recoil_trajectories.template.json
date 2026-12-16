@@ -1,0 +1,24 @@
+{
+  "_readme": "Template for Other > Weapon HUD > Recoil Patterns > Import from JSON (or tools/import_recoil_trajectories.py). Only the 'weapons' object is read; keys starting with _ are ignored. Per weapon: fire_mode (auto / burst_3 / burst_4 / burst_5 / auto_ramp / auto_overheat are imported, anything else, e.g. semi, is skipped), shot_interval_ms (time between shots, > 0) and per_shot_deltas: one [dx, dy] per shot, the crosshair drift that shot causes in your own normalized units, +x = right, +y = UP. Axiom turns each step into the compensation [-dx, +dy] (mouse counts, +y down), so enter the drift, not the correction. After importing, set Aim > Recoil Pattern > Recoil Scale to convert your units into mouse counts at your sensitivity. Weapon names must match a weapon in user/weapon_profiles.json (case/punctuation ignored, 'aliases' are used too); weapons that do not match are reported and skipped.",
+  "game": "Example Game",
+  "weapons": {
+    "Example Rifle": {
+      "fire_mode": "auto",
+      "shot_interval_ms": 100,
+      "per_shot_deltas": [
+        [0.0, 0.8], [0.1, 0.9], [0.1, 0.9], [-0.1, 0.8], [-0.2, 0.7],
+        [-0.2, 0.7], [0.0, 0.6], [0.2, 0.6], [0.3, 0.5], [0.2, 0.5]
+      ]
+    },
+    "Example Burst": {
+      "fire_mode": "burst_3",
+      "shot_interval_ms": 60,
+      "per_shot_deltas": [[0.0, 1.0], [0.1, 1.1], [-0.1, 1.0]]
+    },
+    "Example Pistol": {
+      "fire_mode": "semi",
+      "shot_interval_ms": 250,
+      "per_shot_deltas": [[0.0, 1.5]]
+    }
+  }
+}

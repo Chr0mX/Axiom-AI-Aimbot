@@ -1,0 +1,22 @@
+{
+  "_readme": "Template for user/weapon_profiles.json for another game. Axiom keeps ONE profile file; to switch games, copy this over it (keep a copy per game). 'weapons': one entry per weapon name the detector can report. For V1 OCR the name is the text read from your Weapon HUD crop, matched ignoring case and punctuation and fuzzily (0/O, 1/I, 5/S, dropped hyphens, cut-off names); add \"aliases\": [\"text OCR returns\"] for a name that is still misread. 'recoil': null = no compensation, or {\"pattern\": [[dx, dy], ...], \"interval_ms\": 80, \"loop\": false} in mouse counts (+y pulls down); the Recoil Patterns import fills it for you. 'optics' maps an optic name to its zoom and is only used to recognise optic names.",
+  "weapons": {
+    "Example Rifle": {
+      "aliases": ["EXAMPLE RIFLE", "Ex Rifle"],
+      "recoil": null
+    },
+    "Example Burst": {
+      "aliases": [],
+      "recoil": null
+    },
+    "Example Pistol": {
+      "aliases": [],
+      "recoil": null
+    }
+  },
+  "optics": {
+    "1x Example Holo": 1,
+    "2x Example Scope": 2,
+    "4x Example Scope": 4
+  }
+}
