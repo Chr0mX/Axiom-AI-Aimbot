@@ -1,0 +1,5 @@
+file,display_name,category,variant,new_archive_path
+example_holo.svg,Example Holo,Optics,standard,icons/Optics/example_holo.svg
+example_scope.svg,Example Scope,Optics,standard,icons/Optics/example_scope.svg
+example_mag.svg,Example Extended Mag,Magazines,standard,icons/Magazines/example_mag.svg
+example_barrel.svg,Example Barrel,Barrels_and_Lasers,standard,icons/Barrels_and_Lasers/example_barrel.svg
