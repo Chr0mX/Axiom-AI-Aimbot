@@ -348,6 +348,18 @@ _FIELD_MAP = {
     'ocr_udp_bind_ip':            'weapon_detection.ocr_udp_bind_ip',
     'ocr_udp_bind_port':          'weapon_detection.ocr_udp_bind_port',
     'ocr_roi_coords':             'weapon_detection.ocr_roi_coords',
+    # Data collection (core/data_collection.py). The Enable switch is runtime only on purpose: never persisted.
+    'data_collection_name':           'data_collection.name',
+    'data_collection_interval_ms':    'data_collection.interval_ms',
+    'data_collection_start_delay_s':  'data_collection.start_delay_s',
+    'data_collection_skip_unchanged': 'data_collection.skip_unchanged',
+    'data_collection_change_pct':     'data_collection.change_pct',
+    'data_collection_min_confidence': 'data_collection.min_confidence',
+    'data_collection_only_while_aiming': 'data_collection.only_while_aiming',
+    'data_collection_format':         'data_collection.format',
+    'data_collection_jpg_quality':    'data_collection.jpg_quality',
+    'data_collection_max_images':     'data_collection.max_images',
+    'data_collection_min_free_gb':    'data_collection.min_free_gb',
 }
 
 
@@ -1107,6 +1119,25 @@ class Config:
         self.ocr_udp_enabled: bool = False
         self.ocr_udp_bind_ip: str = "0.0.0.0"
         self.ocr_udp_bind_port: int = 5602
+
+        # Data collection: save copies of the raw captured frame to user/data_collection/<dd-mm-yy>/ (see
+        # core/data_collection.py). `enabled` and the counters are runtime only (never persisted), so a recording
+        # can never start by itself after a restart.
+        self.data_collection_enabled: bool = False
+        self.data_collection_name: str = ""                 # "" = a random name per run
+        self.data_collection_interval_ms: int = 1000
+        self.data_collection_start_delay_s: float = 0.0     # wait after the aim key engages
+        self.data_collection_skip_unchanged: bool = True
+        self.data_collection_change_pct: float = 2.0
+        self.data_collection_min_confidence: int = 0        # % (0 = off): best detection must reach it
+        self.data_collection_only_while_aiming: bool = True
+        self.data_collection_format: str = "png"            # 'png' | 'jpg'
+        self.data_collection_jpg_quality: int = 90
+        self.data_collection_max_images: int = 5000         # 0 = unlimited
+        self.data_collection_min_free_gb: float = 2.0       # 0 = no disk guard
+        self.data_collection_count: int = 0                 # runtime: images saved this run
+        self.data_collection_status: str = ""               # runtime: one-line state for the GUI
+        self.data_collection_folder: str = ""               # runtime: the folder being written
         self.ocr_roi_coords: str = "1500,954,1869,1057"  # OCR1 crop "x1,y1,x2,y2"
 
         # Humanization post-processing layer (operates only on final dx/dy output)
@@ -1365,6 +1396,7 @@ def validate_config(config_instance: Config) -> None:
     _validate_web_esp(config_instance)
     _validate_ocr_stream(config_instance)
     _validate_gpu_monitor(config_instance)
+    _validate_data_collection(config_instance)
     _validate_ui_look(config_instance)
 
     # 向後兼容：修正推理後端選擇
@@ -1548,6 +1580,22 @@ def _validate_box_style(config: Config) -> None:
 def _validate_web_esp(config: Config) -> None:
     """web_esp_fps: the Web ESP broadcast rate cap, 15-240 Hz (the server clamps the same range)."""
     config.web_esp_fps = int(max(15, min(240, _finite(getattr(config, 'web_esp_fps', 60), 60))))
+
+
+def _validate_data_collection(config: Config) -> None:
+    """Clamp the data-collection settings; sanitize the name; an unknown format falls back to png."""
+    from .data_collection import sanitize_name
+    c = config
+    c.data_collection_name = sanitize_name(getattr(c, 'data_collection_name', ''))
+    c.data_collection_interval_ms = int(max(100, min(60000, _finite(getattr(c, 'data_collection_interval_ms', 1000), 1000))))
+    c.data_collection_start_delay_s = float(max(0.0, min(60.0, _finite(getattr(c, 'data_collection_start_delay_s', 0.0), 0.0))))
+    c.data_collection_change_pct = float(max(0.1, min(50.0, _finite(getattr(c, 'data_collection_change_pct', 2.0), 2.0))))
+    c.data_collection_min_confidence = int(max(0, min(100, _finite(getattr(c, 'data_collection_min_confidence', 0), 0))))
+    c.data_collection_jpg_quality = int(max(60, min(100, _finite(getattr(c, 'data_collection_jpg_quality', 90), 90))))
+    c.data_collection_max_images = int(max(0, min(1_000_000, _finite(getattr(c, 'data_collection_max_images', 5000), 5000))))
+    c.data_collection_min_free_gb = float(max(0.0, min(1000.0, _finite(getattr(c, 'data_collection_min_free_gb', 2.0), 2.0))))
+    fmt = str(getattr(c, 'data_collection_format', 'png') or 'png').lower()
+    c.data_collection_format = fmt if fmt in ('png', 'jpg') else 'png'
 
 
 def _validate_ocr_stream(config: Config) -> None:
