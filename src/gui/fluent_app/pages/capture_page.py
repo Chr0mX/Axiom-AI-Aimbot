@@ -15,6 +15,7 @@ from qfluentwidgets import (
 )
 from ..components.ui_kit import Card, SettingCard, SwitchSettingCard, SettingCardGroup
 from ..components.slider_spin_card import SliderSpinCard
+from .capture_data_view import DataCollectionView
 from ..components.notify import notify
 from ..base_page import BasePage
 from ..language_manager import t
@@ -214,7 +215,10 @@ class CapturePage(BasePage):
         self._uvc_probe_worker = None
         self._last_device_refresh = 0.0  # monotonic time of the last _refreshDevices()
         self._devices_method = ''  # screenshot_method the device lists were built for
+        self._view = 'capture'                # 'capture' | 'data' (segmented tab at the top of the page)
+        self._wanted: dict = {}               # capture group -> visibility its own rules want (before the tab gate)
         self._initWidgets()
+        self.dataView = DataCollectionView(self.scrollWidget, self)
         self._initLayout()
         self._connectSignals()
         self._markAdvancedCards()
@@ -239,6 +243,30 @@ class CapturePage(BasePage):
         # new source's devices once, as switching it here would.
         if method != self._devices_method:
             self._refreshDevices()
+
+    # ──────────────────────────────────────────────
+    # Capture | Data Collection tab
+    # ──────────────────────────────────────────────
+
+    def _captureGroups(self):
+        return (self.captureGroup, self.uvcGroup, self.ndiGroup, self.udpGroup, self.previewGroup,
+                self.ocrGroup, self.weaponStatusWidget)
+
+    def _setGroupVisible(self, widget, visible: bool):
+        """Capture groups keep their own visibility rules; the tab only gates them (the wanted state is remembered)."""
+        self._wanted[widget] = bool(visible)
+        widget.setVisible(bool(visible) and self._view == 'capture')
+
+    def _applyView(self):
+        capture = self._view == 'capture'
+        for w in self._captureGroups():
+            w.setVisible(self._wanted.get(w, True) and capture)
+        self.dataView.group.setVisible(not capture)
+        self.dataView.statusGroup.setVisible(not capture)
+
+    def _onViewChanged(self, key):
+        self._view = 'data' if key == 'data' else 'capture'
+        self._applyView()
 
     def _refreshDevices(self):
         """UVC probe / NDI discovery for the active method."""
@@ -675,7 +703,7 @@ class CapturePage(BasePage):
         # second_inference_mode == 'v2_onnx' (see _refreshOcrDisplay); hidden
         # otherwise, with ocrResultCard's plain text line shown in its place.
         self.weaponStatusWidget = _WeaponStatusPanel(self)
-        self.weaponStatusWidget.setVisible(False)
+        self._setGroupVisible(self.weaponStatusWidget, False)
 
         self._ocrRefreshTimer = QTimer(self)
         self._ocrRefreshTimer.setInterval(500)
@@ -687,6 +715,18 @@ class CapturePage(BasePage):
     # ──────────────────────────────────────────────
 
     def _initLayout(self):
+        # Segmented tab: "Capture" (every group below) | "Data Collection" (core/data_collection.py).
+        self.viewSwitchRow = QFrame(self.scrollWidget)
+        _row = QHBoxLayout(self.viewSwitchRow)
+        _row.setContentsMargins(0, 0, 0, 4)
+        self.viewSegment = SegmentedWidget(self.viewSwitchRow)
+        self.viewSegment.addItem(routeKey='capture', text=t("dc_tab_capture", "Capture"))
+        self.viewSegment.addItem(routeKey='data', text=t("dc_tab_data", "Data Collection"))
+        self.viewSegment.setCurrentItem('capture')
+        _row.addWidget(self.viewSegment, 0, Qt.AlignmentFlag.AlignLeft)
+        _row.addStretch(1)
+        self.addContent(self.viewSwitchRow)
+
         self.captureGroup.addSettingCard(self.screenshotMethodCard)
         self.captureGroup.addSettingCard(self.screenshotIntervalCard)
         self.addContent(self.captureGroup)
@@ -702,14 +742,14 @@ class CapturePage(BasePage):
         self.uvcGroup.addSettingCard(self.uvcHwInfoCard)
         self.uvcGroup.addSettingCard(self.uvcRefreshResolutionCard)
         self.addContent(self.uvcGroup)
-        self.uvcGroup.setVisible(False)
+        self._setGroupVisible(self.uvcGroup, False)
 
         self.ndiGroup.addSettingCard(self.ndiSourceCard)
         self.ndiGroup.addSettingCard(self.ndiRefreshCard)
         self.ndiGroup.addSettingCard(self.ndiBandwidthCard)
         self.ndiGroup.addSettingCard(self.ndiHwInfoCard)
         self.addContent(self.ndiGroup)
-        self.ndiGroup.setVisible(False)
+        self._setGroupVisible(self.ndiGroup, False)
 
         self.udpGroup.addSettingCard(self.udpSystemIpCard)
         self.udpGroup.addSettingCard(self.udpBindIpCard)
@@ -720,14 +760,14 @@ class CapturePage(BasePage):
         self.udpGroup.addSettingCard(self.ocrUdpEnabledCard)
         self.udpGroup.addSettingCard(self.ocrUdpPortCard)
         self.addContent(self.udpGroup)
-        self.udpGroup.setVisible(False)
+        self._setGroupVisible(self.udpGroup, False)
 
         self.previewGroup.addSettingCard(self.uvcPreviewCard)
         self.previewGroup.addSettingCard(self.previewCropCard)
         self.previewGroup.addSettingCard(self.uvcAlwaysOnTopCard)
         self.previewGroup.addSettingCard(self.previewFpsCapCard)
         self.addContent(self.previewGroup)
-        self.previewGroup.setVisible(False)
+        self._setGroupVisible(self.previewGroup, False)
 
         self.ocrGroup.addSettingCard(self.ocrFpsCard)
         self.ocrGroup.addSettingCard(self.ocrScanCard)
@@ -735,6 +775,11 @@ class CapturePage(BasePage):
         self.ocrGroup.addSettingCard(self.smartDetectedCard)
         self.addContent(self.ocrGroup)
         self.addContent(self.weaponStatusWidget)
+
+        self.addContent(self.dataView.group)
+        self.addContent(self.dataView.statusGroup)
+        self.dataView.group.setVisible(False)
+        self.dataView.statusGroup.setVisible(False)
 
         self.scrollLayout.addStretch(1)
 
@@ -751,6 +796,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             ocrUdpEnabledCard ocrUdpPortCard
             previewCropCard uvcAlwaysOnTopCard previewFpsCapCard ocrFpsCard
             """.split())
+        self.markAdvanced(*[getattr(self.dataView, n) for n in self.dataView.advancedCards])
 
     def _connectSignals(self):
         self.screenshotMethodCombo.currentTextChanged.connect(self._onScreenshotMethodChanged)
@@ -782,6 +828,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.ocrUdpPortCard.valueChanged.connect(self._onOcrUdpPortChanged)
         self.ocrFpsCard.valueChanged.connect(self._onOcrFpsChanged)
         self.ocrScanBtn.clicked.connect(self._onOcrScanClicked)
+        self.viewSegment.currentItemChanged.connect(self._onViewChanged)
 
     # ──────────────────────────────────────────────
     # Config load
@@ -900,6 +947,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
 
             self._updateCaptureControlsVisibility(screenshot_method)
             self._updateWeaponDetectVisibility()
+            self.dataView.load(self._config)
         finally:
             self._isLoadingConfig = False
 
@@ -945,14 +993,14 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         mode = getattr(cfg, 'second_inference_mode', 'off') if cfg else 'off'
         active = mode in ('v1_ocr', 'v2_onnx')
         hud_udp = bool(getattr(cfg, 'hud_udp_enabled', False)) if cfg else False
-        self.ocrGroup.setVisible(active)
+        self._setGroupVisible(self.ocrGroup, active)
         if active != getattr(self, '_roiActiveShown', None):
             self._roiActiveShown = active              # the ROI preview section follows weapon detection
             win = self.window()
             if hasattr(win, 'updatePreviewPanelVisibility'):
                 win.updatePreviewPanelVisibility()
         if not active:
-            self.weaponStatusWidget.setVisible(False)
+            self._setGroupVisible(self.weaponStatusWidget, False)
         self.hudUdpEnabledCard.setVisible(mode == 'v2_onnx')
         self.hudUdpPortCard.setVisible(mode == 'v2_onnx' and hud_udp)
         ocr_udp = bool(getattr(cfg, 'ocr_udp_enabled', False)) if cfg else False
@@ -969,10 +1017,10 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         is_uvc = (screenshot_method == "uvc")
         is_ndi = (screenshot_method == "ndi")
         is_udp = (screenshot_method == "udp")
-        self.uvcGroup.setVisible(is_uvc)
-        self.ndiGroup.setVisible(is_ndi)
-        self.udpGroup.setVisible(is_udp)
-        self.previewGroup.setVisible(is_uvc or is_ndi or is_udp)
+        self._setGroupVisible(self.uvcGroup, is_uvc)
+        self._setGroupVisible(self.ndiGroup, is_ndi)
+        self._setGroupVisible(self.udpGroup, is_udp)
+        self._setGroupVisible(self.previewGroup, is_uvc or is_ndi or is_udp)
         self._notifyInferenceFovFollow(screenshot_method)
 
     def _notifyInferenceFovFollow(self, method):
@@ -1519,13 +1567,13 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             # can only make sense of the YOLO detector's own class names, not
             # OCR's raw text.
             self.ocrResultCard.setVisible(False)
-            self.weaponStatusWidget.setVisible(True)
+            self._setGroupVisible(self.weaponStatusWidget, True)
             from core.hud_inference import get_hud_results
             lines = get_hud_results()
             self.weaponStatusWidget.setStatus(parse_hud_status(lines))
             return
 
-        self.weaponStatusWidget.setVisible(False)
+        self._setGroupVisible(self.weaponStatusWidget, False)
         self.smartDetectedCard.setVisible(mode == 'v1_ocr')
         if mode != 'v1_ocr':
             return                                  # off: the whole group is hidden by _updateWeaponDetectVisibility()
@@ -1563,6 +1611,9 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
 
     def retranslateUi(self):
         super().retranslateUi()
+        self.dataView.retranslate()
+        self.viewSegment.setItemText('capture', t("dc_tab_capture", "Capture"))
+        self.viewSegment.setItemText('data', t("dc_tab_data", "Data Collection"))
         self.captureGroup.titleLabel.setText(t("capture_method_group", "Capture"))
         self.screenshotMethodCard.titleLabel.setText(t("screenshot_method"))
         self.screenshotIntervalCard.titleLabel.setText(t("capture_fps_limit", "Capture FPS Limit"))

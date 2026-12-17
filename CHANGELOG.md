@@ -1,5 +1,10 @@
 # Changelog
 
+## [6.8] – 2026-12-17
+
+- **Data collection (Capture page → Data Collection tab).** Optionally saves a copy of the raw captured frame while aiming to `user/data_collection/<dd-mm-yy>/<name>_<HH-MM-SS>.png|jpg`, for building your own datasets. Settings: name (empty = random per run), interval, start delay after the aim key engages, skip unchanged frames (+ threshold), minimum detection confidence, only-while-aiming, PNG/JPG (+ quality), maximum images and a free-disk guard. The Enable switch is never persisted, saving runs on a background thread (frames are dropped, never the aim loop slowed) and nothing is uploaded. See `docs/DATA_COLLECTION.md`.
+- **Templates and a guide for supporting other games.** `docs/ADDING_A_GAME.md` explains the recoil trajectory import, the weapon profile (names, aliases) and the attachment icon pack format, and what is still Apex-specific. `docs/templates/` holds ready-to-copy templates (`weapon_profiles.template.json`, `recoil_trajectories.template.json`, an `attachment_pack/` with a manifest and four placeholder icons). `tools/game_data.py` copies them (`init`) and checks your own files before you import (`check-profile`, `check-recoil`, `check-pack`).
+
 ## [6.7] – 2026-12-16
 
 - **AI loop (capture, UDP receiver) starts by itself when a model appears.** Capture lives inside the AI loop, so with no loadable model nothing ran (no UDP receiver, no preview, no FPS) until Axiom was restarted. A model that is missing at start-up now shows a notice ("No model installed"), and the loop starts within a second once the selected model exists: picked on the Model page, downloaded from the Model Library, loaded from a preset or copied into `Model/`. It is not retried every second after a failure, stays stopped after **AI Stop** until the model changes, and leaves TensorRT builds to the Convert tab (`core/ai_autostart.py`).
