@@ -23,6 +23,7 @@ from . import ai_aiming
 from . import pipeline_stats as _ps
 from . import startup_timing as _startup_timing
 from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
+from .data_collection import Collector as _DataCollector
 from .ai_aiming import process_aiming
 from .target_relations import TargetRelations, link_endpoints
 from .weapon_context import ContextTracker, load_book, refresh_context
@@ -506,6 +507,7 @@ def ai_logic_loop(
     pid_y = PIDController(config.pid_kp_y, config.pid_ki_y, config.pid_kd_y)
 
     state = LoopState(cached_mouse_move_method=config.mouse_move_method)
+    _collector = _DataCollector()      # saves raw frames while collection is on (core/data_collection.py)
     # CUDA IO binding — set up once per model session to avoid repeated
     # host→device copies.  Recreated on model hot-swap.
     _io_binding: list = [None]
@@ -1246,6 +1248,21 @@ def ai_logic_loop(
                 config.detection_seq = (int(getattr(config, 'detection_seq', 0)) + 1) & 0x7FFFFFFF
                 config.latest_all_confidences = all_confidences
 
+                # Data collection (off unless switched on): saves the raw frame these detections came from.
+                if getattr(config, 'data_collection_enabled', False) or _collector.active:
+                    def _with_frame(fn, _t=state.frame_capture_t):
+                        with frame_lock:        # only the frame this detection pass was run on
+                            f = capture_state.get('latest_frame')
+                            if f is None or float(capture_state.get('latest_capture_t', 0.0) or 0.0) != _t:
+                                return None
+                            return fn(f)
+                    try:
+                        _collector.tick(config, bool(is_aiming), state.aiming_start_time, all_confidences,
+                                        current_time, _with_frame)
+                    except Exception:
+                        log_throttled(logger, "data_collection_tick", logging.WARNING,
+                                      "[DataCollection] tick failed", exc_info=True)
+
                 # Recoil pattern: which weapon is in use (HUD detector / OCR1), throttled; off = cleared.
                 if getattr(config, 'recoil_enabled', False):
                     config.fire_active = _fire_held(config)
@@ -1442,6 +1459,7 @@ def ai_logic_loop(
             _set_makcu_move_lock(config, False)
             _hud_stop()
             _ocr_stop()
+        _collector.close(config)
         _preprocess_stop.set()
         if _preprocess_thread.is_alive():
             _preprocess_thread.join(timeout=1.0)
