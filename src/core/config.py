@@ -356,6 +356,10 @@ _FIELD_MAP = {
     'ocr_udp_bind_port':          'weapon_detection.ocr_udp_bind_port',
     'ocr_roi_coords':             'weapon_detection.ocr_roi_coords',
     # Data collection (core/data_collection.py). The Enable switch is runtime only on purpose: never persisted.
+    'mouse_profile_active':           'mouse_profile.active',
+    'mouse_profile_theme':            'mouse_profile.theme',
+    'mouse_profile_duration_s':       'mouse_profile.duration_s',
+    'mouse_profile_cursor_scale':     'mouse_profile.cursor_scale',
     'data_collection_name':           'data_collection.name',
     'data_collection_interval_ms':    'data_collection.interval_ms',
     'data_collection_start_delay_s':  'data_collection.start_delay_s',
@@ -1141,6 +1145,12 @@ class Config:
         # core/data_collection.py). `enabled` and the counters are runtime only (never persisted), so a recording
         # can never start by itself after a restart.
         self.data_collection_enabled: bool = False
+        # Mouse Profile (Keys & HW -> Mouse Profile tab; core/mouse_profile.py): the active stored profile and the
+        # last-used recorder settings. Qt-only; the active name refers to a local file, so it is kept out of snapshots.
+        self.mouse_profile_active: str = ""
+        self.mouse_profile_theme: str = "range_grid"       # range_grid | flick_arena | track_lab
+        self.mouse_profile_duration_s: int = 30
+        self.mouse_profile_cursor_scale: float = 1.0       # virtual cursor px per mouse count
         self.data_collection_name: str = ""                 # "" = a random name per run
         self.data_collection_interval_ms: int = 1000
         self.data_collection_start_delay_s: float = 0.0     # wait after the aim key engages
@@ -1414,6 +1424,7 @@ def validate_config(config_instance: Config) -> None:
     _validate_ocr_stream(config_instance)
     _validate_gpu_monitor(config_instance)
     _validate_data_collection(config_instance)
+    _validate_mouse_profile(config_instance)
     _validate_ui_look(config_instance)
 
     # 向後兼容：修正推理後端選擇
@@ -1597,6 +1608,19 @@ def _validate_box_style(config: Config) -> None:
 def _validate_web_esp(config: Config) -> None:
     """web_esp_fps: the Web ESP broadcast rate cap, 15-240 Hz (the server clamps the same range)."""
     config.web_esp_fps = int(max(15, min(240, _finite(getattr(config, 'web_esp_fps', 60), 60))))
+
+
+def _validate_mouse_profile(config: Config) -> None:
+    """Clamp the Mouse Profile settings; the active name is sanitized (it is only ever a file name in user/mouse_profiles)."""
+    from .mouse_profile import sanitize_name
+    from .mouse_targets import THEMES
+    c = config
+    active = str(getattr(c, 'mouse_profile_active', '') or '')
+    c.mouse_profile_active = sanitize_name(active) if active else ''
+    theme = str(getattr(c, 'mouse_profile_theme', 'range_grid')).lower()
+    c.mouse_profile_theme = theme if theme in THEMES else 'range_grid'
+    c.mouse_profile_duration_s = int(max(5, min(600, _finite(getattr(c, 'mouse_profile_duration_s', 30), 30))))
+    c.mouse_profile_cursor_scale = float(max(0.2, min(4.0, _finite(getattr(c, 'mouse_profile_cursor_scale', 1.0), 1.0))))
 
 
 def _validate_data_collection(config: Config) -> None:

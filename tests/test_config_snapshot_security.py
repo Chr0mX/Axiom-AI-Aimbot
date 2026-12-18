@@ -22,7 +22,8 @@ SECRET_FIELDS = ("web_control_enabled", "web_control_port", "web_control_token",
                  "preset_slots", "uvc_ffmpeg_path", "web_esp_enabled",
                  "vigem_net_token",      # the vigem_network pairing secret: credential, never travels
                  "show_advanced_settings",   # not a secret: a UI preference a shared snapshot must not flip
-                 "ui_style")                 # likewise: the interface look (glass/classic) is per machine
+                 "ui_style",                 # likewise: the interface look (glass/classic) is per machine
+                 "mouse_profile_active")     # names a local file in user/mouse_profiles: per machine
 
 
 def _config():

@@ -72,6 +72,7 @@ _SNAPSHOT_EXCLUDED_FIELDS = frozenset({
     'vigem_net_token',
     'show_advanced_settings',      # a UI preference: loading someone's snapshot must not flip your view
     'ui_style',                    # likewise: a shared snapshot must not switch the interface look (restart)
+    'mouse_profile_active',        # names a local file in user/mouse_profiles: meaningless (or misleading) on another machine
 })
 
 # Model paths a snapshot may set must stay inside the app folder (e.g.

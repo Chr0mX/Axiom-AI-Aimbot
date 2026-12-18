@@ -4,9 +4,10 @@
 import time
 
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThread
+from PyQt6.QtWidgets import QFrame, QHBoxLayout
 from qfluentwidgets import (
     FluentIcon,
-    PushButton, BodyLabel, ComboBox, LineEdit,
+    PushButton, BodyLabel, ComboBox, LineEdit, SegmentedWidget,
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 
@@ -15,6 +16,7 @@ from ..components.slider_spin_card import SliderDoubleSpinCard, SliderSpinCard
 from ..base_page import BasePage
 from ..components.combo_utils import reset_items
 from ..language_manager import t
+from .mouse_profile_view import MouseProfileView
 from ..theme_colors import ThemeColors
 
 # 手柄按鍵讀取
@@ -319,7 +321,10 @@ class KeysPage(BasePage):
         self._makcuAutoFailedPort = ""   # background retry: skip for 30 s / until replugged
         self._makcuAutoTryingPort = ""
         self._makcuAutoFailedAt = 0.0
+        self._view = 'keys'                   # 'keys' | 'mouse' (segmented tab at the top of the page)
+        self._wanted: dict = {}               # group -> visibility its own rules want (before the tab gate)
         self._initWidgets()
+        self.mouseView = MouseProfileView(self.scrollWidget, self)
         self._initLayout()
         self._connectSignals()
         self._markAdvancedCards()
@@ -345,6 +350,7 @@ class KeysPage(BasePage):
         self._loadFromConfig()
         self._loadMakcuConnFromConfig()
         self._updateMakcuVisibility()
+        self.mouseView.load(config, force=True)
 
     def refreshFromConfig(self):
         """Light re-sync for the 1 s window tick: widgets only — no port
@@ -354,6 +360,7 @@ class KeysPage(BasePage):
         self._loadFromConfig()
         self._showMakcuConnSettings()
         self._updateMakcuConnectionStatus()
+        self.mouseView.load(self._config)
         self._updateMakcuVisibility()
 
     def showEvent(self, event):
@@ -365,6 +372,26 @@ class KeysPage(BasePage):
     # MAKCU visibility helper
     # ──────────────────────────────────────────────
 
+    def _keysGroups(self):
+        return (self.keyConflictCard, self.aimKeysGroup, self.fireKeysGroup, self.makcuConnGroup, self.makcuKeysGroup,
+                self.remoteBtnGroup)
+
+    def _setGroupVisible(self, widget, visible: bool):
+        """Keys & HW groups keep their own visibility rules; the tab only gates them (the wanted state is remembered)."""
+        self._wanted[widget] = bool(visible)
+        widget.setVisible(bool(visible) and self._view == 'keys')
+
+    def _applyView(self):
+        keys = self._view == 'keys'
+        for w in self._keysGroups():
+            w.setVisible(self._wanted.get(w, w not in (self.keyConflictCard, self.makcuConnGroup, self.makcuKeysGroup,
+                                                       self.remoteBtnGroup)) and keys)
+        self.mouseView.group.setVisible(not keys)
+
+    def _onViewChanged(self, key):
+        self._view = 'mouse' if key == 'mouse' else 'keys'
+        self._applyView()
+
     def _updateMakcuVisibility(self):
         is_makcu = getattr(self._config, 'mouse_move_method', '') == 'makcu' if self._config else False
         # Aim key cards 1–3 hidden in MAKCU mode; toggle key always visible
@@ -373,14 +400,14 @@ class KeysPage(BasePage):
         # Fire keys group hidden in MAKCU mode — unless hotkeys are read
         # through the MAKCU, which makes any key bindable again.
         device_hotkeys = bool(getattr(self._config, 'makcu_device_hotkeys', False)) if self._config else False
-        self.fireKeysGroup.setVisible(not is_makcu or device_hotkeys)
+        self._setGroupVisible(self.fireKeysGroup, not is_makcu or device_hotkeys)
         # MAKCU connection + keys groups visible only in MAKCU mode
-        self.makcuConnGroup.setVisible(is_makcu)
-        self.makcuKeysGroup.setVisible(is_makcu)
+        self._setGroupVisible(self.makcuConnGroup, is_makcu)
+        self._setGroupVisible(self.makcuKeysGroup, is_makcu)
         # Remote mouse buttons arrive over the ViGEm Network connection, so the group only exists with that
         # mouse method (hidden otherwise, the saved choices are kept); the button picker needs the switch on.
         is_vigem_net = getattr(self._config, 'mouse_move_method', '') == 'vigem_network' if self._config else False
-        self.remoteBtnGroup.setVisible(is_vigem_net)
+        self._setGroupVisible(self.remoteBtnGroup, is_vigem_net)
         self.remoteAimButtonCard.setVisible(bool(getattr(self._config, 'remote_btn_enabled', False)) if self._config else False)
         # Switching mode changes which slots are reachable, so re-run the
         # conflict scan against the newly-active set.
@@ -402,7 +429,7 @@ class KeysPage(BasePage):
             self.scrollWidget
         )
         self.keyConflictCard.contentLabel.setWordWrap(True)
-        self.keyConflictCard.setVisible(False)
+        self._setGroupVisible(self.keyConflictCard, False)
 
         # === 瞄準按鍵 ===
         self.aimKeysGroup = SettingCardGroup(t("aim_activation", "Aim Activation"), self.scrollWidget)
@@ -712,6 +739,18 @@ class KeysPage(BasePage):
 
     def _initLayout(self):
         """排版所有控制項"""
+        # Segmented tab: "Keys & HW" (every group below) | "Mouse Profile" (core/mouse_profile.py).
+        self.viewSwitchRow = QFrame(self.scrollWidget)
+        _row = QHBoxLayout(self.viewSwitchRow)
+        _row.setContentsMargins(0, 0, 0, 4)
+        self.viewSegment = SegmentedWidget(self.viewSwitchRow)
+        self.viewSegment.addItem(routeKey='keys', text=t("mp_tab_keys", "Keys & HW").replace("&", "&&"))
+        self.viewSegment.addItem(routeKey='mouse', text=t("mp_tab_mouse", "Mouse Profile"))
+        self.viewSegment.setCurrentItem('keys')
+        _row.addWidget(self.viewSegment, 0, Qt.AlignmentFlag.AlignLeft)
+        _row.addStretch(1)
+        self.addContent(self.viewSwitchRow)
+
         self.addContent(self.keyConflictCard)
 
         # 瞄準按鍵
@@ -736,7 +775,7 @@ class KeysPage(BasePage):
         self.makcuConnGroup.addSettingCard(self.makcuConnectBtnCard)
         self.makcuConnGroup.addSettingCard(self.makcuAimStatusCard)
         self.addContent(self.makcuConnGroup)
-        self.makcuConnGroup.setVisible(False)
+        self._setGroupVisible(self.makcuConnGroup, False)
 
         # MAKCU Keys (hidden by default until setConfig runs)
         self.makcuKeysGroup.addSettingCard(self.makcuInferenceCard)
@@ -777,7 +816,11 @@ class KeysPage(BasePage):
         self.addContent(self.remoteBtnGroup)
         self.remoteBtnEnableCard.checkedChanged.connect(self._onRemoteBtnEnabled)
         self.remoteAimButtonCombo.currentIndexChanged.connect(self._onRemoteAimButtonChanged)
-        self.makcuKeysGroup.setVisible(False)
+        self._setGroupVisible(self.makcuKeysGroup, False)
+
+        # Mouse Profile tab (hidden until the tab is selected)
+        self.addContent(self.mouseView.group)
+        self.mouseView.group.setVisible(False)
 
         self.scrollLayout.addStretch(1)
 
@@ -795,6 +838,7 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
 
     def _connectSignals(self):
         """連接信號"""
+        self.viewSegment.currentItemChanged.connect(self._onViewChanged)
         self.alwaysAimCard.checkedChanged.connect(self._onAlwaysAimChanged)
         self.aimKey1Btn.keyBound.connect(lambda vk: self._onAimKeyChanged(0, vk))
         self.aimKey2Btn.keyBound.connect(lambda vk: self._onAimKeyChanged(1, vk))
@@ -1058,12 +1102,12 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
                 messages.append(f"{toggle_label} / {' / '.join(colliding)} {bound_to} {vk_to_name(toggle_vk)}")
 
         if not messages:
-            self.keyConflictCard.setVisible(False)
+            self._setGroupVisible(self.keyConflictCard, False)
             return
 
         self.keyConflictCard.contentLabel.setText("; ".join(messages))
         self.keyConflictCard.titleLabel.setStyleSheet(f"color: {ThemeColors.WARNING.get()}; font-weight: bold;")
-        self.keyConflictCard.setVisible(True)
+        self._setGroupVisible(self.keyConflictCard, True)
 
     # ──────────────────────────────────────────────
     # Callbacks
@@ -1467,6 +1511,9 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         """刷新翻譯"""
         super().retranslateUi()
 
+        self.viewSegment.setItemText('keys', t("mp_tab_keys", "Keys & HW").replace("&", "&&"))
+        self.viewSegment.setItemText('mouse', t("mp_tab_mouse", "Mouse Profile"))
+        self.mouseView.retranslate()
         self.keyConflictCard.titleLabel.setText(t("key_conflict_title", "Key Conflict"))
 
         # 群組標題

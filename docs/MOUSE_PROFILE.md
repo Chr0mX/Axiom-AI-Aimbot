@@ -1,0 +1,92 @@
+# Mouse Profile (record, import, export)
+
+Status: **implemented, off the aim path**. A profile is recorded, imported, stored, selected and exported; it does **not**
+change how Axiom aims yet. Keys & HW page -> **Mouse Profile** tab (Qt only; the recorder is host-side).
+
+## What it does
+- **Record:** a settings dialog (duration 15 / 30 / 60 / 120 s or 5-600 s, one of three themes, cursor speed) then a
+  full-screen window that locks the mouse and shows aim-training targets. Click the targets as you normally would.
+  ESC, the timer, an overflow, closing the window or losing focus all end the run and show a summary
+  (samples, median time between reports, measured rate, hits, accuracy, sanity flags) with **Save Profile**,
+  **Re-record** and **Discard**.
+- **Import:** a `.json` profile package, a standalone `.npz`, or a `.csv`. The file is validated and summarised first;
+  **Load as Active Profile** stores it as a package.
+- **Export for ABCurves:** writes the active profile as ABCurves-style event files (below).
+- The last theme, duration and cursor speed and the active profile name persist in `config.json`
+  (`mouse_profile.*`; the active name is not part of presets or shared snapshots).
+
+## Themes
+| Theme | Look | Targets |
+|---|---|---|
+| Range Grid | `#0d1117`, cyan / amber, grid | 1 at a time, radius 26 |
+| Flick Arena | `#121212`, white / pink / yellow | 3 at a time, radius 34, spawns far from the cursor (wide flicks) |
+| Track Lab | `#181a1f`, subtle grid, green / blue | 2 at a time, radius 30, slow drift (bounces inside the margins) |
+
+Targets spawn inside margins (radius + a free band at the top for the HUD). A click inside a target is a hit and a
+replacement spawns at once. A miss is counted against the nearest target. The seed is stored, so a run is reproducible.
+
+## How the recording is made
+- **Raw input (Windows):** a dedicated thread with its own message-only window registers for raw mouse input and appends
+  `(perf_counter_ns, dx, dy, buttons, type)` to a preallocated buffer the moment each `WM_INPUT` arrives. It never touches
+  Qt, so a slow repaint cannot delay a timestamp. The UI thread only reads the published count.
+- **No hardware timestamp:** raw input carries none. `t_us` is the time the report was **received**; true 1 kHz only
+  holds if the thread keeps up. `measured_hz` (median gap between moves while moving) is stored and shown, never assumed.
+- **Virtual cursor:** the OS pointer is clipped to the window and hidden. The crosshair is the integrated raw counts times
+  the cursor speed (px per count), clamped to the canvas. No pointer acceleration is applied, so counts-to-pixels is exact.
+- **Fallback (`qt_events`):** if raw input cannot start, deltas come from Qt mouse moves around a re-centred pointer; the
+  profile says so and it is lower quality.
+- The pointer clip is released through one idempotent guard on every exit path (timer, ESC, close, focus loss,
+  `aboutToQuit`, `atexit`).
+- Nothing is smoothed, resampled, noised or interpolated. Raw values are stored as received.
+
+## Files
+`user/mouse_profiles/<name>.json` + `<name>.npz` (the JSON is written last, after the npz).
+
+JSON: `kind` `mouse_profile`, `schema_version` 1, `name`, `created_at`, `theme`, `seed`, `duration_s`, `nominal_hz`,
+`measured_hz`, `capture_mode` (`raw_input` / `qt_events` / `imported`), `px_per_count`, `canvas` {w, h, dpr, monitor},
+`start_unix_ns`, `summary`, `targets`, `segments`, `skipped_segments`, `data` {file, sha256, samples}.
+
+NPZ arrays (one entry per event): `t_us` int64 (since the session start), `dx`, `dy` int32 (raw counts, **y down as
+received**), `buttons` uint8 (bit0 L, 1 R, 2 M, 3 X1, 4 X2), `event_type` uint8 (0 move, 1 down, 2 up, 3 wheel),
+`cx`, `cy` float32 (virtual cursor after the event, canvas px; NaN for imports).
+
+Targets: `target_id`, `tx`/`ty` (spawn position), `radius`, `spawn_t_us`, `hit_t_us` (-1 = never hit), `miss_flag`,
+`miss_count`, `drifting`, and `hit_x`/`hit_y` for a hit.
+
+**Segments** are index ranges into the raw arrays, so a profile builder does not have to guess boundaries. Per target
+window (previous hit or spawn to this hit): `approach` (onset to the speed falling under 50 % of its peak), `decel`
+(micro-adjust until the click dwell), `click_dwell` (80 ms before the click down to the click up) and `post_click`
+(click up to the next onset). Imports without target data fall back to speed-only gestures (`approach` / `decel`).
+
+## Import validation
+Size <= 50 MB, <= 2 M samples, finite values, |dx|,|dy| <= 32767, timestamps non-decreasing, duration <= 1 h, moving rate
+>= 20 Hz, at most 1 % unreadable CSV rows. CSV: header columns `t_us` / `t_ms` / `t_s` (also `t`, `time` = ms), `dx`, `dy`,
+optional `buttons`, `event_type`; without a header 3 columns = `t_ms,dx,dy`, 2 columns = `dx,dy` at 1 kHz.
+NPZ: `t_us`, `dx`, `dy` (+ optional), or an ABCurves-style `raw_dxdy` (N, 2) read as 1 ms ticks. `allow_pickle` is never
+enabled. An import never overwrites an existing profile (`_2`, `_3` ...).
+
+## ABCurves-style export
+Follows the array layout of ABCurves' own example (`examples/data/static_event.npz`): per usable target window an
+`event_NNNN.npz` with `raw_dxdy` int16 (N, 2) (1 ms tick sums of the raw deltas from onset to the click; timing quantised
+to 1 ms), `target_rel_a` (2,) and `target_radius` in **counts** (px / `px_per_count`), `profile_raw_dxdy` and
+`profile_before_a` int16 (256, 2) (the 256 ticks before onset; zero padded, and the index says how many), and
+`begin_unix_ns` / `end_unix_ns`; plus `index.json`. ABCurves' units are native counts, **X right, Y up**, so the y of the
+deltas and of the target vector is flipped.
+
+Not written: `b_index`, `progress_center`, `progress_edge`, `threshold`, `current_at_b`, `target_rel_b` (ABCurves' causal
+`BTrigger` derives them). Drifting targets (Track Lab) are skipped (ABCurves' static events have a fixed target); the
+index lists every skipped window and why.
+
+**What was checked:** shapes and dtypes against the example file, and ABCurves' own pure-numpy `BTrigger` run over exported
+events from simulated sessions (34 of 34 Range Grid events and 36 of 38 Flick Arena events fired; 2 were rejected for a
+short edge margin). **What was not:** whether the events are good ABCurves training data. ABCurves' own training data comes
+from its Windows Capture tool, and this is not that format.
+
+## Not verified (Windows only)
+Real `WM_INPUT` delivery and a sustained ~1000 Hz, `ClipCursor` and cursor hiding and release (focus loss, Alt+Tab,
+Ctrl+Alt+Del), DPI and multi-monitor geometry, the feel of the target loop, and the `qt_events` fallback.
+
+## Privacy
+Only mouse movement and buttons are read, only while the recorder window is open and only for the chosen duration, with a
+visible HUD. The keyboard is not read (ESC is the window's own key event). Files go to `user/mouse_profiles/`
+(git-ignored). Nothing is uploaded.
