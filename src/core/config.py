@@ -161,6 +161,9 @@ _FIELD_MAP = {
     'aim_posture_aware_enabled':  'aim.target_area.posture_aware.enabled',
     'aim_crouch_aspect_threshold':'aim.target_area.posture_aware.crouch_aspect',
     'aim_custom_y_pct':           'aim.target_area.custom_y_pct',
+    'aim_custom_snap_enabled':    'aim.target_area.custom_snap.enabled',
+    'aim_custom_snap_glide_ms':   'aim.target_area.custom_snap.glide_ms',
+    'aim_custom_snap_inset_px':   'aim.target_area.custom_snap.inset_px',
     'aim_x_offset_frac':          'aim.target_area.x_offset_frac',
     'aim_y_offset_frac':          'aim.target_area.y_offset_frac',
     'aim_ema_smoothing_enabled':  'aim.movement.ema_enabled',
@@ -673,6 +676,11 @@ class Config:
         self.aim_posture_aware_enabled: bool = False
         self.aim_crouch_aspect_threshold: float = 1.2  # box_w/box_h above which = crouching
         self.aim_custom_y_pct: float = 30.0  # Custom aim Y as % of box height (0=top, 100=bottom)
+        # Custom "Snap First" (core/aim_snap.py): aim at the nearest part of the box until the crosshair is inside it,
+        # then glide to the Custom point. Off = unchanged behaviour.
+        self.aim_custom_snap_enabled: bool = False
+        self.aim_custom_snap_glide_ms: int = 150
+        self.aim_custom_snap_inset_px: int = 0
         # Additive aim-point nudge as a fraction of the box. 0 leaves the
         # point where the head/body/custom formula put it. X: negative = left.
         # Y: positive = lower in the box.
@@ -1646,6 +1654,9 @@ def _validate_aim_math(config: Config) -> None:
     config.aim_x_offset_frac = max(-1.0, min(1.0, float(getattr(config, 'aim_x_offset_frac', 0.0) or 0.0)))
     config.aim_y_offset_frac = max(-1.0, min(1.0, float(getattr(config, 'aim_y_offset_frac', 0.0) or 0.0)))
     config.aim_ema_smoothing = max(0.01, min(1.0, float(getattr(config, 'aim_ema_smoothing', 0.5) or 0.5)))
+    config.aim_custom_snap_enabled = bool(getattr(config, 'aim_custom_snap_enabled', False))
+    config.aim_custom_snap_glide_ms = int(max(0, min(1000, _finite(getattr(config, 'aim_custom_snap_glide_ms', 150), 150))))
+    config.aim_custom_snap_inset_px = int(max(0, min(100, _finite(getattr(config, 'aim_custom_snap_inset_px', 0), 0))))
     config.prediction_velocity_deadzone_px_s = max(
         0.0, min(500.0, float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
     config.prediction_accel_comp = int(max(0, min(100, _finite(getattr(config, 'prediction_accel_comp', 0), 0))))

@@ -1081,6 +1081,31 @@ class AimPage(BasePage):
             parent=self.targetAreaGroup
         )
 
+        self.customSnapCard = SwitchSettingCard(
+            FluentIcon.PIN,
+            t("aim_custom_snap", "Snap to Nearest Part First"),
+            t("aim_custom_snap_desc", "Custom only: aim at the closest part of the box first, then glide to the Custom point once the crosshair is inside it."),
+            parent=self.targetAreaGroup
+        )
+        self.customSnapGlideCard = SliderLabelCard(
+            FluentIcon.SPEED_HIGH,
+            t("aim_custom_snap_glide", "Snap Glide Time"),
+            0, 1000,
+            format_func=lambda v: f"{v} ms",
+            description=t("aim_custom_snap_glide_desc", "How long the aim point takes to move from the nearest part to the Custom point (0 = instantly)."),
+            slider_width=180,
+            parent=self.targetAreaGroup
+        )
+        self.customSnapInsetCard = SliderLabelCard(
+            FluentIcon.FIT_PAGE,
+            t("aim_custom_snap_inset", "Snap Inside Margin"),
+            0, 100,
+            format_func=lambda v: f"{v} px",
+            description=t("aim_custom_snap_inset_desc", "How far inside the box edge the crosshair must be before the glide starts."),
+            slider_width=180,
+            parent=self.targetAreaGroup
+        )
+
         self.headWidthCard = SliderLabelCard(
             FluentIcon.CONSTRACT,
             t("head_width_ratio"),
@@ -1398,6 +1423,9 @@ class AimPage(BasePage):
         # Target Area (shared aim-point geometry + auto-fire hit zone)
         self.targetAreaGroup.addSettingCard(self.aimPreview)
         self.targetAreaGroup.addSettingCard(self.customYCard)
+        self.targetAreaGroup.addSettingCard(self.customSnapCard)
+        self.targetAreaGroup.addSettingCard(self.customSnapGlideCard)
+        self.targetAreaGroup.addSettingCard(self.customSnapInsetCard)
         self.targetAreaGroup.addSettingCard(self.headWidthCard)
         self.targetAreaGroup.addSettingCard(self.headHeightCard)
         self.targetAreaGroup.addSettingCard(self.bodyWidthCard)
@@ -1424,6 +1452,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             humanizationResetCard
             predictionMaxVelCard predictionHistoryCard kalmanProcessNoiseCard kalmanMeasNoiseCard
             headWidthCard headHeightCard bodyWidthCard adaptiveRatioRefHCard crouchAspectCard
+            customSnapGlideCard customSnapInsetCard
             captureTimestampsCard lsqFitCard velocityDeadzoneCard predictionAccelCard
             emaSmoothingCard emaAmountCard
             anchorStrengthCard anchorSmoothingCard anchorAccelCard anchorConfCard anchorHistoryCard anchorMaxDistCard
@@ -1550,6 +1579,9 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.headHeightCard.valueChanged.connect(self._onHeadHeightChanged)
         self.bodyWidthCard.valueChanged.connect(self._onBodyWidthChanged)
         self.customYCard.valueChanged.connect(self._onCustomYChanged)
+        self.customSnapCard.checkedChanged.connect(self._onCustomSnapChanged)
+        self.customSnapGlideCard.valueChanged.connect(self._onCustomSnapGlideChanged)
+        self.customSnapInsetCard.valueChanged.connect(self._onCustomSnapInsetChanged)
         self.adaptiveRatioCard.checkedChanged.connect(self._onAdaptiveRatioChanged)
         self.adaptiveRatioRefHCard.valueChanged.connect(self._onAdaptiveRatioRefHChanged)
         self.postureAwareCard.checkedChanged.connect(self._onPostureAwareChanged)
@@ -1685,6 +1717,9 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
 
             # Target Area
             self.customYCard.setValue(int(getattr(self._config, 'aim_custom_y_pct', 30.0)))
+            self.customSnapCard.setChecked(bool(getattr(self._config, 'aim_custom_snap_enabled', False)))
+            self.customSnapGlideCard.setValue(int(getattr(self._config, 'aim_custom_snap_glide_ms', 150)))
+            self.customSnapInsetCard.setValue(int(getattr(self._config, 'aim_custom_snap_inset_px', 0)))
             self.headWidthCard.setValue(int(round(self._config.head_width_ratio * 100)))
             self.headHeightCard.setValue(int(round(self._config.head_height_ratio * 100)))
             self.bodyWidthCard.setValue(int(round(self._config.body_width_ratio * 100)))
@@ -1770,6 +1805,12 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.postureAwareCard.setEnabled(True)
         self.crouchAspectCard.setEnabled(True)
         self.customYCard.setEnabled(uses_custom_y)
+        # Snap First is a Custom-only option; its two tuning cards also need the switch. Hidden, not greyed;
+        # a hidden option keeps its saved value.
+        self.customSnapCard.setVisible(uses_custom_y)
+        _snap_on = uses_custom_y and self.customSnapCard.isChecked()
+        self.customSnapGlideCard.setVisible(_snap_on)
+        self.customSnapInsetCard.setVisible(_snap_on)
         head_h = self.headHeightCard.value() if hasattr(self.headHeightCard, 'value') else 20
         head_w = self.headWidthCard.value() if hasattr(self.headWidthCard, 'value') else 38
         body_w = self.bodyWidthCard.value() if hasattr(self.bodyWidthCard, 'value') else 87
@@ -2418,6 +2459,19 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self._config.body_width_ratio = value / 100.0
         self._refreshPreview()
 
+    def _onCustomSnapChanged(self, checked):
+        if self._config:
+            self._config.aim_custom_snap_enabled = bool(checked)
+        self._updateTargetAreaVisibility(self._config.aim_part if self._config else "custom")
+
+    def _onCustomSnapGlideChanged(self, value):
+        if self._config:
+            self._config.aim_custom_snap_glide_ms = int(value)
+
+    def _onCustomSnapInsetChanged(self, value):
+        if self._config:
+            self._config.aim_custom_snap_inset_px = int(value)
+
     def _onCustomYChanged(self, value):
         if self._config:
             self._config.aim_custom_y_pct = float(value)
@@ -2609,6 +2663,12 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         idx = self.aimPartCombo.currentIndex()
         self._updateTargetAreaVisibility(parts[idx] if 0 <= idx < len(parts) else "head")
         self.customYCard.titleLabel.setText(t("aim_custom_y_pct", "Custom Aim Y Position (%)"))
+        self.customSnapCard.titleLabel.setText(t("aim_custom_snap", "Snap to Nearest Part First"))
+        self.customSnapCard.contentLabel.setText(t("aim_custom_snap_desc", "Custom only: aim at the closest part of the box first, then glide to the Custom point once the crosshair is inside it."))
+        self.customSnapGlideCard.titleLabel.setText(t("aim_custom_snap_glide", "Snap Glide Time"))
+        self.customSnapGlideCard.contentLabel.setText(t("aim_custom_snap_glide_desc", "How long the aim point takes to move from the nearest part to the Custom point (0 = instantly)."))
+        self.customSnapInsetCard.titleLabel.setText(t("aim_custom_snap_inset", "Snap Inside Margin"))
+        self.customSnapInsetCard.contentLabel.setText(t("aim_custom_snap_inset_desc", "How far inside the box edge the crosshair must be before the glide starts."))
         self.customYCard.contentLabel.setText(t("aim_custom_y_desc", "0% = top of box, 100% = bottom. ~20% = head, ~60% = body."))
         self.headWidthCard.titleLabel.setText(t("head_width_ratio"))
         self.headHeightCard.titleLabel.setText(t("head_height_ratio"))

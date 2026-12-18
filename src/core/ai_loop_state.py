@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
+from .aim_snap import SnapState
 from .anchor_prediction import AnchorBank, AnchorView, FovAdjuster
 from .target_tracking import TargetTracker
 
@@ -119,6 +120,9 @@ class LoopState:
     # flag) — unlike fov_reduce_since, which resets to 0 whenever its own
     # feature is off, this always tracks the true lock-acquisition time.
     lock_acquired_t: float = 0.0
+
+    # Custom aim part "Snap First" (core/aim_snap.py): per-lock phase machine, reset on every fresh lock / target loss.
+    snap: SnapState = field(default_factory=SnapState)
 
     # Sub-pixel carry — accumulates the fractional remainder that integer truncation
     # discards each frame so micro-corrections are never silently lost and the

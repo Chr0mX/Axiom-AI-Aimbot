@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **Custom aim part: Snap to Nearest Part First (Aim page → Target Point Tracking, Web Control Aim tab).** With Aim Part = Custom and the switch on, a fresh lock first aims at the closest part of the detection box; once the crosshair is inside the box the aim point glides to the Custom point (**Snap Glide Time**, default 150 ms; **Snap Inside Margin**, default 0 px, both Advanced). Off by default, so nothing changes until you turn it on. Settings are part of aim presets (`aim.target_area.custom_snap.*`). See `docs/TARGET_SNAP.md`.
+
 ## [6.8] – 2026-12-17
 
 - **Data collection (Capture page → Data Collection tab).** Optionally saves a copy of the raw captured frame while aiming to `user/data_collection/<dd-mm-yy>/<name>_<HH-MM-SS>.png|jpg`, for building your own datasets. Settings: name (empty = random per run), interval, start delay after the aim key engages, skip unchanged frames (+ threshold), minimum detection confidence, only-while-aiming, PNG/JPG (+ quality), maximum images and a free-disk guard. The Enable switch is never persisted, saving runs on a background thread (frames are dropped, never the aim loop slowed) and nothing is uploaded. See `docs/DATA_COLLECTION.md`.

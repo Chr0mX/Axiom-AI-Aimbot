@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 from win_utils import send_mouse_move
 
 from .ai_loop_state import LoopState
+from . import aim_snap
 from .ai_loop_utils import anchor_on_match, anchor_ref_box
 from .humanization import apply_humanization
 from .inference import PIDController
@@ -276,6 +277,7 @@ def process_aiming(
             # acquisition-phase guard below (state.lock_acquired_t) exactly
             # once per fresh lock, not every frame the target stays locked.
             state.lock_acquired_t = current_time
+            state.snap.reset()                      # Custom "Snap First" starts over on every fresh lock
 
         # Lock lifecycle + smoothed signals for the adaptive/dynamic FOV modes.
         _fw = float(getattr(config, 'fov_effective_size', 0) or getattr(config, 'fov_size', 222))
@@ -376,6 +378,17 @@ def process_aiming(
             target_x, target_y = pred_x + state.cam_drift_x, pred_y + state.cam_drift_y
         else:
             target_x, target_y = pred_x, pred_y
+
+        # --- Custom "Snap First" (core/aim_snap.py, opt-in) ---
+        # Aim at the closest part of the box until the crosshair is inside it, then glide to the Custom point.
+        # Added after prediction/Kalman, so those keep seeing the stable Custom point.
+        if aim_part in ('custom', 'center') and getattr(config, 'aim_custom_snap_enabled', False):
+            _sox, _soy = aim_snap.advance(
+                state.snap, selected_box, crosshair_x, crosshair_y, target_x, target_y, current_time,
+                float(getattr(config, 'aim_custom_snap_glide_ms', 150) or 0),
+                float(getattr(config, 'aim_custom_snap_inset_px', 0) or 0))
+            target_x += _sox
+            target_y += _soy
 
         # --- Publish the post-prediction point for overlay.py ---
         # overlay.py's own per-box aim marker is always the raw,

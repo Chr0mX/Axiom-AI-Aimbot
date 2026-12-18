@@ -1,6 +1,16 @@
 # Custom aim part: "Snap First" (design, not built yet)
 
-Status: **design only** (branch `target-body`). Nothing in `src/` changes in this pass.
+Status: **implemented** (branch `better-targeting`, off by default). `src/core/aim_snap.py`, `tests/test_aim_snap.py`.
+
+Implementation notes (differences from the first sketch):
+- `aim_snap.advance(...)` returns the `(dx, dy)` **offset** to add to the Custom point and owns the phase machine
+  (`SnapState` in `LoopState.snap`), instead of returning a blend.
+- At the handover the offset (nearest point minus Custom point) is recorded *relative to the Custom point* and shrinks
+  with a smoothstep over `glide_ms`, so the aim point follows a moving target and never steps.
+- Fields: `aim_custom_snap_enabled`, `aim_custom_snap_glide_ms` (0-1000, default 150), `aim_custom_snap_inset_px`
+  (0-100, default 0); the Qt cards and Web Control fields show only for Custom, glide/inset also need the switch and Advanced.
+- A glide time of 0 hands over instantly; a stale clock (gap over 1 s), a non-positive `dt` or non-finite input advance nothing
+  / fall back to the plain Custom point.
 
 ## Idea
 Today `aim_part` is `head`, `body` or `custom`. For **Custom**, add an option that first aims at the **closest

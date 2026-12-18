@@ -1140,7 +1140,8 @@
   // tunes is active, mirroring aim_page.py's _updateAimTuningVisibility().
   var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
     "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
-    "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled"];
+    "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled",
+    "aim_part", "aim_custom_snap_enabled"];
 
   function updateAimTuningVisibility() {
     function el(id) { return document.getElementById(id); }
@@ -1155,6 +1156,12 @@
     setCard("aim-prediction_lsq_fit", predOn);
     setCard("aim-prediction_velocity_deadzone_px_s", predOn);
     setCard("aim-aim_ema_smoothing", !!(el("aim-aim_ema_smoothing_enabled") && el("aim-aim_ema_smoothing_enabled").checked));
+    // Custom "Snap First": the switch needs Aim Part = Custom, its two tuning cards also need the switch
+    // (aim_page._updateTargetAreaVisibility()). Display only; hidden options keep their values.
+    var customPart = !!(el("aim-aim_part") && el("aim-aim_part").value === "custom");
+    setCard("aim-aim_custom_snap_enabled", customPart);
+    setCard("aim-aim_custom_snap_glide_ms", customPart && !!(el("aim-aim_custom_snap_enabled") && el("aim-aim_custom_snap_enabled").checked));
+    setCard("aim-aim_custom_snap_inset_px", customPart && !!(el("aim-aim_custom_snap_enabled") && el("aim-aim_custom_snap_enabled").checked));
     // Same parent -> child rules as aim_page.py (display only; hidden options keep their values).
     function on(id) { return !!(el(id) && el(id).checked); }
     var stickyOn = on("aim-sticky_lock_enabled");
@@ -3180,7 +3187,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "52") return;
+    if (cssVer !== "53") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=52">
+  <link rel="stylesheet" href="styles.css?v=53">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1820,6 +1820,38 @@
               </div>
             </div>
             <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Snap to Nearest Part First</div>
+                <div class="field-desc">Custom only: aim at the closest part of the box first, then glide to the Custom point once the crosshair is inside it.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="aim-aim_custom_snap_enabled" data-key="aim_custom_snap_enabled" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Snap Glide Time</div>
+                <div class="field-desc">How long the aim point takes to move from the nearest part to the Custom point (0 = instantly).</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_custom_snap_glide_ms" data-key="aim_custom_snap_glide_ms" data-advanced="1" data-type="number" min="0" max="1000" step="10">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Snap Inside Margin</div>
+                <div class="field-desc">How far inside the box edge the crosshair must be before the glide starts.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_custom_snap_inset_px" data-key="aim_custom_snap_inset_px" data-advanced="1" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+            <div class="field-card">
               <div class="field-info"><div class="field-title">Head Width Ratio</div></div>
               <div class="field-control">
                 <input type="number" id="aim-head_width_ratio" data-key="head_width_ratio" data-advanced="1" data-type="number" min="10" max="100" step="1">
@@ -2993,6 +3025,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=52"></script>
+  <script src="app.js?v=53"></script>
 </body>
 </html>
