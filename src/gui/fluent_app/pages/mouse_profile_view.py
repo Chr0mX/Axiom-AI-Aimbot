@@ -8,9 +8,9 @@ import os
 import sys
 import time
 
-from PyQt6.QtCore import QPoint, QSize, Qt
+from PyQt6.QtCore import QPoint, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPen
-from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QMessageBox
+from PyQt6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QMessageBox
 from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, LineEdit, MessageBoxBase, PrimaryPushButton,
                             PushButton, Slider, SpinBox, StrongBodyLabel, ToggleButton)
 
@@ -53,6 +53,26 @@ def _quality_lines(s: dict) -> list:
         out.append(t("mp_flag_extreme", "A very large single movement was recorded; check the mouse and the cable."))
     if not out:
         out.append(t("mp_flag_ok", "Rate and movement sizes look normal."))
+    return out
+
+
+def _remote_notes(meta: dict) -> list:
+    """Quality caveats for a recording made through the browser."""
+    remote = meta.get("remote") or {}
+    if not remote:
+        return []
+    out = []
+    if abs(float(remote.get("dpr", 1.0)) - 1.0) > 0.01:
+        out.append(t("mp_note_dpr", "The browser ran at {p} % display scaling. Browsers may report movement in scaled pixels, so the counts "
+                                     "can differ from the mouse's real counts. Use 100 % scaling and browser zoom for exact counts.")
+                   .format(p=round(float(remote.get("dpr", 1.0)) * 100)))
+    if not remote.get("unadjusted", True):
+        out.append(t("mp_note_unadjusted", "The browser did not provide raw movement: Windows pointer acceleration may be in the data."))
+    if not remote.get("raw_update", True):
+        out.append(t("mp_note_coalesced", "This browser merges mouse reports per frame, so the timing is coarser than the mouse's report rate."))
+    rtt = remote.get("rtt_ms_median")
+    if rtt is not None:
+        out.append(t("mp_note_rtt", "Link delay to Axiom: {ms} ms (the target appeared that much later than it was spawned).").format(ms=rtt))
     return out
 
 
@@ -126,13 +146,26 @@ def _dark(widget) -> bool:
 class RecordSettingsDialog(MessageBoxBase):
     """Duration, theme and cursor speed, plus what the capture will use. ``values()`` after ``exec()``."""
 
-    def __init__(self, parent, theme, duration_s, scale, raw_available):
+    def __init__(self, parent, theme, duration_s, scale, raw_available, target="auto", auto_target="local"):
         super().__init__(parent)
         self._theme = theme if theme in THEMES else "range_grid"
         self.viewLayout.addWidget(StrongBodyLabel(t("mp_record_title", "Record a mouse profile")))
-        self.viewLayout.addWidget(CaptionLabel(t(
-            "mp_record_note", "A full-screen window locks the mouse and shows targets. Click them as you normally would. "
-                              "Only mouse movement and buttons are recorded, only while the window is open.")))
+        self._autoTarget = auto_target
+        self.noteLabel = CaptionLabel("")
+        self.noteLabel.setWordWrap(True)
+        self.viewLayout.addWidget(self.noteLabel)
+        drow = QHBoxLayout()
+        drow.addWidget(BodyLabel(t("mp_record_on", "Record on")))
+        self.destCombo = ComboBox()
+        auto_name = t("mp_dest_web", "Web overlay page") if auto_target == "web" else t("mp_dest_local", "This PC (full screen)")
+        self.destCombo.addItem(f"{t('mp_dest_auto', 'Auto')}: {auto_name}", userData="auto")
+        self.destCombo.addItem(t("mp_dest_local", "This PC (full screen)"), userData="local")
+        self.destCombo.addItem(t("mp_dest_web", "Web overlay page"), userData="web")
+        self.destCombo.setCurrentIndex({"auto": 0, "local": 1, "web": 2}.get(target, 0))
+        self.destCombo.setMinimumWidth(260)
+        drow.addWidget(self.destCombo)
+        drow.addStretch(1)
+        self.viewLayout.addLayout(drow)
         row = QHBoxLayout()
         row.addWidget(BodyLabel(t("mp_duration", "Duration")))
         self._chips = []
@@ -177,16 +210,33 @@ class RecordSettingsDialog(MessageBoxBase):
         self.viewLayout.addLayout(srow)
         self._syncSpeed(self.speed.value())
 
-        mode = (t("mp_capture_raw", "Raw input: available. Reports are timed when received; the measured rate is stored and shown "
-                                    "after the run.")
-                if raw_available else
-                t("mp_capture_fallback", "Raw input is not available here: a lower-quality fallback is used and marked in the profile."))
-        cap = CaptionLabel(mode)
-        cap.setWordWrap(True)
-        self.viewLayout.addWidget(cap)
+        self._rawAvailable = bool(raw_available)
+        self.captureLabel = CaptionLabel("")
+        self.captureLabel.setWordWrap(True)
+        self.viewLayout.addWidget(self.captureLabel)
+        self.destCombo.currentIndexChanged.connect(lambda _i: self._syncDest())
+        self._syncDest()
         self.yesButton.setText(t("mp_start", "Start"))
         self.cancelButton.setText(t("mp_cancel", "Cancel"))
         self.widget.setMinimumWidth(660)
+
+    def _syncDest(self):
+        """The two captions describe whichever recorder the choice will start."""
+        pick = self.target()
+        web = (self._autoTarget if pick == "auto" else pick) == "web"
+        if web:
+            self.noteLabel.setText(t("mp_record_note_web", "The Web overlay page shows the targets full screen on the PC your mouse is plugged "
+                                                           "into and captures the mouse there. Only mouse movement and buttons are sent, only "
+                                                           "while it runs."))
+            self.captureLabel.setText(t("mp_capture_web", "Browser Pointer Lock: raw movement where the browser supports it (Chromium). Times "
+                                                          "come from the browser; the measured rate is stored and shown after the run."))
+        else:
+            self.noteLabel.setText(t("mp_record_note", "A full-screen window locks the mouse and shows targets. Click them as you normally "
+                                                       "would. Only mouse movement and buttons are recorded, only while the window is open."))
+            self.captureLabel.setText(
+                t("mp_capture_raw", "Raw input: available. Reports are timed when received; the measured rate is stored and shown after the run.")
+                if self._rawAvailable else
+                t("mp_capture_fallback", "Raw input is not available here: a lower-quality fallback is used and marked in the profile."))
 
     def _setDuration(self, secs):
         self.custom.setValue(int(secs))
@@ -205,6 +255,9 @@ class RecordSettingsDialog(MessageBoxBase):
 
     def values(self):
         return self._theme, int(self.custom.value()), self.speed.value() / 100.0
+
+    def target(self):
+        return self.destCombo.currentData() or "auto"
 
 
 class SummaryDialog(MessageBoxBase):
@@ -248,6 +301,74 @@ class SummaryDialog(MessageBoxBase):
     def _onRerecord(self):
         self.choice = "rerecord"
         self.accept()
+
+
+class RemoteRecordDialog(MessageBoxBase):
+    """Axiom's side of a web-hosted recording: where to open the page, and what it is doing. Closes by itself when the
+    session ends. ``rec`` is a ``core.remote_recorder.RemoteRecorder``; cancelling it ends the run (partial data kept)."""
+
+    def __init__(self, parent, rec, url):
+        super().__init__(parent)
+        self._rec = rec
+        self.viewLayout.addWidget(StrongBodyLabel(t("mp_web_title", "Recording on the Web overlay page")))
+        note = CaptionLabel(t(
+            "mp_web_body", "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the "
+                           "recorder by itself), then click in the page. Only mouse movement and buttons are sent, only for this run."))
+        note.setWordWrap(True)
+        self.viewLayout.addWidget(note)
+        self.urlLabel = BodyLabel(url or t("mp_web_no_url", "(the overlay address is unknown: is Web ESP enabled?)"))
+        self.urlLabel.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.viewLayout.addWidget(self.urlLabel)
+        self.copyBtn = PushButton(FluentIcon.COPY, t("mp_web_copy", "Copy address"))
+        self.copyBtn.setEnabled(bool(url))
+        self.copyBtn.clicked.connect(lambda: QApplication.clipboard().setText(url))
+        crow = QHBoxLayout()
+        crow.addWidget(self.copyBtn)
+        crow.addStretch(1)
+        self.viewLayout.addLayout(crow)
+        self.statusLabel = BodyLabel("")
+        self.statusLabel.setWordWrap(True)
+        self.viewLayout.addWidget(self.statusLabel)
+        self.yesButton.hide()
+        self.cancelButton.setText(t("mp_cancel", "Cancel"))
+        self.cancelButton.clicked.connect(self._onCancel)
+        self.widget.setMinimumWidth(620)
+        self._timer = QTimer(self)
+        self._timer.setInterval(100)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+        self._tick()
+
+    def statusText(self, st):
+        state = st["state"]
+        if state == "waiting":
+            return t("mp_web_waiting", "Waiting for the overlay page. Open it and click anywhere to start.")
+        if state == "active":
+            if st["phase"] == "countdown":
+                return t("mp_web_countdown", "Page connected ({ip}). Starting in {s} s...").format(ip=st["client_ip"], s=max(1, round(st["remaining_s"])))
+            secs = max(0, int(round(st["remaining_s"])))
+            hz = f"{st['hz']:,} Hz" if st["hz"] else "-- Hz"
+            return t("mp_web_recording", "Recording {m}:{s:02d}   hits {h}/{c}   {hz}").format(
+                m=secs // 60, s=secs % 60, h=st["hits"], c=st["clicks"], hz=hz)
+        return ""
+
+    def _tick(self):
+        self._rec.poll()
+        st = self._rec.status()
+        if st["state"] in ("finished", "cancelled"):
+            self._timer.stop()
+            self.accept()
+            return
+        self.statusLabel.setText(self.statusText(st))
+        self.cancelButton.setText(t("mp_stop", "Stop") if st["state"] == "active" else t("mp_cancel", "Cancel"))
+
+    def _onCancel(self):
+        self._rec.cancel()
+
+    def done(self, code):
+        self._timer.stop()
+        self._rec.cancel()                    # closing the dialog any other way also ends the run
+        super().done(code)
 
 
 class MouseProfileView:
@@ -394,23 +515,58 @@ class MouseProfileView:
         theme = getattr(cfg, "mouse_profile_theme", "range_grid")
         duration = int(getattr(cfg, "mouse_profile_duration_s", 30))
         scale = float(getattr(cfg, "mouse_profile_cursor_scale", 1.0))
+        from core import remote_recorder
         from core.mouse_recorder import RawInputSource
-        dlg = RecordSettingsDialog(self._window(), theme, duration, scale, RawInputSource.available())
+        dlg = RecordSettingsDialog(self._window(), theme, duration, scale, RawInputSource.available(),
+                                   getattr(cfg, "mouse_profile_target", "auto"),
+                                   remote_recorder.default_destination(cfg) if cfg is not None else "local")
         if not dlg.exec():
             return
         theme, duration, scale = dlg.values()
         if cfg is not None:
             cfg.mouse_profile_theme, cfg.mouse_profile_duration_s, cfg.mouse_profile_cursor_scale = theme, duration, scale
+            cfg.mouse_profile_target = dlg.target()
         self._launch(theme, duration, scale)
 
     def _launch(self, theme, duration, scale):
-        from ..components.mouse_recorder_window import MouseRecorderWindow
+        from core import remote_recorder
         self._lastSettings = (theme, duration, scale)
+        if self._config is not None and remote_recorder.resolve_destination(self._config) == "web":
+            self._launchWeb(theme, duration, scale)
+            return
+        from ..components.mouse_recorder_window import MouseRecorderWindow
         win = self._window()
         screen = QGuiApplication.screenAt(win.mapToGlobal(QPoint(win.width() // 2, win.height() // 2))) or QGuiApplication.primaryScreen()
         self._recorder = MouseRecorderWindow(theme=theme, duration_s=duration, px_per_count=scale, screen=screen)
         self._recorder.finished.connect(self._onRecorded)
         self._recorder.begin()
+
+    def _launchWeb(self, theme, duration, scale):
+        """Record on the Web ESP overlay page (two-PC setups): the page draws and captures, Axiom runs the session."""
+        from core import esp_server, remote_recorder
+        cfg, win = self._config, self._window()
+        if not esp_server.is_running():
+            ans = QMessageBox.question(win, t("mp_web_off_title", "Web overlay is off"), t(
+                "mp_web_off", "The target map is shown on the Web ESP overlay page, but the Web ESP server is off. Turn it on now?"))
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            from core import app_controller
+            if not app_controller.set_web_esp_enabled(cfg, True):
+                notify(win, "error", t("mp_web_failed", "Could not start the Web overlay server"),
+                       t("mp_web_failed_desc", "Check the Web ESP ports on the Visuals page."))
+                return
+        rec = remote_recorder.RemoteRecorder(theme=theme, duration_s=duration, px_per_count=scale)
+        if not remote_recorder.register(rec):
+            notify(win, "warning", t("mp_web_busy", "A web recording is already open"), "")
+            return
+        try:
+            RemoteRecordDialog(win, rec, esp_server.connect_url()).exec()
+        finally:
+            rec.cancel()
+            remote_recorder.unregister(rec)
+        session = rec.result_session()
+        if session is not None:
+            self._onRecorded(session)
 
     def _onRecorded(self, session):
         self._recorder = None
@@ -420,7 +576,8 @@ class MouseProfileView:
         reason = {"timer": "", "esc": t("mp_stopped_esc", "Stopped early with ESC."),
                   "focus_lost": t("mp_stopped_focus", "Stopped: the recorder window lost focus."),
                   "overflow": t("mp_stopped_overflow", "Stopped: the event buffer was full."),
-                  "abort": t("mp_stopped_abort", "The recorder window was closed.")}.get(session.reason, "")
+                  "abort": t("mp_stopped_abort", "The recorder window was closed."),
+                  "disconnected": t("mp_stopped_disconnected", "Stopped: the overlay page stopped sending data.")}.get(session.reason, "")
         try:
             rec = session.result()
         except ProfileError as exc:
@@ -428,8 +585,9 @@ class MouseProfileView:
             return
         from core import mouse_profile as mp
         summary = mp.summarize(rec)
+        notes = ([reason] if reason else []) + _remote_notes(rec.meta)
         dlg = SummaryDialog(win, t("mp_run_done", "Recording finished"), summary, rec.meta.get("theme", ""),
-                            rec.meta.get("capture_mode", ""), [reason] if reason else [],
+                            rec.meta.get("capture_mode", ""), notes,
                             default_name=f"{rec.meta.get('theme', 'profile')}_{time.strftime('%Y%m%d_%H%M%S')}")
         dlg.exec()
         if dlg.choice == "rerecord" and self._lastSettings:

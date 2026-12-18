@@ -386,8 +386,13 @@ class RecorderSession:
     def __init__(self, *, theme: str, duration_s: float, px_per_count: float, width: int, height: int,
                  seed: Optional[int] = None, countdown_s: float = COUNTDOWN_S, capture_mode: str = "raw_input",
                  clock: Callable[[], int] = time.perf_counter_ns, wall_clock: Callable[[], int] = time.time_ns,
-                 dpr: float = 1.0, monitor: str = "", capacity: Optional[int] = None) -> None:
+                 dpr: float = 1.0, monitor: str = "", capacity: Optional[int] = None,
+                 exact_start: bool = False) -> None:
         self.theme = theme_for(theme)
+        # exact_start: the recording begins at the countdown's end, not at the first tick after it. A remote
+        # source delivers events in batches, so the first tick can be tens of ms late and would drop real movement.
+        self.exact_start = bool(exact_start)
+        self.extra_meta: dict = {}      # merged into the recording's meta (e.g. remote link quality)
         self.duration_us = int(max(1.0, float(duration_s)) * 1_000_000)
         self.duration_ns = self.duration_us * 1000
         self.px_per_count = float(px_per_count)
@@ -427,12 +432,13 @@ class RecorderSession:
         if self.countdown_s <= 0:
             self._begin(now)
 
-    def _begin(self, now_ns: int) -> None:
+    def _begin(self, now_ns: int, start_ns: Optional[int] = None) -> None:
         self.state = RECORDING
-        self._start_ns = now_ns
+        self._start_ns = now_ns if start_ns is None else int(start_ns)
         self._start_wall_ns = self._wall()
-        self._n = self.buffer.count                  # reports from the countdown are not part of the recording
-        self._last_tick_ns = now_ns
+        # reports from the countdown are not part of the recording; with an exact start, ``_consume`` skips them by time
+        self._n = self.buffer.count if start_ns is None else 0
+        self._last_tick_ns = self._start_ns
         self.field.start(0, self.cursor)
 
     def stop(self, reason: str = "esc") -> None:
@@ -465,7 +471,7 @@ class RecorderSession:
         """Advance on the UI timer: countdown -> recording, consume new events, drift targets, end on time/overflow."""
         now = self._clock()
         if self.state == COUNTDOWN and now >= self._countdown_end_ns:
-            self._begin(now)
+            self._begin(now, self._countdown_end_ns if self.exact_start else None)
         if self.state == RECORDING:
             self._consume()
             self.field.update((now - self._last_tick_ns) / 1e9)
@@ -543,5 +549,6 @@ class RecorderSession:
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "stop_reason": self.reason,
             "canvas": {"w": self.width, "h": self.height, "dpr": self.dpr, "monitor": self.monitor},
         }
+        meta.update(self.extra_meta)
         return build_recording(t_us, buf.dx[sl], buf.dy[sl], buf.buttons[sl], buf.etype[sl], self.cx_arr[sl],
                                self.cy_arr[sl], meta, self.field.records())

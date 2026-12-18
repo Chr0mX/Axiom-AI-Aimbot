@@ -296,6 +296,23 @@ class TestConfig:
         validate_config(c2)
         assert (c2.mouse_profile_theme, c2.mouse_profile_active) == ("track_lab", "x_y") and c2.mouse_profile_duration_s == 5
 
+    def test_record_target_default_clamp_and_round_trip(self):
+        from core.config import validate_config
+        c = self._cfg()
+        assert c.mouse_profile_target == "auto"
+        c.mouse_profile_target = "WEB"
+        validate_config(c)
+        assert c.mouse_profile_target == "web"
+        c.mouse_profile_target = "elsewhere"
+        validate_config(c)
+        assert c.mouse_profile_target == "auto"
+        c.mouse_profile_target = "local"
+        d = c.to_dict()
+        assert d["mouse_profile"]["target"] == "local"
+        c2 = self._cfg()
+        c2.from_dict(d)
+        assert c2.mouse_profile_target == "local"
+
     def test_not_in_aim_presets_and_excluded_from_snapshots(self):
         from core.config_manager import _AIM_PRESET_FIELDS, _SNAPSHOT_EXCLUDED_FIELDS
         assert not any(f.startswith("mouse_profile") for f in _AIM_PRESET_FIELDS)

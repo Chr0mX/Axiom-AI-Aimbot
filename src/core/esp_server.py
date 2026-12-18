@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 from .ai_loop_utils import get_capture_dimensions, get_effective_detect_range_size
 from .anchor_fov import anchor_fov_active, fov_center
 from .anchor_prediction import anchor_active
+from . import remote_recorder
 from .box_style import aim_marker_thickness, detect_range_thickness, fov_thickness, tracer_thickness
 
 logger = logging.getLogger(__name__)
@@ -341,6 +342,8 @@ def _build_snapshot() -> dict:
         "udp_recv_fps": round(float(getattr(c, "udp_recv_fps", 0.0)), 1),
         "capture_fps": round(_capture_fps, 1),
         "inference_fps": round(_inference_fps, 1),
+        # Mouse Profile recorder announcement (None unless Axiom's Record dialog has a web session open).
+        "rec": remote_recorder.public_state(),
     }
 
 
@@ -364,9 +367,43 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
+    def _send_json(self, status: int, payload: dict) -> None:
+        data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        """Only the Mouse Profile recorder posts here (``core/remote_recorder.py``); nothing else is writable."""
+        path = urlparse(self.path).path
+        if not path.startswith("/api/rec/"):
+            self._send_json(404, {"ok": False, "reason": "not_found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > remote_recorder.MAX_BODY_BYTES:
+            self._send_json(413, {"ok": False, "reason": "too_large"})
+            return
+        body = self.rfile.read(length) if length else b""
+        try:
+            status, payload = remote_recorder.handle_http("POST", path, body, self.client_address[0])
+        except Exception:
+            logger.exception("[WebESP] recorder request failed")
+            status, payload = 500, {"ok": False, "reason": "error"}
+        self._send_json(status, payload)
+
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        if path.startswith("/api/rec/"):
+            status, payload = remote_recorder.handle_http("GET", path, b"", self.client_address[0])
+            self._send_json(status, payload)
+            return
         if path == "/ping":
             self.send_response(200)
             self.send_header("Content-Length", "0")

@@ -307,9 +307,15 @@
     if (pendingRaw !== null) {
       try { state = JSON.parse(pendingRaw); } catch (e) { /* ignore malformed */ }
       pendingRaw = null;
+      if (window.AxiomRec && state) AxiomRec.onSnapshot(state);   // Mouse Profile recorder announcement
     }
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     ctx.clearRect(0, 0, view.w, view.h);
+    if (window.AxiomRec && AxiomRec.active()) {     // the recorder owns the whole canvas while it is up
+      AxiomRec.draw(ctx, view.w, view.h);
+      requestAnimationFrame(render);
+      return;
+    }
     if (connected) setStatus(true, state && state.settings);
 
     if (state) {

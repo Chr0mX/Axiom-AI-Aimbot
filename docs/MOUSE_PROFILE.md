@@ -82,7 +82,51 @@ events from simulated sessions (34 of 34 Range Grid events and 36 of 38 Flick Ar
 short edge margin). **What was not:** whether the events are good ABCurves training data. ABCurves' own training data comes
 from its Windows Capture tool, and this is not that format.
 
+## Recording on the Web overlay page (two-PC setups)
+
+With a MAKCU, UDP, NDI or UVC setup the physical mouse is normally plugged into the **game PC** (through MAKCU), so the
+Axiom PC's raw input never sees it, and a full-screen window on the Axiom PC is not where you are looking. **Record on**
+in the settings dialog chooses where the recorder runs: *Auto* (Web overlay page when the move method is MAKCU or the
+capture method is UDP / NDI / UVC, else this PC), *This PC (full screen)* or *Web overlay page*. The choice is stored as
+`mouse_profile_target`.
+
+How it works (`core/remote_recorder.py`, `src/web_overlay/recorder.js`, routes in `core/esp_server.py`):
+
+- Axiom's dialog opens a **waiting session** and shows the overlay address. The WebSocket snapshot carries
+  `rec: {state: "waiting", theme, duration_s}`, so an already open overlay page switches to a "click anywhere to start"
+  screen by itself. Without the Web ESP server running, Axiom offers to turn it on first.
+- The click makes the page full screen, locks the pointer (`requestPointerLock({unadjustedMovement: true})`, raw counts,
+  no OS acceleration; falls back to a plain lock and says so) and **joins**. The first page to join wins and gets a random
+  key; only that page (same address, same key) may post.
+- The page posts batches every 25 ms to `POST /api/rec/events`: `[t_us, dx, dy, buttons, type]` with `t_us` from
+  `event.timeStamp` relative to the join (`pointerrawupdate` where available, else coalesced `pointermove`), plus its
+  own "now" so the session clock is the **browser's clock**. A slow network can delay the picture, never the timestamps.
+- **Axiom owns the session**: the same `RecorderSession` (virtual cursor, target loop, hit test, timer) runs on the posted
+  events, and each reply carries the state the page draws (targets with velocity for drift, hits, rate, remaining time).
+  The page draws its own cursor immediately (same integration and clamping) and only draws what Axiom says for targets.
+  `exact_start` makes the recording begin at the countdown's end even though events arrive in batches.
+- Ends: timer, Esc / pointer lock lost / focus lost / resize on the page (`esc`, `focus_lost`, `abort`), Axiom's Stop, or
+  **no batch for 2.5 s** (`disconnected`). The result goes through the usual Save / Re-record / Discard dialog.
+- Stored extras in the profile's `meta.remote`: browser pixel ratio, whether raw updates and unadjusted movement were
+  available, median link round trip (the target appears that much later than it was spawned) and the number of rejected
+  events. `capture_mode` is `browser_pointer_lock`. The summary dialog lists the caveats.
+- Safety: the endpoints do nothing unless Axiom's dialog has a session open; bodies are capped (512 KB, 6000 events per
+  post), every number is range checked, event times never go backwards or into the future, the clock cannot jump more
+  than 10 s per post, and nothing writes config or files. The Web ESP server has no login, so the key and the
+  address check are what keep a second LAN host from feeding events into your run.
+
+Why the browser and not MAKCU itself: MAKCU V4 has **no movement stream** (only buttons, via `km.buttons`); `km.axis` and
+`km.mouse` exist on V3 only, and `km.getpos` is a clamped position estimate you would have to poll. The browser sees the
+mouse on the PC it is plugged into, with real timestamps.
+
+Known limits: Pointer Lock with unadjusted movement is Chromium only (Firefox and Safari fall back to a plain lock and the
+profile is marked). Chromium may report movement in scaled pixels at a display scaling other than 100 %, so counts can
+differ from the mouse's real counts (the summary says so; use 100 % scaling and browser zoom for exact counts). Browsers
+can merge mouse reports per frame (no `pointerrawupdate`), which coarsens timing.
+
 ## Not verified (Windows only)
+
+- The web path in a real browser on the game PC: that Chromium delivers `pointerrawupdate` under Pointer Lock at the mouse's report rate, the unit of `movementX` at display scaling other than 100 %, full-screen + lock on a click, and the real link delay over Wi-Fi. Tested only against headless Chromium with the lock and full-screen calls stubbed and synthetic pointer events.
 Real `WM_INPUT` delivery and a sustained ~1000 Hz, `ClipCursor` and cursor hiding and release (focus loss, Alt+Tab,
 Ctrl+Alt+Del), DPI and multi-monitor geometry, the feel of the target loop, and the `qt_events` fallback.
 

@@ -360,6 +360,7 @@ _FIELD_MAP = {
     'mouse_profile_theme':            'mouse_profile.theme',
     'mouse_profile_duration_s':       'mouse_profile.duration_s',
     'mouse_profile_cursor_scale':     'mouse_profile.cursor_scale',
+    'mouse_profile_target':           'mouse_profile.target',
     'data_collection_name':           'data_collection.name',
     'data_collection_interval_ms':    'data_collection.interval_ms',
     'data_collection_start_delay_s':  'data_collection.start_delay_s',
@@ -1151,6 +1152,7 @@ class Config:
         self.mouse_profile_theme: str = "range_grid"       # range_grid | flick_arena | track_lab
         self.mouse_profile_duration_s: int = 30
         self.mouse_profile_cursor_scale: float = 1.0       # virtual cursor px per mouse count
+        self.mouse_profile_target: str = 'auto'            # where Record runs: 'auto' / 'local' (this PC) / 'web' (overlay page)
         self.data_collection_name: str = ""                 # "" = a random name per run
         self.data_collection_interval_ms: int = 1000
         self.data_collection_start_delay_s: float = 0.0     # wait after the aim key engages
@@ -1621,6 +1623,8 @@ def _validate_mouse_profile(config: Config) -> None:
     c.mouse_profile_theme = theme if theme in THEMES else 'range_grid'
     c.mouse_profile_duration_s = int(max(5, min(600, _finite(getattr(c, 'mouse_profile_duration_s', 30), 30))))
     c.mouse_profile_cursor_scale = float(max(0.2, min(4.0, _finite(getattr(c, 'mouse_profile_cursor_scale', 1.0), 1.0))))
+    target = str(getattr(c, 'mouse_profile_target', 'auto')).lower()
+    c.mouse_profile_target = target if target in ('auto', 'local', 'web') else 'auto'
 
 
 def _validate_data_collection(config: Config) -> None:
