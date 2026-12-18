@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=53">
+  <link rel="stylesheet" href="styles.css?v=54">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -1920,6 +1920,59 @@
             </div>
           </div>
           </section>
+
+          <section class="module" id="aim-experimental-module">
+          <div class="field-group-title">Experimental</div>
+          <div class="field-group">
+            <div class="hint">Experimental features are off by default. They may change or be removed in a later version, and their feel is not yet verified in game.</div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Lateral Arc</div>
+                <div class="field-desc">Bow the approach to a target: each aim step is turned by a small angle that is zero at the start and at the target and largest in between.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="aim-aim_arc_enabled" data-key="aim_arc_enabled" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Arc Angle</div>
+                <div class="field-desc">Largest turn of an aim step, reached halfway to the target. Larger = a wider bow and a slightly longer path.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_arc_max_angle_deg" data-key="aim_arc_max_angle_deg" data-type="number" min="0" max="45" step="1">
+                <span class="field-slider-value">°</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Arc Side</div>
+                <div class="field-desc">Which side of the line to the target the path bows to. Random picks a side for each new lock; Alternate flips it each lock.</div>
+              </div>
+              <div class="field-control">
+                <select id="aim-aim_arc_side" data-key="aim_arc_side" data-type="choice">
+                  <option value="random">Random</option>
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                  <option value="alternate">Alternate</option>
+                </select>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Minimum Distance</div>
+                <div class="field-desc">A lock that starts closer than this to the target gets no arc.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_arc_min_distance_px" data-key="aim_arc_min_distance_px" data-type="number" min="0" max="500" step="5">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+          </div>
+          </section>
           </div>
         </div>
 
@@ -3025,6 +3078,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=53"></script>
+  <script src="app.js?v=54"></script>
 </body>
 </html>

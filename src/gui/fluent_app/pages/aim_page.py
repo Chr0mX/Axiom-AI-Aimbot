@@ -5,7 +5,7 @@ import os
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QMessageBox,
-    QLineEdit, QSpinBox, QDoubleSpinBox,
+    QLineEdit, QSpinBox, QDoubleSpinBox, QFrame,
 )
 from PyQt6.QtGui import QDesktopServices, QPainter, QColor, QPen
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
@@ -397,7 +397,10 @@ class AimPage(BasePage):
         self._isArduinoConnected = False
         self._arduinoConnectWorker: _ArduinoConnectWorker | None = None
         self._isXboxConnected = False
+        self._view = 'aim'                    # 'aim' | 'experimental' (segmented tab at the top of the page)
+        self._wanted: dict = {}               # group -> visibility its own rules want (before the tab gate)
         self._initWidgets()
+        self._initExperimentalWidgets()
         self._initLayout()
         self._connectSignals()
         self._markAdvancedCards()
@@ -1182,8 +1185,115 @@ class AimPage(BasePage):
         self.targetClassCard.setVisible(False)
         self.targetClassSelector = _TargetClassSelector(self.targetAreaGroup)
 
+    def _initExperimentalWidgets(self):
+        """Experimental tab: features that are off by default and may change or be removed."""
+        self.experimentalGroup = SettingCardGroup(t("aim_experimental_group", "Experimental"), self.scrollWidget)
+
+        self.experimentalNoteCard = SettingCard(
+            FluentIcon.INFO,
+            t("aim_experimental_note", "Experimental features"),
+            t("aim_experimental_desc", "Off by default. They may change or be removed in a later version, and their feel is not yet verified in game."),
+            self.experimentalGroup
+        )
+
+        self.arcCard = SwitchSettingCard(
+            FluentIcon.ROTATE,
+            t("aim_arc", "Lateral Arc"),
+            t("aim_arc_desc", "Bow the approach to a target: each aim step is turned by a small angle that is zero at the start and at the target and largest in between."),
+            parent=self.experimentalGroup
+        )
+        self.arcAngleCard = SliderLabelCard(
+            FluentIcon.SPEED_HIGH,
+            t("aim_arc_angle", "Arc Angle"),
+            0, 45,
+            format_func=lambda v: f"{v}\u00b0",
+            description=t("aim_arc_angle_desc", "Largest turn of an aim step, reached halfway to the target. Larger = a wider bow and a slightly longer path."),
+            slider_width=180,
+            parent=self.experimentalGroup
+        )
+        self.arcSideCombo = ComboBox()
+        self.arcSideCombo.addItems([t("aim_arc_side_random", "Random"), t("aim_arc_side_left", "Left"),
+                                    t("aim_arc_side_right", "Right"), t("aim_arc_side_alternate", "Alternate")])
+        self.arcSideCombo.setMinimumWidth(120)
+        self.arcSideCard = SettingCard(
+            FluentIcon.PEOPLE,
+            t("aim_arc_side", "Arc Side"),
+            t("aim_arc_side_desc", "Which side of the line to the target the path bows to. Random picks a side for each new lock; Alternate flips it each lock."),
+            self.experimentalGroup
+        )
+        self.arcSideCard.hBoxLayout.addWidget(self.arcSideCombo, 0, Qt.AlignmentFlag.AlignRight)
+        self.arcSideCard.hBoxLayout.addSpacing(16)
+        self.arcMinDistCard = SliderLabelCard(
+            FluentIcon.FIT_PAGE,
+            t("aim_arc_min_distance", "Minimum Distance"),
+            0, 500,
+            format_func=lambda v: f"{v} px",
+            description=t("aim_arc_min_distance_desc", "A lock that starts closer than this to the target gets no arc."),
+            slider_width=180,
+            parent=self.experimentalGroup
+        )
+
+    # ──────────────────────────────────────────────
+    # Aim | Experimental tab
+    # ──────────────────────────────────────────────
+
+    def _aimGroups(self):
+        return (self.generalGroup, self.arduinoGroup, self.xboxGroup, self.vigemNetGroup, self.pidGroup,
+                self.yReduceGroup, self.humanizationGroup, self.targetPriorityGroup, self.trackingGroup,
+                self.mathGroup, self.recoilGroup, self.anchorEstGroup, self.targetAreaGroup)
+
+    def _setGroupVisible(self, widget, visible: bool):
+        """Aim groups keep their own visibility rules; the tab only gates them (the wanted state is remembered)."""
+        self._wanted[widget] = bool(visible)
+        widget.setVisible(bool(visible) and self._view == 'aim')
+
+    def _applyView(self):
+        aim = self._view == 'aim'
+        for w in self._aimGroups():
+            w.setVisible(self._wanted.get(w, True) and aim)
+        self.experimentalGroup.setVisible(not aim)
+
+    def _onViewChanged(self, key):
+        self._view = 'experimental' if key == 'experimental' else 'aim'
+        self._applyView()
+
+    def _updateArcVisibility(self):
+        on = self.arcCard.isChecked()
+        for card in (self.arcAngleCard, self.arcSideCard, self.arcMinDistCard):
+            card.setVisible(on)
+
+    def _onArcChanged(self, checked):
+        if self._config:
+            self._config.aim_arc_enabled = bool(checked)
+        self._updateArcVisibility()
+
+    def _onArcAngleChanged(self, value):
+        if self._config:
+            self._config.aim_arc_max_angle_deg = float(value)
+
+    def _onArcSideChanged(self, index):
+        sides = ("random", "left", "right", "alternate")
+        if self._config and not self._isLoadingConfig and 0 <= index < len(sides):
+            self._config.aim_arc_side = sides[index]
+
+    def _onArcMinDistChanged(self, value):
+        if self._config:
+            self._config.aim_arc_min_distance_px = int(value)
+
     def _initLayout(self):
         """Layout all controls"""
+        # Segmented tab: "Aim" (every group below) | "Experimental" (features that are off by default).
+        self.viewSwitchRow = QFrame(self.scrollWidget)
+        _row = QHBoxLayout(self.viewSwitchRow)
+        _row.setContentsMargins(0, 0, 0, 4)
+        self.viewSegment = SegmentedWidget(self.viewSwitchRow)
+        self.viewSegment.addItem(routeKey='aim', text=t("aim_view_aim", "Aim"))
+        self.viewSegment.addItem(routeKey='experimental', text=t("aim_view_experimental", "Experimental"))
+        self.viewSegment.setCurrentItem('aim')
+        _row.addWidget(self.viewSegment, 0, Qt.AlignmentFlag.AlignLeft)
+        _row.addStretch(1)
+        self.addContent(self.viewSwitchRow)
+
         # General
         self.generalGroup.addSettingCard(self.aimPartCard)
         self.generalGroup.addSettingCard(self.mouseMoveCard)
@@ -1200,7 +1310,7 @@ class AimPage(BasePage):
         self.arduinoGroup.addSettingCard(self.verifySpoofCard)
         self.arduinoGroup.addSettingCard(self.testHeartCard)
         self.addContent(self.arduinoGroup)
-        self.arduinoGroup.setVisible(False)
+        self._setGroupVisible(self.arduinoGroup, False)
 
         # Xbox
         self.xboxGroup.addSettingCard(self.xboxSensitivityCard)
@@ -1208,7 +1318,7 @@ class AimPage(BasePage):
         self.xboxGroup.addSettingCard(self.xboxConnectionCard)
         self.xboxGroup.addSettingCard(self.xboxConnectCard)
         self.addContent(self.xboxGroup)
-        self.xboxGroup.setVisible(False)
+        self._setGroupVisible(self.xboxGroup, False)
 
         # ViGEm Network
         self.vigemNetGroup.addSettingCard(self.vigemHostCard)
@@ -1220,7 +1330,7 @@ class AimPage(BasePage):
         self.vigemNetGroup.addSettingCard(self.vigemReleaseCard)
         self.vigemNetGroup.addSettingCard(self.vigemConnectCard)
         self.addContent(self.vigemNetGroup)
-        self.vigemNetGroup.setVisible(False)
+        self._setGroupVisible(self.vigemNetGroup, False)
 
         # PID - tabbed X/Y layout
         pivotWidget = QWidget()
@@ -1437,6 +1547,12 @@ class AimPage(BasePage):
         self.targetAreaGroup.addSettingCard(self.targetClassSelector)
         self.addContent(self.targetAreaGroup)
 
+        # Experimental tab (hidden until the tab is selected)
+        for card in (self.experimentalNoteCard, self.arcCard, self.arcAngleCard, self.arcSideCard, self.arcMinDistCard):
+            self.experimentalGroup.addSettingCard(card)
+        self.addContent(self.experimentalGroup)
+        self.experimentalGroup.setVisible(False)
+
         self.scrollLayout.addStretch(1)
 
     def _markAdvancedCards(self):
@@ -1579,6 +1695,11 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.headHeightCard.valueChanged.connect(self._onHeadHeightChanged)
         self.bodyWidthCard.valueChanged.connect(self._onBodyWidthChanged)
         self.customYCard.valueChanged.connect(self._onCustomYChanged)
+        self.viewSegment.currentItemChanged.connect(self._onViewChanged)
+        self.arcCard.checkedChanged.connect(self._onArcChanged)
+        self.arcAngleCard.valueChanged.connect(self._onArcAngleChanged)
+        self.arcSideCombo.currentIndexChanged.connect(self._onArcSideChanged)
+        self.arcMinDistCard.valueChanged.connect(self._onArcMinDistChanged)
         self.customSnapCard.checkedChanged.connect(self._onCustomSnapChanged)
         self.customSnapGlideCard.valueChanged.connect(self._onCustomSnapGlideChanged)
         self.customSnapInsetCard.valueChanged.connect(self._onCustomSnapInsetChanged)
@@ -1717,6 +1838,13 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
 
             # Target Area
             self.customYCard.setValue(int(getattr(self._config, 'aim_custom_y_pct', 30.0)))
+            self.arcCard.setChecked(bool(getattr(self._config, 'aim_arc_enabled', False)))
+            self.arcAngleCard.setValue(int(round(float(getattr(self._config, 'aim_arc_max_angle_deg', 15.0)))))
+            _sides = ("random", "left", "right", "alternate")
+            _side = str(getattr(self._config, 'aim_arc_side', 'random'))
+            self.arcSideCombo.setCurrentIndex(_sides.index(_side) if _side in _sides else 0)
+            self.arcMinDistCard.setValue(int(getattr(self._config, 'aim_arc_min_distance_px', 40)))
+            self._updateArcVisibility()
             self.customSnapCard.setChecked(bool(getattr(self._config, 'aim_custom_snap_enabled', False)))
             self.customSnapGlideCard.setValue(int(getattr(self._config, 'aim_custom_snap_glide_ms', 150)))
             self.customSnapInsetCard.setValue(int(getattr(self._config, 'aim_custom_snap_inset_px', 0)))
@@ -1774,9 +1902,9 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         reset_items(self.comPortCombo, items, text=previous)
 
     def _updateMethodGroupVisibility(self, method):
-        self.arduinoGroup.setVisible(method == "arduino")
-        self.xboxGroup.setVisible(method == "xbox")
-        self.vigemNetGroup.setVisible(method == "vigem_network")
+        self._setGroupVisible(self.arduinoGroup, method == "arduino")
+        self._setGroupVisible(self.xboxGroup, method == "xbox")
+        self._setGroupVisible(self.vigemNetGroup, method == "vigem_network")
 
     # ── General Callbacks ────────────────────────
 
@@ -2383,7 +2511,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         """The estimator tuning shows while Box Prediction (Inference page, read from config) uses it.
         Hidden, never greyed; values are kept."""
         shared = bool(getattr(self._config, 'anchor_enabled', False)) if self._config else False
-        self.anchorEstGroup.setVisible(shared)
+        self._setGroupVisible(self.anchorEstGroup, shared)
         idx = self.anchorModeCombo.currentIndex()
         mode = _ANCHOR_MODES[idx] if 0 <= idx < len(_ANCHOR_MODES) else 'adaptive'
         for card in (self.anchorModeCard, self.anchorStrengthCard, self.anchorAccelCard, self.anchorConfCard,
@@ -2663,6 +2791,19 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         idx = self.aimPartCombo.currentIndex()
         self._updateTargetAreaVisibility(parts[idx] if 0 <= idx < len(parts) else "head")
         self.customYCard.titleLabel.setText(t("aim_custom_y_pct", "Custom Aim Y Position (%)"))
+        self.viewSegment.setItemText('aim', t("aim_view_aim", "Aim"))
+        self.viewSegment.setItemText('experimental', t("aim_view_experimental", "Experimental"))
+        self.experimentalGroup.titleLabel.setText(t("aim_experimental_group", "Experimental"))
+        self.experimentalNoteCard.titleLabel.setText(t("aim_experimental_note", "Experimental features"))
+        self.experimentalNoteCard.contentLabel.setText(t("aim_experimental_desc", "Off by default. They may change or be removed in a later version, and their feel is not yet verified in game."))
+        self.arcCard.titleLabel.setText(t("aim_arc", "Lateral Arc"))
+        self.arcCard.contentLabel.setText(t("aim_arc_desc", "Bow the approach to a target: each aim step is turned by a small angle that is zero at the start and at the target and largest in between."))
+        self.arcAngleCard.titleLabel.setText(t("aim_arc_angle", "Arc Angle"))
+        self.arcAngleCard.contentLabel.setText(t("aim_arc_angle_desc", "Largest turn of an aim step, reached halfway to the target. Larger = a wider bow and a slightly longer path."))
+        self.arcSideCard.titleLabel.setText(t("aim_arc_side", "Arc Side"))
+        self.arcSideCard.contentLabel.setText(t("aim_arc_side_desc", "Which side of the line to the target the path bows to. Random picks a side for each new lock; Alternate flips it each lock."))
+        self.arcMinDistCard.titleLabel.setText(t("aim_arc_min_distance", "Minimum Distance"))
+        self.arcMinDistCard.contentLabel.setText(t("aim_arc_min_distance_desc", "A lock that starts closer than this to the target gets no arc."))
         self.customSnapCard.titleLabel.setText(t("aim_custom_snap", "Snap to Nearest Part First"))
         self.customSnapCard.contentLabel.setText(t("aim_custom_snap_desc", "Custom only: aim at the closest part of the box first, then glide to the Custom point once the crosshair is inside it."))
         self.customSnapGlideCard.titleLabel.setText(t("aim_custom_snap_glide", "Snap Glide Time"))

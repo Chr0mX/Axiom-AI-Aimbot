@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
+from .aim_arc import ArcState
 from .aim_snap import SnapState
 from .anchor_prediction import AnchorBank, AnchorView, FovAdjuster
 from .target_tracking import TargetTracker
@@ -123,6 +124,9 @@ class LoopState:
 
     # Custom aim part "Snap First" (core/aim_snap.py): per-lock phase machine, reset on every fresh lock / target loss.
     snap: SnapState = field(default_factory=SnapState)
+
+    # Experimental Lateral Arc (core/aim_arc.py): per-lock state, reset with the snap state.
+    arc: ArcState = field(default_factory=ArcState)
 
     # Sub-pixel carry — accumulates the fractional remainder that integer truncation
     # discards each frame so micro-corrections are never silently lost and the

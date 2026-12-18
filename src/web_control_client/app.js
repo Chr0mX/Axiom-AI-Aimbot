@@ -1141,7 +1141,7 @@
   var AIM_TUNING_TOGGLE_KEYS = ["prediction_enabled", "aim_ema_smoothing_enabled",
     "sticky_lock_enabled", "kalman_enabled", "cam_motion_comp_enabled", "aim_y_reduce_enabled",
     "target_priority_mode", "anchor_mode", "proximity_enabled", "recoil_enabled",
-    "aim_part", "aim_custom_snap_enabled"];
+    "aim_part", "aim_custom_snap_enabled", "aim_arc_enabled"];
 
   function updateAimTuningVisibility() {
     function el(id) { return document.getElementById(id); }
@@ -1156,6 +1156,10 @@
     setCard("aim-prediction_lsq_fit", predOn);
     setCard("aim-prediction_velocity_deadzone_px_s", predOn);
     setCard("aim-aim_ema_smoothing", !!(el("aim-aim_ema_smoothing_enabled") && el("aim-aim_ema_smoothing_enabled").checked));
+    // Experimental Lateral Arc: the three tuning cards show only while the switch is on (aim_page._updateArcVisibility()).
+    ["aim_arc_max_angle_deg", "aim_arc_side", "aim_arc_min_distance_px"].forEach(function (k) {
+      setCard("aim-" + k, !!(el("aim-aim_arc_enabled") && el("aim-aim_arc_enabled").checked));
+    });
     // Custom "Snap First": the switch needs Aim Part = Custom, its two tuning cards also need the switch
     // (aim_page._updateTargetAreaVisibility()). Display only; hidden options keep their values.
     var customPart = !!(el("aim-aim_part") && el("aim-aim_part").value === "custom");
@@ -3187,7 +3191,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "53") return;
+    if (cssVer !== "54") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

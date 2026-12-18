@@ -164,6 +164,10 @@ _FIELD_MAP = {
     'aim_custom_snap_enabled':    'aim.target_area.custom_snap.enabled',
     'aim_custom_snap_glide_ms':   'aim.target_area.custom_snap.glide_ms',
     'aim_custom_snap_inset_px':   'aim.target_area.custom_snap.inset_px',
+    'aim_arc_enabled':            'aim.experimental.arc.enabled',
+    'aim_arc_max_angle_deg':      'aim.experimental.arc.max_angle_deg',
+    'aim_arc_side':               'aim.experimental.arc.side',
+    'aim_arc_min_distance_px':    'aim.experimental.arc.min_distance_px',
     'aim_x_offset_frac':          'aim.target_area.x_offset_frac',
     'aim_y_offset_frac':          'aim.target_area.y_offset_frac',
     'aim_ema_smoothing_enabled':  'aim.movement.ema_enabled',
@@ -681,6 +685,11 @@ class Config:
         self.aim_custom_snap_enabled: bool = False
         self.aim_custom_snap_glide_ms: int = 150
         self.aim_custom_snap_inset_px: int = 0
+        # Experimental Lateral Arc (core/aim_arc.py): turn the PID step by a small angle that peaks mid-approach. Off = unchanged.
+        self.aim_arc_enabled: bool = False
+        self.aim_arc_max_angle_deg: float = 15.0
+        self.aim_arc_side: str = "random"          # random | left | right | alternate
+        self.aim_arc_min_distance_px: int = 40
         # Additive aim-point nudge as a fraction of the box. 0 leaves the
         # point where the head/body/custom formula put it. X: negative = left.
         # Y: positive = lower in the box.
@@ -1657,6 +1666,11 @@ def _validate_aim_math(config: Config) -> None:
     config.aim_custom_snap_enabled = bool(getattr(config, 'aim_custom_snap_enabled', False))
     config.aim_custom_snap_glide_ms = int(max(0, min(1000, _finite(getattr(config, 'aim_custom_snap_glide_ms', 150), 150))))
     config.aim_custom_snap_inset_px = int(max(0, min(100, _finite(getattr(config, 'aim_custom_snap_inset_px', 0), 0))))
+    config.aim_arc_enabled = bool(getattr(config, 'aim_arc_enabled', False))
+    config.aim_arc_max_angle_deg = float(max(0.0, min(45.0, _finite(getattr(config, 'aim_arc_max_angle_deg', 15.0), 15.0))))
+    _arc_side = str(getattr(config, 'aim_arc_side', 'random')).lower()
+    config.aim_arc_side = _arc_side if _arc_side in ('random', 'left', 'right', 'alternate') else 'random'
+    config.aim_arc_min_distance_px = int(max(0, min(500, _finite(getattr(config, 'aim_arc_min_distance_px', 40), 40))))
     config.prediction_velocity_deadzone_px_s = max(
         0.0, min(500.0, float(getattr(config, 'prediction_velocity_deadzone_px_s', 0.0) or 0.0)))
     config.prediction_accel_comp = int(max(0, min(100, _finite(getattr(config, 'prediction_accel_comp', 0), 0))))

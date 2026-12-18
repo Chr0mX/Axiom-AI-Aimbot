@@ -1025,6 +1025,7 @@ def ai_logic_loop(
                     config.display_locked_box_is_decaying = False
                     config.aim_prediction_active = False
                     state.snap.reset()
+                    state.arc.reset()
                     config.anchor_debug = None
                     config.target_link = None
                     if state.relations is not None:
@@ -1360,6 +1361,7 @@ def ai_logic_loop(
                         config.display_locked_box_is_decaying = False
                         config.aim_prediction_active = False
                         state.snap.reset()
+                        state.arc.reset()
                         anchor_reset(config, state)
                         config.lock_track_only = False
                         # Target lost — clear stale prediction/Kalman state so a

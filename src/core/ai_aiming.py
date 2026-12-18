@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 from win_utils import send_mouse_move
 
 from .ai_loop_state import LoopState
-from . import aim_snap
+from . import aim_arc, aim_snap
 from .ai_loop_utils import anchor_on_match, anchor_ref_box
 from .humanization import apply_humanization
 from .inference import PIDController
@@ -278,6 +278,7 @@ def process_aiming(
             # once per fresh lock, not every frame the target stays locked.
             state.lock_acquired_t = current_time
             state.snap.reset()                      # Custom "Snap First" starts over on every fresh lock
+            state.arc.reset()                       # so does the experimental Lateral Arc
 
         # Lock lifecycle + smoothed signals for the adaptive/dynamic FOV modes.
         _fw = float(getattr(config, 'fov_effective_size', 0) or getattr(config, 'fov_size', 222))
@@ -449,6 +450,15 @@ def _finish_aim_move(
         dx = ema_step(state.aim_ema_x, dx, factor)
         dy = ema_step(state.aim_ema_y, dy, factor)
         state.aim_ema_x, state.aim_ema_y = dx, dy
+
+    # Experimental Lateral Arc (core/aim_arc.py, off by default): turn the PID step by an angle that is 0 at the start
+    # of a lock, largest mid-approach and 0 at the target. Before Y-recoil suppression and recoil, which stay unturned.
+    if getattr(config, 'aim_arc_enabled', False):
+        dx, dy = aim_arc.apply(
+            state.arc, dx, dy, math.hypot(errorX, errorY),
+            max_angle_deg=float(getattr(config, 'aim_arc_max_angle_deg', 15.0) or 0.0),
+            side_mode=str(getattr(config, 'aim_arc_side', 'random')),
+            min_distance_px=float(getattr(config, 'aim_arc_min_distance_px', 40.0) or 0.0))
 
     # Track target Y velocity for the velocity-restore gate
     if state.aim_y_last_target_t > 0:

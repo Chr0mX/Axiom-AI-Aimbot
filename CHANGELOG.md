@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Experimental tab on the Aim page, with a Lateral Arc (off by default).** A new **Aim | Experimental** switch at the top of the Aim page; the Experimental tab holds features that may change or be removed. The first one, **Lateral Arc**, turns each aim step by a small angle that is zero at the start of a lock and at the target and largest halfway, so the approach bows slightly and still ends on the target (step length unchanged, applied after the PID and before Humanization). Settings: Arc Angle (default 15°), Arc Side (random / left / right / alternate) and Minimum Distance (default 40 px); part of aim presets (`aim.experimental.arc.*`), also in the Web Control Aim tab. See `docs/AIM_ARC.md`.
 - **Custom aim part: Snap to Nearest Part First (Aim page → Target Point Tracking, Web Control Aim tab).** With Aim Part = Custom and the switch on, a fresh lock first aims at the closest part of the detection box; once the crosshair is inside the box the aim point glides to the Custom point (**Snap Glide Time**, default 150 ms; **Snap Inside Margin**, default 0 px, both Advanced). Off by default, so nothing changes until you turn it on. Settings are part of aim presets (`aim.target_area.custom_snap.*`). See `docs/TARGET_SNAP.md`.
 
 ## [6.8] – 2026-12-17
