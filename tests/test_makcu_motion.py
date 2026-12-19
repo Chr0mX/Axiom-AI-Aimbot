@@ -388,3 +388,94 @@ class TestRemoteRecorderMakcuMode:
         rec.stop("10.0.0.2", res["k"], "esc")
         assert m.stopped and rec.state == rr.DONE
         rec.cancel()                                              # already finished: no second release
+
+
+class TestExtractAsciiReplies:
+    def test_takes_replies_out_and_leaves_binary_frames(self):
+        buf = bytearray(btn_frame(0, 1) + pos_reply(5, 6) + btn_frame(0, 0) + b"km.screen(10,20)\r\n>>> ")
+        ev = mm.extract_ascii_replies(buf)
+        assert ev == [("pos", 5, 6), ("screen", 10, 20)]
+        assert btn_frame(0, 1) in buf and btn_frame(0, 0) in buf
+        assert b"km." not in buf
+
+    def test_a_half_reply_is_left_for_the_next_read(self):
+        buf = bytearray(b"km.getpos(12")
+        assert mm.extract_ascii_replies(buf) == [] and bytes(buf) == b"km.getpos(12"
+        buf += b",34)\r\n>>> "
+        assert mm.extract_ascii_replies(buf) == [("pos", 12, 34)]
+
+
+class FakeReaderMouse(FakeMouse):
+    """MakcuMouse with the stream reader running: a button mask the aim code keeps, and the reply sink hook."""
+
+    def __init__(self):
+        super().__init__(streaming=True)
+        self._btn_mask = 0
+        self._sink = None
+        self.x = self.y = CENTRE
+        self.screen = (1920, 1080)
+        self.polls = 0
+        self.press_at = {}                                       # poll number -> new mask
+
+        def write(data):
+            cmd = data.decode().strip()
+            if cmd == "km.screen()":
+                self._sink(("screen", *self.screen))
+            elif cmd.startswith("km.screen("):
+                w, h = cmd[10:-1].split(",")
+                self.screen, self.x, self.y = (int(w), int(h)), int(w) // 2, int(h) // 2
+            elif cmd == "km.getpos()":
+                self.polls += 1
+                self.x += 1
+                if self.polls in self.press_at:
+                    self._btn_mask = self.press_at[self.polls]
+                self._sink(("pos", self.x, self.y))
+        self._serial.write = write
+
+    def set_reply_sink(self, sink):
+        self._sink = sink
+
+
+class TestSharedReader:
+    def test_link_leaves_the_reader_running_and_routes_replies(self):
+        mouse = FakeReaderMouse()
+        link = mm.SharedReaderLink(mouse)
+        assert link.open() and not mouse._stream_read_pause.is_set() and mouse._sink is not None
+        mouse._sink(("pos", 1, 2))
+        assert link.read_events() == [("pos", 1, 2)] and link.read_events() == []
+        link.close()
+        assert mouse._sink is None
+
+    def test_make_link_prefers_the_shared_reader(self):
+        assert isinstance(mm.make_link(FakeReaderMouse()), mm.SharedReaderLink)
+        mouse = FakeMouse(streaming=False)
+        assert isinstance(mm.make_link(mouse), mm.ExclusiveSerialLink)
+
+    def test_it_will_not_open_without_a_running_reader(self):
+        link = mm.SharedReaderLink(FakeMouse(streaming=False))
+        assert link.open() is False and "stream" in link.error
+
+    def test_clicks_come_from_the_aim_codes_own_button_mask(self):
+        from core.mouse_profile import EVENT_DOWN, EVENT_UP
+        mouse = FakeReaderMouse()
+        mouse.press_at = {10: 0x01, 25: 0x00}                    # left down at poll 10, up at poll 25
+        buf = EventBuffer(100_000)
+        src = mm.MakcuMotionSource(mm.SharedReaderLink(mouse))
+        assert src.start(buf), src.error
+        time.sleep(0.15)
+        src.stop()
+        types = [int(buf.etype[i]) for i in range(buf.count)]
+        assert types.count(EVENT_DOWN) == 1 and types.count(EVENT_UP) == 1
+        assert types.index(EVENT_DOWN) < types.index(EVENT_UP)
+        assert mouse.screen == (1920, 1080) and mouse._sink is None
+
+    def test_a_button_already_held_at_the_start_is_not_a_click(self):
+        from core.mouse_profile import EVENT_DOWN
+        mouse = FakeReaderMouse()
+        mouse._btn_mask = 0x01
+        buf = EventBuffer(100_000)
+        src = mm.MakcuMotionSource(mm.SharedReaderLink(mouse))
+        assert src.start(buf)
+        time.sleep(0.05)
+        src.stop()
+        assert EVENT_DOWN not in [int(buf.etype[i]) for i in range(buf.count)]

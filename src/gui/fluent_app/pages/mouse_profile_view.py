@@ -66,9 +66,9 @@ def _makcu_v4_ready() -> bool:
 
 
 def _makcu_motion_factory(clock):
-    from core.makcu_motion import ExclusiveSerialLink, MakcuMotionSource
+    from core.makcu_motion import MakcuMotionSource, make_link
     from win_utils.makcu_mouse import makcu_mouse
-    return MakcuMotionSource(ExclusiveSerialLink(makcu_mouse), clock)
+    return MakcuMotionSource(make_link(makcu_mouse), clock)
 
 
 def _remote_notes(meta: dict) -> list:

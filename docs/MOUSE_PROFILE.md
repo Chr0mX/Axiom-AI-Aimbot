@@ -133,7 +133,9 @@ MAKCU V4 has no movement stream, and a browser can only see a mouse plugged into
   for the run and restored afterwards; the pointer is re-centred before it reaches an edge (the movement in that one poll is
   lost and counted). The profile is marked `capture_mode = "makcu_getpos"` and `meta.remote.makcu` holds the poll rate,
   round trip and re-centres.
-- Buttons come from the device's normal button stream (binary `53` frames) parsed in the same loop.
+- Buttons come from **Axiom's own aim code**: its stream reader keeps running and keeps `_btn_mask` current; the capture
+  diffs that mask at every poll (a button already held at the start is state, not a click). The reader also hands the
+  `km.getpos` replies to the capture (`set_reply_sink`). Only if no reader runs does the capture borrow the port itself.
 - **Why the port is borrowed:** Axiom's stream reader treats `km.` plus a byte as a button frame, so a `km.getpos(...)`
   reply would look like a button press (aim engaged). `ExclusiveSerialLink` pauses that reader for the capture (the same
   mechanism `_query_info()` uses), the source parses the wire itself (`MixedParser`: binary frames + ASCII replies) and the

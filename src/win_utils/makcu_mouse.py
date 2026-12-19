@@ -89,6 +89,10 @@ class MakcuMouse:
 
         # Button event stream state
         self._btn_mask: int = 0
+        # Mouse Profile capture (core/makcu_motion.py): while set, ASCII km.getpos / km.screen replies found on the wire
+        # go to this callable instead of being skipped. The binary button parsing below is not touched.
+        self._reply_sink = None
+        self._extract_replies = None
         self._stream_stop  = threading.Event()
         self._stream_thread: Optional[threading.Thread] = None
         # Set by _query_info() to make _stream_reader() briefly stand down
@@ -580,6 +584,13 @@ class MakcuMouse:
             target=self._stream_reader, daemon=True, name="makcu-stream")
         self._stream_thread.start()
 
+    def set_reply_sink(self, sink) -> None:
+        """Route km.getpos / km.screen reply text to ``sink`` (or stop, with None). Used by the Mouse Profile capture."""
+        if sink is not None:
+            from core.makcu_motion import extract_ascii_replies
+            self._extract_replies = extract_ascii_replies
+        self._reply_sink = sink
+
     def _set_btn_mask(self, mask: int, frame: bytes) -> None:
         mask &= _BTN_BITS
         old = self._btn_mask
@@ -911,10 +922,16 @@ class MakcuMouse:
                                 "[MAKCU] button stream frame format detected: binary (0xDE 0xAD sync)")
 
                     if self._stream_binary_mode:
+                        sink = self._reply_sink
+                        if sink is not None:
+                            for _ev in self._extract_replies(buf):
+                                sink(_ev)
+                        # With a capture running keep a possible half reply across reads (a reply is < 40 bytes).
+                        tail_keep = 40 if sink is not None else len(_BIN_SYNC) - 1
                         while True:
                             idx = buf.find(_BIN_SYNC)
                             if idx == -1:
-                                del buf[:max(0, len(buf) - (len(_BIN_SYNC) - 1))]
+                                del buf[:max(0, len(buf) - tail_keep)]
                                 break
                             if idx + _BIN_HDR_LEN > len(buf):
                                 # Sync found but the length field hasn't
@@ -929,7 +946,7 @@ class MakcuMouse:
                                 # legacy format's mismatched-suffix resync.
                                 resync_idx = buf.find(_BIN_SYNC, idx + len(_BIN_SYNC))
                                 if resync_idx == -1:
-                                    del buf[:max(0, len(buf) - (len(_BIN_SYNC) - 1))]
+                                    del buf[:max(0, len(buf) - tail_keep)]
                                 else:
                                     del buf[:resync_idx]
                                 continue

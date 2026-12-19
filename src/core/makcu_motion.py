@@ -20,6 +20,7 @@ against a fake device.
 """
 from __future__ import annotations
 
+import collections
 import re
 import statistics
 import threading
@@ -126,6 +127,82 @@ class PosTracker:
         if self.x is None:
             return False
         return abs(self.x - self.centre) > self.margin or abs(self.y - self.centre) > self.margin
+
+
+def extract_ascii_replies(buf: bytearray) -> list:
+    """Pull complete ``km.getpos(x,y)`` / ``km.screen(w,h)`` replies out of ``buf`` (removing exactly those bytes).
+
+    Used by Axiom's own stream reader, which keeps running during a capture: binary button frames stay in the buffer for
+    its normal parsing, the ASCII replies go to the capture. Returns ``[("pos", x, y) | ("screen", w, h), ...]``.
+    """
+    found = []
+    for rx, kind in ((_POS, "pos"), (_SCREEN, "screen")):
+        for m in rx.finditer(bytes(buf)):
+            found.append((m.start(), m.end(), (kind, int(m.group(1)), int(m.group(2)))))
+    found.sort(key=lambda t: t[0])
+    for start, end, _ in reversed(found):
+        del buf[start:end]
+    return [ev for _, _, ev in found]
+
+
+class SharedReaderLink:
+    """Capture link that leaves Axiom's stream reader running, so the buttons are read by the *aim code itself*.
+
+    The reader (``MakcuMouse._stream_reader``) keeps maintaining ``_btn_mask`` exactly as for aiming, and hands the ASCII
+    ``km.getpos`` / ``km.screen`` replies it finds to ``set_reply_sink``. Nothing is paused, nothing is parsed twice.
+    """
+
+    def __init__(self, mouse) -> None:
+        self._m = mouse
+        self._q: "collections.deque" = collections.deque(maxlen=4096)
+        self._open = False
+        self.error = ""
+
+    def check(self) -> str:
+        reason = ExclusiveSerialLink(self._m).check()
+        if reason:
+            return reason
+        thread = getattr(self._m, "_stream_thread", None)
+        if thread is None or not thread.is_alive():
+            return "The MAKCU button stream is not running."
+        return ""
+
+    def open(self) -> bool:
+        reason = self.check()
+        if reason:
+            self.error = reason
+            return False
+        self._q.clear()
+        self._m.set_reply_sink(self._q.append)
+        self._open = True
+        return True
+
+    def write(self, data: bytes) -> None:
+        m = self._m
+        with m._lock:
+            m._serial.write(data)
+
+    def read_events(self) -> list:
+        out = []
+        while True:
+            try:
+                out.append(self._q.popleft())
+            except IndexError:
+                return out
+
+    def button_mask(self) -> int:
+        return int(self._m._btn_mask)
+
+    def close(self, button_frames: bytes = b"") -> None:
+        if self._open:
+            self._open = False
+            self._m.set_reply_sink(None)
+
+
+def make_link(mouse):
+    """The shared-reader link when the stream reader runs (the normal case), else the exclusive one."""
+    shared = SharedReaderLink(mouse)
+    return shared if not shared.check() else ExclusiveSerialLink(mouse)
 
 
 class ExclusiveSerialLink:
@@ -250,6 +327,9 @@ class MakcuMotionSource:
             return False
         self._tracker.rebase()
         self._tracker.update(ev[1], ev[2])
+        reader = getattr(self.link, "button_mask", None)
+        if reader is not None:
+            self._mask = int(reader()) & 0x1F          # a button already held is state, not an event
         self._t_first = self._clock()
         self._thread = threading.Thread(target=self._run, name="makcu-getpos", daemon=True)
         self._thread.start()
@@ -278,12 +358,31 @@ class MakcuMotionSource:
 
     # -- helpers ------------------------------------------------------------------------------------------------
 
+    def _drain(self) -> list:
+        """New events from the link: parsed already (shared reader) or parsed here from raw bytes (exclusive link)."""
+        if hasattr(self.link, "read_events"):
+            return self.link.read_events()
+        data = self.link.read()
+        return self._parser.feed(data) if data else []
+
+    def _sync_mask(self, buf, t_ns: int) -> None:
+        """Button edges from the aim code's own mask (shared reader): one event per changed button."""
+        reader = getattr(self.link, "button_mask", None)
+        if reader is None:
+            return
+        new = int(reader()) & 0x1F
+        if new == self._mask:
+            return
+        for bit in range(5):
+            if (new ^ self._mask) & (1 << bit):
+                self._button(buf, t_ns, bit, 1 if new & (1 << bit) else 0)
+
     def _wait_for(self, kinds, timeout_s: float):
         end = self._clock() + int(timeout_s * 1e9)
         while self._clock() < end:
-            data = self.link.read()
-            if data:
-                for ev in self._parser.feed(data):
+            events = self._drain()
+            if events:
+                for ev in events:
                     if ev[0] == "btn":
                         self._frames.extend(ev[3])
                         self._mask = (self._mask | (1 << ev[1])) if ev[2] else (self._mask & ~(1 << ev[1]))
@@ -313,10 +412,10 @@ class MakcuMotionSource:
                 link.write(b"km.getpos()\r\n")
                 got = None
                 while not self._stop.is_set():
-                    data = link.read()
-                    if data:
+                    events = self._drain()
+                    if events:
                         t_recv = self._clock()
-                        for ev in self._parser.feed(data):
+                        for ev in events:
                             if ev[0] == "btn":
                                 self._frames.extend(ev[3])
                                 self._button(buf, t_recv, ev[1], ev[2])
@@ -339,6 +438,7 @@ class MakcuMotionSource:
                     continue
                 consecutive = 0
                 x, y, t = got
+                self._sync_mask(buf, t)
                 self._polls += 1
                 self._t_last = t
                 self._rtts.append(t - t_send)
