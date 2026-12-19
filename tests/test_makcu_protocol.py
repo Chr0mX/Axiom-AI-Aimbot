@@ -91,3 +91,15 @@ def test_autorelease_and_heartbeat_frames():
     assert mp.autorelease_frame(999999)[-4:] == struct.pack("<I", 60000)
     assert mp.autorelease_frame(-1)[-4:] == struct.pack("<I", 0)
     assert mp.heartbeat_frame() == b"\xde\xad\x00\x00\x6f"
+
+
+def test_parse_policy_cleared_event():
+    # DE AD 10 00 53 | 01 FE 02 | 3 x u32 + hat  (V4.131+ "policy cleared", mouse, lease expiry)
+    payload = bytes([1, 0xFE, 2]) + bytes(13)
+    assert mp.parse_policy_cleared(payload) == (1, 2)
+    assert mp.parse_policy_cleared(bytes([2, 0xFE, 1]) + bytes(32)) == (2, 1)
+    # a normal button event or a stream overflow is not a policy event
+    assert mp.parse_policy_cleared(bytes([1, 0, 1])) is None
+    assert mp.parse_policy_cleared(bytes([1, 0xFF, 0xFF])) is None
+    assert mp.parse_policy_cleared(b"\x01\xfe") is None
+    assert mp.parse_policy_cleared(bytes([9, 0xFE, 1])) is None

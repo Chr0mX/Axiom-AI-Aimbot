@@ -326,6 +326,7 @@ class MakcuMouse:
         self._start_write_thread()
         self._start_reconnect_thread()
         self._arm_autorelease()
+        self._release_injected_buttons()
         self._spread_applied = None
         if self._spread_desired is not None:
             self._kick_spread_worker()
@@ -598,6 +599,32 @@ class MakcuMouse:
             self._btn_mask = mask
             logger.debug("[MAKCU] button mask 0x%02X -> 0x%02X (L=%d R=%d) from %s",
                          old, mask, mask & 1, (mask >> 1) & 1, frame.hex(' '))
+
+    def _on_policy_cleared(self, kind: int, reason: int) -> None:
+        """V4.131+ firmware cleared its input masks/locks on its own (route
+        change after a replug, or our km.autorelease lease ran out). The
+        physical button state is untouched, so `_btn_mask` stays; but a
+        physical-movement lock we believed active is gone, and without
+        forgetting it the idempotent lock call would never re-send it."""
+        why = {mp.POLICY_REASON_ROUTE: "target/route change",
+               mp.POLICY_REASON_LEASE: "autorelease lease expired"}.get(reason, "reason %d" % reason)
+        if kind == mp.STREAM_KIND_MOUSE and self._move_lock_active:
+            self._move_lock_active = False
+        try:
+            from core.logging_config import log_throttled
+            log_throttled(logger, "makcu.policy_cleared", logging.INFO,
+                          "[MAKCU] device cleared its input masks/locks (kind %d, %s)" % (kind, why))
+        except Exception:
+            logger.info("[MAKCU] device cleared its input masks/locks (kind %d, %s)", kind, why)
+
+    def _release_injected_buttons(self) -> None:
+        """Clean slate on connect: let go of any injected button a previous
+        run (or a crash) left held. Physical buttons are not affected."""
+        if not self._mak_api:
+            return
+        for b in range(5):
+            if not self._write_frame(mp.button_frame(b, False)):
+                break
 
     def _reenable_button_stream(self) -> None:
         """Re-subscribe after a device-side overflow (see _stream_reader)."""
@@ -956,7 +983,10 @@ class MakcuMouse:
                                 break
                             tag = buf[idx + _BIN_HDR_LEN]
                             payload = bytes(buf[idx + _BIN_HDR_LEN + 1:idx + frame_len])
-                            if tag == _BIN_BTN_TAG and len(payload) >= 3 and payload[0] == 0x01:
+                            cleared = mp.parse_policy_cleared(payload) if tag == _BIN_BTN_TAG else None
+                            if cleared is not None:
+                                self._on_policy_cleared(*cleared)
+                            elif tag == _BIN_BTN_TAG and len(payload) >= 3 and payload[0] == 0x01:
                                 btn_id, state = payload[1], payload[2]
                                 frame = bytes(buf[idx:idx + frame_len])
                                 if btn_id == 0xFF and state == 0xFF:
@@ -1240,10 +1270,15 @@ class MakcuMouse:
                 with self._lock:
                     if self._serial and self._serial.is_open:
                         self._serial.write(down)
-                time.sleep(0.03)
-                with self._lock:
-                    if self._serial and self._serial.is_open:
-                        self._serial.write(up)
+                try:
+                    time.sleep(0.03)
+                finally:
+                    # Never leave the injected button held, even if the
+                    # sleep is interrupted (the firmware's autorelease is
+                    # only a backstop).
+                    with self._lock:
+                        if self._serial and self._serial.is_open:
+                            self._serial.write(up)
                 return
             data = down if action == 2 else up if action == 3 else None
             if data:

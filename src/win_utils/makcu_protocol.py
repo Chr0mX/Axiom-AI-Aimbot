@@ -107,6 +107,25 @@ def move_frame(dx: int, dy: int) -> bytes:
     return frame(CMD_MOVE, struct.pack("<hh", dx, dy))
 
 
+# V4.131+: when the firmware clears non-empty input masks it queues a
+# "policy cleared" event on the input streams: DE AD len 00 53, then
+# [kind+1, 0xFE, reason, data...]. Reason 1 = target/report route changed
+# (e.g. replug), 2 = km.autorelease lease expired. Older readers took the
+# 0xFE for a key/button id.
+POLICY_CLEARED_MARK = 0xFE
+POLICY_REASON_ROUTE = 1
+POLICY_REASON_LEASE = 2
+
+
+def parse_policy_cleared(payload: bytes):
+    """Payload after the 0x53 tag -> (kind, reason) or None.
+
+    kind: STREAM_KIND_MOUSE / STREAM_KIND_KEYBOARD / 3 = controller."""
+    if len(payload) >= 3 and payload[1] == POLICY_CLEARED_MARK and payload[0] in (1, 2, 3):
+        return int(payload[0]), int(payload[2])
+    return None
+
+
 def button_frame(button: int, state: bool) -> bytes:
     return frame(CMD_LEFT + button, bytes([1 if state else 0]))
 

@@ -1420,3 +1420,42 @@ class TestMakcuAutorelease:
         m._arm_autorelease()
         assert m._autorelease_armed is False
         m._mak_request.assert_not_called()
+
+
+# ============================================================
+# 1c. V4.131+ "policy cleared" event on the binary stream
+# ============================================================
+
+def _pc_frame(payload, tag=0x53):
+    return b"\xde\xad" + len(payload).to_bytes(2, "little") + bytes([tag]) + bytes(payload)
+
+
+def _run_pc_stream(payload, setup=None):
+    from win_utils.makcu_mouse import MakcuMouse
+    m = MakcuMouse()
+    m._stream_binary_mode = True
+    m._mak_api = True
+    if setup:
+        setup(m)
+    m._serial = _FakeStreamSerial(payload, m._stream_stop)
+    m._stream_reader()
+    return m
+
+
+class TestPolicyClearedEvent:
+    def test_mouse_policy_event_is_not_a_button(self):
+        press = _pc_frame([1, 0, 1])                      # L pressed
+        cleared = _pc_frame([1, 0xFE, 2] + [0] * 13)      # lease expired
+        m = _run_pc_stream(press + cleared)
+        assert m._btn_mask == 0x01                         # physical state untouched
+        assert m._keys_down == set()
+
+    def test_keyboard_policy_event_adds_no_phantom_key(self):
+        m = _run_pc_stream(_pc_frame([2, 0xFE, 1] + [0] * 32))
+        assert 0xFE not in m._keys_down
+
+    def test_move_lock_is_forgotten_so_it_gets_re_sent(self):
+        def setup(m):
+            m._move_lock_active = True
+        m = _run_pc_stream(_pc_frame([1, 0xFE, 1] + [0] * 13), setup)
+        assert m._move_lock_active is False
