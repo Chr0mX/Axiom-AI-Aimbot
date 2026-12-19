@@ -12,7 +12,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from qfluentwidgets import (
     FluentIcon,
     ComboBox, SegmentedWidget,
-    BodyLabel, CaptionLabel, PushButton, CheckBox,
+    BodyLabel, CaptionLabel, PushButton,
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from core.aim_coupling import click_method_for_move
@@ -249,146 +249,6 @@ class _ArduinoConnectWorker(QThread):
         except Exception:
             ok = False
         self.finishedResult.emit(ok)
-
-
-class _TargetClassSelector(QWidget):
-    """Dynamic multi-select checkbox list for `config.aim_target_class_ids`.
-
-    Rebuilt from scratch whenever the loaded model's own class-name dict
-    (`config._detect_class_names`, populated by
-    `detection_semantics.sync_detection_class_names_from_backend()` on each
-    model load/hot-swap) changes — the valid class IDs and names are
-    entirely model-specific, so this can't be a static, hand-authored list
-    of checkboxes the way every other card on this page is.
-
-    One `SettingCard` row per class (class name as title, an empty-text
-    `CheckBox` right-aligned in its control column via `hBoxLayout`) —
-    reuses the exact component/layout every other row on this page already
-    uses, rather than a hand-rolled left-aligned checkbox stack, so spacing
-    and alignment matches the rest of Target Area Settings instead of
-    looking like a different control.
-
-    Hidden entirely for a single-class (or nameless) model — there's
-    nothing meaningful to multi-select when every detection is already the
-    only class there is; the page hides this widget's own header card to
-    match (see AimPage._loadFromConfig()), same "hidden rather than greyed
-    out" precedent as the Humanization sub-sliders.
-    """
-
-    selectionChanged = pyqtSignal(list)  # emitted with the new aim_target_class_ids
-
-    _ROW_HEIGHT = 60  # matches each row's own setFixedHeight() below
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._vbox = QVBoxLayout(self)
-        self._vbox.setContentsMargins(0, 0, 0, 0)
-        self._vbox.setSpacing(0)
-        self._rows: dict[int, SettingCard] = {}
-        self._checks: dict[int, CheckBox] = {}
-        self._names_key: tuple | None = None
-        self.setFixedHeight(0)
-        self.setVisible(False)
-
-    def refresh(self, class_names: dict | None, selected_ids: list) -> None:
-        """Rebuild (only if the class set actually changed) and resync
-        checked state from `selected_ids` (an empty list means every class
-        is checked — see aim_target_class_ids's own "no restriction"
-        semantics). Returns True while >= 2 classes are available (i.e.
-        whether this widget — and the caller's header card — should show
-        at all), False otherwise.
-
-        The caller (AimPage._loadFromConfig()) must call
-        targetAreaGroup.adjustSize() itself right after this returns —
-        this widget cannot reliably make that happen on its own. It's a
-        direct child of targetAreaGroup's own SettingCardGroup.cardLayout
-        (an ExpandLayout, qfluentwidgets), which does NOT recompute the
-        group's height from a child's sizeHint the normal Qt way — it
-        only reacts to a live Resize *event* on that specific child via an
-        installed event filter, and even then only nudges the group's
-        height by that event's raw delta rather than recomputing it
-        properly. Relying on that path (tried first) intermittently
-        produced a group sized smaller than its actual content — this
-        widget's own height is now set deterministically via
-        setFixedHeight() (not sizeHint()/adjustSize(), which routes back
-        through the same unreliable machinery), and the real fix is the
-        caller invoking the proven, already-correct
-        SettingCardGroup.adjustSize() (heightForWidth() + resize())
-        directly instead of hoping the event filter propagates it."""
-        names = class_names or {}
-        key = tuple(sorted((int(k), str(v)) for k, v in names.items()))
-        selected = {int(i) for i in (selected_ids or [])}
-
-        if key == self._names_key:
-            # Same class set as last time (the common case — this runs on
-            # every ~1s live-config-sync tick) — just resync checked state,
-            # e.g. after a preset/config load, without tearing down widgets.
-            # Re-assert visibility every tick too (cheap, idempotent) rather
-            # than trusting a single setVisible() call from the last rebuild
-            # survives indefinitely — removes any chance of this widget
-            # getting stuck hidden across ticks for a reason unrelated to
-            # the class set itself.
-            has_classes = len(names) >= 2
-            self.setVisible(has_classes)
-            for cid, box in self._checks.items():
-                box.blockSignals(True)
-                box.setChecked((not selected) or cid in selected)
-                box.blockSignals(False)
-            return has_classes
-
-        self._names_key = key
-        for row in self._rows.values():
-            row.setParent(None)
-            row.deleteLater()
-        self._rows.clear()
-        self._checks.clear()
-
-        if len(names) < 2:
-            # A single-class (or nameless) model has nothing to multi-select.
-            self.setFixedHeight(0)
-            self.setVisible(False)
-            return False
-
-        self.setVisible(True)
-        for cid in sorted(names.keys()):
-            row = SettingCard(FluentIcon.PEOPLE, f"{names[cid]}  (#{cid})", "", self)
-            # SettingCard defaults to a 50px fixed height for a no-content
-            # row (70px only when a description is set) — noticeably
-            # thinner than every other row on this page, which all have a
-            # description. There's nothing meaningful to put in this row's
-            # content, so raise the fixed height directly instead.
-            row.setFixedHeight(self._ROW_HEIGHT)
-            box = CheckBox("", row)
-            box.setChecked((not selected) or cid in selected)
-            box.stateChanged.connect(self._onCheckChanged)
-            row.hBoxLayout.addWidget(box, 0, Qt.AlignmentFlag.AlignRight)
-            row.hBoxLayout.addSpacing(16)
-            self._vbox.addWidget(row)
-            self._rows[cid] = row
-            self._checks[cid] = box
-        # Deterministic total height — see this method's own docstring for
-        # why this doesn't rely on sizeHint()/adjustSize() at all.
-        self.setFixedHeight(len(self._rows) * self._ROW_HEIGHT)
-        return True
-
-    def _onCheckChanged(self, _state) -> None:
-        all_ids = sorted(self._checks.keys())
-        checked = sorted(cid for cid, box in self._checks.items() if box.isChecked())
-        if not checked:
-            # Refuse to let every class be unchecked — that would silently
-            # mean "no valid targets at all" with no visual indicator why
-            # detection stopped working. Re-check whichever box the user
-            # just unchecked instead.
-            sender = self.sender()
-            if sender is not None:
-                sender.blockSignals(True)
-                sender.setChecked(True)
-                sender.blockSignals(False)
-            return
-        # All classes checked is the canonical "no restriction" empty list —
-        # keeps a model swap to one with MORE classes than were enumerated
-        # here from silently excluding a class the user never saw.
-        self.selectionChanged.emit([] if len(checked) == len(all_ids) else checked)
 
 
 class AimPage(BasePage):
@@ -1118,6 +978,7 @@ class AimPage(BasePage):
             t("head_width_ratio"),
             10, 100,
             format_func=lambda v: f"{v}%",
+            description=t("head_width_ratio_desc", "Width of the head zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the head"),
             slider_width=200,
             parent=self.targetAreaGroup
         )
@@ -1127,7 +988,7 @@ class AimPage(BasePage):
             t("head_height_ratio"),
             10, 100,
             format_func=lambda v: f"{v}%",
-            description=t("body_height_note"),
+            description=t("head_height_ratio_desc", "Height of the head zone, as % of the box height. Sets the Head aim point and the auto-fire head zone. Body Height = 100% - Head Height"),
             slider_width=200,
             parent=self.targetAreaGroup
         )
@@ -1137,6 +998,7 @@ class AimPage(BasePage):
             t("body_width_ratio"),
             10, 100,
             format_func=lambda v: f"{v}%",
+            description=t("body_width_ratio_desc", "Width of the body zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the body"),
             slider_width=200,
             parent=self.targetAreaGroup
         )
@@ -1174,20 +1036,6 @@ class AimPage(BasePage):
             slider_width=180,
             parent=self.targetAreaGroup
         )
-
-        # Target class multi-select — header card + the dynamic checkbox
-        # list itself. Both start hidden; _loadFromConfig() shows them only
-        # once the loaded model actually reports >= 2 class names (see
-        # _TargetClassSelector.refresh()'s return value).
-        self.targetClassCard = SettingCard(
-            FluentIcon.PEOPLE,
-            t("aim_target_class_ids", "Target Classes"),
-            t("aim_target_class_ids_desc",
-              "Choose which detected classes count as a valid aim target (e.g. never aim at a teammate class). All checked = no restriction."),
-            parent=self.targetAreaGroup
-        )
-        self.targetClassCard.setVisible(False)
-        self.targetClassSelector = _TargetClassSelector(self.targetAreaGroup)
 
     def _initExperimentalWidgets(self):
         """Experimental tab: features that are off by default and may change or be removed."""
@@ -1459,18 +1307,18 @@ class AimPage(BasePage):
             FluentIcon.MOVE, t("aim_x_offset_frac", "Aim X Offset"),
             -100, 100, format_func=lambda v: f"{v}%",
             description=t("aim_x_offset_frac_desc", "Shift the aim point sideways, as a % of the box width"),
-            parent=self.mathGroup,
+            parent=self.targetAreaGroup,
         )
         self.aimYOffsetCard = SliderLabelCard(
             FluentIcon.MOVE, t("aim_y_offset_frac", "Aim Y Offset"),
             -100, 100, format_func=lambda v: f"{v}%",
             description=t("aim_y_offset_frac_desc", "Shift the aim point up or down, as a % of the box height (positive = down)"),
-            parent=self.mathGroup,
+            parent=self.targetAreaGroup,
         )
         for card in (
             self.predictionAdaptiveLeadCard,
             self.captureTimestampsCard, self.lsqFitCard, self.velocityDeadzoneCard,
-            self.emaSmoothingCard, self.emaAmountCard, self.aimXOffsetCard, self.aimYOffsetCard,
+            self.emaSmoothingCard, self.emaAmountCard,
         ):
             self.mathGroup.addSettingCard(card)
         self.addContent(self.mathGroup)
@@ -1548,6 +1396,8 @@ class AimPage(BasePage):
         self.targetAreaGroup.addSettingCard(self.customSnapCard)
         self.targetAreaGroup.addSettingCard(self.customSnapGlideCard)
         self.targetAreaGroup.addSettingCard(self.customSnapInsetCard)
+        self.targetAreaGroup.addSettingCard(self.aimXOffsetCard)
+        self.targetAreaGroup.addSettingCard(self.aimYOffsetCard)
         self.targetAreaGroup.addSettingCard(self.headWidthCard)
         self.targetAreaGroup.addSettingCard(self.headHeightCard)
         self.targetAreaGroup.addSettingCard(self.bodyWidthCard)
@@ -1555,8 +1405,6 @@ class AimPage(BasePage):
         self.targetAreaGroup.addSettingCard(self.adaptiveRatioRefHCard)
         self.targetAreaGroup.addSettingCard(self.postureAwareCard)
         self.targetAreaGroup.addSettingCard(self.crouchAspectCard)
-        self.targetAreaGroup.addSettingCard(self.targetClassCard)
-        self.targetAreaGroup.addSettingCard(self.targetClassSelector)
         self.addContent(self.targetAreaGroup)
 
         # Experimental tab (hidden until the tab is selected)
@@ -1719,7 +1567,6 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.adaptiveRatioRefHCard.valueChanged.connect(self._onAdaptiveRatioRefHChanged)
         self.postureAwareCard.checkedChanged.connect(self._onPostureAwareChanged)
         self.crouchAspectCard.valueChanged.connect(self._onCrouchAspectChanged)
-        self.targetClassSelector.selectionChanged.connect(self._onTargetClassSelectionChanged)
 
     def _loadFromConfig(self):
         """Load values from Config"""
@@ -1872,24 +1719,6 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             self.crouchAspectCard.setValue(int(round(getattr(self._config, 'aim_crouch_aspect_threshold', 1.2) * 100)))
             self.crouchAspectCard.setEnabled(posture_on)
 
-            # Target class multi-select — class names are entirely
-            # model-specific (config._detect_class_names, runtime-only,
-            # populated on model load/hot-swap), so both the header card and
-            # the checkbox list itself only show once the loaded model
-            # actually reports >= 2 classes.
-            has_classes = self.targetClassSelector.refresh(
-                getattr(self._config, '_detect_class_names', None),
-                getattr(self._config, 'aim_target_class_ids', []))
-            self.targetClassCard.setVisible(has_classes)
-            # targetClassSelector's own height changes (see its refresh()
-            # docstring for why it can't reliably make this happen on its
-            # own) — explicitly recompute targetAreaGroup's real height via
-            # the same heightForWidth()-based call SettingCardGroup.
-            # addSettingCard() already makes for every other card here,
-            # rather than relying on ExpandLayout's fragile event-filter-only
-            # auto-growth. Cheap and idempotent to call even when nothing
-            # changed this tick.
-            self.targetAreaGroup.adjustSize()
         finally:
             self._isLoadingConfig = False
 
@@ -2647,10 +2476,6 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         if self._config:
             self._config.aim_crouch_aspect_threshold = value / 100.0
 
-    def _onTargetClassSelectionChanged(self, ids):
-        if self._config:
-            self._config.aim_target_class_ids = list(ids)
-
     def retranslateUi(self):
         """Refresh translations"""
         super().retranslateUi()
@@ -2824,9 +2649,11 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.customSnapInsetCard.contentLabel.setText(t("aim_custom_snap_inset_desc", "How far inside the box edge the crosshair must be before the glide starts."))
         self.customYCard.contentLabel.setText(t("aim_custom_y_desc", "0% = top of box, 100% = bottom. ~20% = head, ~60% = body."))
         self.headWidthCard.titleLabel.setText(t("head_width_ratio"))
+        self.headWidthCard.contentLabel.setText(t("head_width_ratio_desc", "Width of the head zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the head"))
         self.headHeightCard.titleLabel.setText(t("head_height_ratio"))
-        self.headHeightCard.contentLabel.setText(t("body_height_note"))
+        self.headHeightCard.contentLabel.setText(t("head_height_ratio_desc", "Height of the head zone, as % of the box height. Sets the Head aim point and the auto-fire head zone. Body Height = 100% - Head Height"))
         self.bodyWidthCard.titleLabel.setText(t("body_width_ratio"))
+        self.bodyWidthCard.contentLabel.setText(t("body_width_ratio_desc", "Width of the body zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the body"))
         self.adaptiveRatioCard.titleLabel.setText(t("aim_adaptive_ratio_enabled", "Distance-Adaptive Ratio"))
         self.adaptiveRatioCard.contentLabel.setText(t("aim_adaptive_ratio_desc", "Scale head ratio inversely with box size — keeps head aim accurate from close to long range."))
         self.adaptiveRatioRefHCard.titleLabel.setText(t("aim_adaptive_ratio_ref_h", "Reference Box Height"))
@@ -2835,8 +2662,5 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.postureAwareCard.contentLabel.setText(t("aim_posture_aware_desc", "Fall back to centre-mass when box is wider than tall (crouch / slide / prone)."))
         self.crouchAspectCard.titleLabel.setText(t("aim_crouch_aspect_threshold", "Crouch Aspect Threshold"))
         self.crouchAspectCard.contentLabel.setText(t("aim_crouch_aspect_desc", "box_w / box_h above which player is treated as crouching. Default 1.2×."))
-        self.targetClassCard.titleLabel.setText(t("aim_target_class_ids", "Target Classes"))
-        self.targetClassCard.contentLabel.setText(t("aim_target_class_ids_desc",
-            "Choose which detected classes count as a valid aim target (e.g. never aim at a teammate class). All checked = no restriction."))
 
         reset_items(self.aimPartCombo, [t("head"), t("body"), t("custom", "Custom")])

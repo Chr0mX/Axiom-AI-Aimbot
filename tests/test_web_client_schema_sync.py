@@ -168,3 +168,11 @@ def test_every_control_outside_a_field_card_has_an_accessible_name():
         if not named:
             problems.append((tag, a.get("id") or a.get("name")))
     assert not problems, problems
+
+
+def test_single_target_mode_control_lives_on_the_trigger_tab():
+    """It only narrows what auto-fire and the preview see, so the page shows it with Auto-Fire.
+    The inference-tab schema entry stays as an API alias for existing scripts."""
+    assert ("trigger", "single_target_mode") in {(t, k) for t, k, _ in CONTROLS}
+    assert ("inference", "single_target_mode") not in {(t, k) for t, k, _ in CONTROLS}
+    assert "single_target_mode" in wcs._SCHEMA["trigger"] and "single_target_mode" in wcs._SCHEMA["inference"]

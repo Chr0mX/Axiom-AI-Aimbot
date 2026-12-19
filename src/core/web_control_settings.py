@@ -153,7 +153,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "detect_mode": {"type": "choice", "choices": ["full", "reduced", "stop"], "derived": "detect_mode"},
         "keep_detecting": {"type": "bool"},
         "idle_detect_enabled": {"type": "bool"},
-        "single_target_mode": {"type": "bool"},
+        "single_target_mode": {"type": "bool"},   # alias; the control now lives on the Trigger tab
         # Performance group (Qt: Other page). Values mirror core/perf_tuning.SWITCH_INTERVAL_CHOICES_MS.
         "switch_interval_ms": {"type": "choice", "choices": [0, 2, 1, 0.5]},
         "gpu_preprocess_enabled": {"type": "bool"},
@@ -391,6 +391,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         # always_auto_fire no longer rewrites idle_detect_enabled: ai_loop already ignores the
         # reduced detection rate while it is on (core/detect_mode.py).
         "always_auto_fire": {"type": "bool"},
+        # Moved here from the Inference tab (it only narrows what auto-fire and the preview see);
+        # the "inference" entry stays as an API alias for existing scripts.
+        "single_target_mode": {"type": "bool"},
         # A second, independently-validated entry for the same
         # mouse_click_method Config field the "aim" tab's schema already
         # exposes (as a looser, unrestricted "str" — see that entry's own

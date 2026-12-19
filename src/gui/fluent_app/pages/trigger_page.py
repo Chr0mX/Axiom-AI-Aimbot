@@ -12,6 +12,10 @@ from ..base_page import BasePage
 from ..components.combo_utils import reset_items
 from ..language_manager import t
 
+# Single Target Mode only narrows what auto-fire and the capture preview see; aiming is unchanged.
+_SINGLE_TARGET_DESC = ("Auto-fire and the capture preview only use the target the aim picked. "
+                       "Aiming and the overlay are not affected.")
+
 # Click backends the auto-fire can use (same list as the Web Control Trigger tab; the Aim page
 # sets makcu / vigem_network together with the Move Method via core.aim_coupling).
 _CLICK_METHODS = ("mouse_event", "sendinput", "ddxoft", "arduino", "makcu", "xbox", "vigem_network")
@@ -104,6 +108,12 @@ class TriggerPage(BasePage):
         self.fireGroup.addSettingCard(self.mouseClickCard)
         self.fireGroup.addSettingCard(self.scopeDelayCard)
         self.fireGroup.addSettingCard(self.fireIntervalCard)
+        self.singleTargetCard = SwitchSettingCard(
+            FluentIcon.PEOPLE,
+            t("single_target_mode"),
+            t("single_target_mode_desc", _SINGLE_TARGET_DESC),
+            parent=self.fireGroup,
+        )
         self.sprayCard = SwitchSettingCard(
             FluentIcon.RINGER,
             t("auto_fire_spray", "Spray"),
@@ -111,6 +121,7 @@ class TriggerPage(BasePage):
             parent=self.fireGroup,
         )
         self.fireGroup.addSettingCard(self.sprayCard)
+        self.fireGroup.addSettingCard(self.singleTargetCard)
         self.addContent(self.fireGroup)
 
         self.scrollLayout.addStretch(1)
@@ -124,6 +135,7 @@ class TriggerPage(BasePage):
         self.scopeDelayCard.valueChanged.connect(self._onScopeDelayChanged)
         self.fireIntervalCard.valueChanged.connect(self._onFireIntervalChanged)
         self.sprayCard.checkedChanged.connect(self._onSprayChanged)
+        self.singleTargetCard.checkedChanged.connect(self._onSingleTargetChanged)
 
     def _loadFromConfig(self):
         """從 Config 載入值"""
@@ -136,6 +148,7 @@ class TriggerPage(BasePage):
             self.fireTargetCombo.setCurrentIndex(targets.index(self._config.auto_fire_target_part))
         self.alwaysAutoFireCard.setChecked(getattr(self._config, 'always_auto_fire', False))
         self.sprayCard.setChecked(bool(getattr(self._config, 'auto_fire_spray', False)))
+        self.singleTargetCard.setChecked(bool(getattr(self._config, 'single_target_mode', False)))
 
         # 滑鼠點擊方式
         current_click = getattr(self._config, 'mouse_click_method', 'mouse_event')
@@ -182,6 +195,10 @@ class TriggerPage(BasePage):
         if self._config:
             self._config.auto_fire_interval = value
 
+    def _onSingleTargetChanged(self, checked):
+        if self._config:
+            self._config.single_target_mode = bool(checked)
+
     def _onSprayChanged(self, checked):
         if self._config:
             self._config.auto_fire_spray = bool(checked)
@@ -206,6 +223,8 @@ class TriggerPage(BasePage):
         self.fireIntervalCard.contentLabel.setText(t("fire_interval_desc", "Shortest time between two shots"))
         self.sprayCard.titleLabel.setText(t("auto_fire_spray", "Spray"))
         self.sprayCard.contentLabel.setText(t("auto_fire_spray_desc", "Hold fire while the crosshair is on target, and release when it leaves"))
+        self.singleTargetCard.titleLabel.setText(t("single_target_mode"))
+        self.singleTargetCard.contentLabel.setText(t("single_target_mode_desc", _SINGLE_TARGET_DESC))
 
         # 更新 ComboBox 內容
         reset_items(self.fireTargetCombo, [t("head"), t("body"), t("both")])

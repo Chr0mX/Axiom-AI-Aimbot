@@ -10,6 +10,7 @@ from qfluentwidgets import (
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from ..components.slider_spin_card import SliderSpinCard, SliderDoubleSpinCard
+from ..components.target_class_selector import TargetClassSelector
 
 from ..base_page import BasePage
 from ..language_manager import t
@@ -22,9 +23,8 @@ _DETECT_MODE_LABELS = ("Full speed", "Reduced speed", "Stop detecting")
 _DETECT_MODE_DESC = ("What detection does while the aim key is not held. Full speed: keep detecting. "
                      "Reduced speed: detect only every 50 ms to save resources. "
                      "Stop detecting: nothing runs until you aim.")
-# Single Target Mode only narrows what auto-fire and the capture preview see; aiming is unchanged.
-_SINGLE_TARGET_DESC = ("Auto-fire and the capture preview only use the target the aim picked. "
-                       "Aiming and the overlay are not affected.")
+_TARGET_CLASS_DESC = ("Choose which detected classes count as a valid aim target (e.g. never aim at a teammate "
+                      "class). All checked = no restriction.")
 _DETECT_MODE_IGNORED = "(Reduced speed is ignored while Always Aim or Always Auto-Fire is on.)"
 
 
@@ -175,7 +175,7 @@ class InferencePage(BasePage):
         # FOV can't steal the lock mid-engagement. The two value cards are
         # only meaningful while this is on — see _updateFovReduceVisibility().
         self.fovShrinkGroup = SettingCardGroup(t("fov_shrinking", "FOV Mode"), self.scrollWidget)
-        self.advFovGroup = SettingCardGroup(t("advanced_fov", "Advanced FOV"), self.scrollWidget)
+        self.advFovGroup = SettingCardGroup(t("advanced_fov", "Lock Retention"), self.scrollWidget)
 
         self.fovModeCombo = ComboBox()
         self.fovModeCombo.addItems([
@@ -264,13 +264,13 @@ class InferencePage(BasePage):
                                       description=t(key + "_desc", desc), parent=group)
             setattr(self, attr, card)
 
-        # --- Advanced FOV ---
+        # --- FOV Recovery Time (next to the shrink time) and Lock Retention ---
         self.fovRecoveryCard = SliderSpinCard(
             FluentIcon.SPEED_HIGH,
             t("fov_recovery_duration", "FOV Recovery Time"),
             0, 3000, suffix="ms",
             description=t("fov_recovery_duration_desc", "How long the FOV takes to grow from its minimum back to full size (also the speed limit for Adaptive/Dynamic expansion). Controls HOW FAST it recovers. 0 = instant."),
-            parent=self.advFovGroup
+            parent=self.fovShrinkGroup
         )
         self.fovRetentionCard = SwitchSettingCard(
             FluentIcon.PIN,
@@ -350,12 +350,17 @@ class InferencePage(BasePage):
         self.detectModeCard.hBoxLayout.addWidget(self.detectModeCombo, 0)
         self.detectModeCard.hBoxLayout.addSpacing(16)
 
-        self.singleTargetCard = SwitchSettingCard(
+        # Which detected classes count as a target at all (multi-class models only; hidden otherwise).
+        # Header card + the dynamic checkbox list; both start hidden and _loadFromConfig() shows them
+        # once the loaded model reports >= 2 class names.
+        self.targetClassCard = SettingCard(
             FluentIcon.PEOPLE,
-            t("single_target_mode"),
-            t("single_target_mode_desc", _SINGLE_TARGET_DESC),
+            t("aim_target_class_ids", "Target Classes"),
+            t("aim_target_class_ids_desc", _TARGET_CLASS_DESC),
             parent=self.generalGroup
         )
+        self.targetClassCard.setVisible(False)
+        self.targetClassSelector = TargetClassSelector(self.generalGroup)
 
         self.secondInferSegment = SegmentedWidget()
         self.secondInferSegment.addItem("off",     t("weapon_detect_off", "Off"))
@@ -383,7 +388,8 @@ class InferencePage(BasePage):
         self.addContent(self.fovGroup)
 
         # FOV Mode: the cards Fixed / Adaptive / Dynamic use (FOV: Radius below is Anchor-only).
-        for card in (self.fovModeCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard):
+        for card in (self.fovModeCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard,
+                     self.fovRecoveryCard):
             self.fovShrinkGroup.addSettingCard(card)
         for attr, cg, *_rest in _AFOV_CARDS:
             if cg == "fovShrinkGroup":
@@ -402,7 +408,6 @@ class InferencePage(BasePage):
             self.anchorGroup.addSettingCard(card)
         self.addContent(self.anchorGroup)
 
-        self.advFovGroup.addSettingCard(self.fovRecoveryCard)
         self.advFovGroup.addSettingCard(self.fovRetentionCard)
         self.advFovGroup.addSettingCard(self.fovRetentionPctCard)
         self.advFovGroup.addSettingCard(self.stickyHintCard)
@@ -411,8 +416,9 @@ class InferencePage(BasePage):
         self.generalGroup.addSettingCard(self.detectIntervalCard)
         self.generalGroup.addSettingCard(self.confidenceCard)
         self.generalGroup.addSettingCard(self.semanticFilterCard)
+        self.generalGroup.addSettingCard(self.targetClassCard)
+        self.generalGroup.addSettingCard(self.targetClassSelector)
         self.generalGroup.addSettingCard(self.detectModeCard)
-        self.generalGroup.addSettingCard(self.singleTargetCard)
         self.generalGroup.addSettingCard(self.secondInferCard)
         self.addContent(self.generalGroup)
 
@@ -462,9 +468,9 @@ anchorInflAdaptiveCard anchorInflDynamicCard
 
         self.detectIntervalCard.valueChanged.connect(self._onDetectIntervalChanged)
         self.confidenceCard.valueChanged.connect(self._onConfidenceChanged)
+        self.targetClassSelector.selectionChanged.connect(self._onTargetClassSelectionChanged)
         self.semanticFilterCard.checkedChanged.connect(self._onSemanticFilterChanged)
         self.detectModeCombo.currentIndexChanged.connect(self._onDetectModeChanged)
-        self.singleTargetCard.checkedChanged.connect(self._onSingleTargetChanged)
 
 
         self.secondInferSegment.currentItemChanged.connect(self._onSecondInferChanged)
@@ -511,9 +517,16 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             confidence_pct = int(round(self._config.min_confidence * 100))
             self.confidenceCard.setValue(confidence_pct)
             self.semanticFilterCard.setChecked(bool(getattr(self._config, 'detect_semantic_filter_enabled', False)))
+            # Class names are model-specific (config._detect_class_names, runtime-only, filled on model
+            # load / hot-swap), so the header card and the list only show for a model with >= 2 classes.
+            has_classes = self.targetClassSelector.refresh(
+                getattr(self._config, '_detect_class_names', None),
+                getattr(self._config, 'aim_target_class_ids', []))
+            self.targetClassCard.setVisible(has_classes)
+            # The list's height changes without the group noticing (see TargetClassSelector.refresh()).
+            self.generalGroup.adjustSize()
 
             self._syncDetectModeCombo()
-            self.singleTargetCard.setChecked(getattr(self._config, 'single_target_mode', False))
 
 
             mode = getattr(self._config, 'second_inference_mode', 'off')
@@ -575,7 +588,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.fovMinSizeCard.setVisible(reuse)
         self.fovMinSizeDurationCard.setVisible(reuse)
         self.fovRecoveryCard.setVisible(reuse)
-        self.advFovGroup.setVisible(reuse)
+        self.advFovGroup.setVisible(shrink)       # Lock Retention only exists for the shrinking modes
         self.fovDynSafeCard.setVisible(mode == _fov_mode.DYNAMIC)
 
     def _onAfovComboChanged(self, field, values, index):
@@ -612,10 +625,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         ret_on = bool(getattr(self._config, 'fov_retention_enabled', False)) if self._config else False
         self.fovRetentionCard.setVisible(sticky and fov_on_)
         self.fovRetentionPctCard.setVisible(sticky and fov_on_ and ret_on)
-        # Recovery (also used by Anchor's Distance Adaptive) keeps the group when none of the lock cards apply
-        anchor_dist = bool(self._config) and _fov_mode.mode_from_config(self._config) == _fov_mode.ANCHOR \
-            and str(getattr(self._config, 'afov_radius_mode', 'distance')) == 'distance'
-        self.advFovGroup.setVisible(fov_on_ or anchor_dist)
+        self.advFovGroup.setVisible(fov_on_)
         self.stickyHintCard.setVisible(fov_on_ and not sticky)
 
     @staticmethod
@@ -714,9 +724,9 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             apply_mode(self._config, _DETECT_MODES[index])
             self._syncDetectModeCombo()
 
-    def _onSingleTargetChanged(self, checked):
+    def _onTargetClassSelectionChanged(self, ids):
         if self._config:
-            self._config.single_target_mode = checked
+            self._config.aim_target_class_ids = list(ids)
 
     def _onSecondInferChanged(self, key: str):
         if self._config:
@@ -753,7 +763,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             card = getattr(self, attr)
             card.titleLabel.setText(t(key, title))
             card.contentLabel.setText(t(key + "_desc", desc))
-        self.advFovGroup.titleLabel.setText(t("advanced_fov", "Advanced FOV"))
+        self.advFovGroup.titleLabel.setText(t("advanced_fov", "Lock Retention"))
         self.fovModeCard.titleLabel.setText(t("fov_mode", "FOV Mode"))
         self.fovModeCard.contentLabel.setText(self._fovModeDesc())
         self.fovRetentionCard.titleLabel.setText(t("fov_retention", "Keep Lock Outside Shrunk FOV"))
@@ -785,6 +795,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.detectIntervalCard.contentLabel.setText(t("detect_interval_desc", "Time between detection passes. Lower = quicker reaction but more GPU and CPU load"))
         self.confidenceCard.titleLabel.setText(t("min_confidence"))
         self.confidenceCard.contentLabel.setText(t("min_confidence_desc", "Lowest detection confidence accepted as a new target"))
+        self.targetClassCard.titleLabel.setText(t("aim_target_class_ids", "Target Classes"))
+        self.targetClassCard.contentLabel.setText(t("aim_target_class_ids_desc", _TARGET_CLASS_DESC))
         self.semanticFilterCard.titleLabel.setText(t("semantic_filter_enabled", "False-Positive Filter"))
         self.semanticFilterCard.contentLabel.setText(t("semantic_filter_desc", "Discard trees, vehicles, and HUD elements by class name and geometry"))
         self.detectModeCard.titleLabel.setText(t("detect_mode", "When Not Aiming"))
@@ -792,8 +804,6 @@ anchorInflAdaptiveCard anchorInflDynamicCard
                                                _DETECT_MODE_LABELS)):
             self.detectModeCombo.setItemText(i, t(key, default))
         self._syncDetectModeCombo()
-        self.singleTargetCard.titleLabel.setText(t("single_target_mode"))
-        self.singleTargetCard.contentLabel.setText(t("single_target_mode_desc", _SINGLE_TARGET_DESC))
         self.secondInferCard.titleLabel.setText(t("weapon_detection_method", "Weapon Detection Method"))
         self.secondInferCard.contentLabel.setText(t("weapon_detection_method_desc", "OCR reads the weapon name text (PaddleOCR). HUD Detector recognises weapon and attachment icons with an ONNX model."))
         self.secondInferSegment.setItemText("off", t("weapon_detect_off", "Off"))

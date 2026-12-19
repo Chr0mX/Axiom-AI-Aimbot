@@ -306,7 +306,7 @@
   "pid_unsafe_mode": "Unsafe Mode",
   "pid_unsafe_mode_desc": "Let the P (reaction speed) sliders be dragged past the proven-stable 0.50 cap, up to 1.00. Higher values can cause oscillation/overshoot — tune carefully.",
   "fov_shrinking": "FOV Mode",
-  "advanced_fov": "Advanced FOV",
+  "advanced_fov": "Lock Retention",
   "target_acq_tracking": "Target Acquisition & Tracking",
   "fov_mode_fixed": "Fixed",
   "fov_mode_adaptive": "Adaptive",
@@ -859,5 +859,8 @@
   "prediction_velocity_deadzone_desc": "Target speeds at or below this give no lead; faster ones are reduced by it. Filters out detection jitter on a standing target",
   "aim_ema_smoothing_amount_desc": "How much of each new step is used. 100% = no smoothing; lower = smoother but slower to react",
   "aim_x_offset_frac_desc": "Shift the aim point sideways, as a % of the box width",
-  "aim_y_offset_frac_desc": "Shift the aim point up or down, as a % of the box height (positive = down)"
+  "aim_y_offset_frac_desc": "Shift the aim point up or down, as a % of the box height (positive = down)",
+  "head_width_ratio_desc": "Width of the head zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the head",
+  "head_height_ratio_desc": "Height of the head zone, as % of the box height. Sets the Head aim point and the auto-fire head zone. Body Height = 100% - Head Height",
+  "body_width_ratio_desc": "Width of the body zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the body"
 }

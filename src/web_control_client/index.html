@@ -654,6 +654,16 @@
                 <span class="field-slider-value">s</span>
               </div>
             </div>
+            <div class="field-card" id="inf-fov-recovery-card">
+              <div class="field-info">
+                <div class="field-title">FOV Recovery Time</div>
+                <div class="field-desc">How long the FOV takes to grow from its minimum back to full size (0 = instant).</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-advanced="1" data-type="number" min="0" max="3000" step="10">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
             <div class="field-card" id="inf-fov-dynsafe-card">
               <div class="field-info">
                 <div class="field-title">Dynamic Safeguards</div>
@@ -664,16 +674,6 @@
                   <input type="checkbox" id="inf-fov_dynamic_safeguards" data-key="fov_dynamic_safeguards" data-type="bool">
                   <span class="slider"></span>
                 </label>
-              </div>
-            </div>
-            <div class="field-card" id="inf-fov-recovery-card">
-              <div class="field-info">
-                <div class="field-title">FOV Recovery Time</div>
-                <div class="field-desc">How long the FOV takes to grow from its minimum back to full size (0 = instant).</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="inf-fov_recovery_duration_ms" data-key="fov_recovery_duration_ms" data-advanced="1" data-type="number" min="0" max="3000" step="10">
-                <span class="field-slider-value">ms</span>
               </div>
             </div>
             <div class="field-card" id="inf-fov-retention-card">
@@ -1014,18 +1014,6 @@
               <div class="field-control">
                 <label class="switch">
                   <input type="checkbox" id="inf-detect_semantic_filter_enabled" data-key="detect_semantic_filter_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Single Target Mode</div>
-                <div class="field-desc">Auto-fire and the capture preview only use the target the aim picked. Aiming and the overlay are not affected.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="inf-single_target_mode" data-key="single_target_mode" data-type="bool">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -2052,6 +2040,18 @@
               </div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="trig-auto_fire_spray" data-key="auto_fire_spray" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Single Target Mode</div>
+                <div class="field-desc">Auto-fire and the capture preview only use the target the aim picked. Aiming and the overlay are not affected.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="trig-single_target_mode" data-key="single_target_mode" data-type="bool">
+                  <span class="slider"></span>
+                </label>
               </div>
             </div>
           </div>
