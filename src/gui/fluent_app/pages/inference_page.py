@@ -22,6 +22,9 @@ _DETECT_MODE_LABELS = ("Full speed", "Reduced speed", "Stop detecting")
 _DETECT_MODE_DESC = ("What detection does while the aim key is not held. Full speed: keep detecting. "
                      "Reduced speed: detect only every 50 ms to save resources. "
                      "Stop detecting: nothing runs until you aim.")
+# Single Target Mode only narrows what auto-fire and the capture preview see; aiming is unchanged.
+_SINGLE_TARGET_DESC = ("Auto-fire and the capture preview only use the target the aim picked. "
+                       "Aiming and the overlay are not affected.")
 _DETECT_MODE_IGNORED = "(Reduced speed is ignored while Always Aim or Always Auto-Fire is on.)"
 
 
@@ -350,7 +353,7 @@ class InferencePage(BasePage):
         self.singleTargetCard = SwitchSettingCard(
             FluentIcon.PEOPLE,
             t("single_target_mode"),
-            "",
+            t("single_target_mode_desc", _SINGLE_TARGET_DESC),
             parent=self.generalGroup
         )
 
@@ -785,6 +788,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             self.detectModeCombo.setItemText(i, t(key, default))
         self._syncDetectModeCombo()
         self.singleTargetCard.titleLabel.setText(t("single_target_mode"))
+        self.singleTargetCard.contentLabel.setText(t("single_target_mode_desc", _SINGLE_TARGET_DESC))
         self.secondInferCard.titleLabel.setText(t("weapon_detection_method", "Weapon Detection Method"))
         self.secondInferCard.contentLabel.setText(t("weapon_detection_method_desc", "Off / OCR (PaddleOCR) / ONNX (HUD weapon detector)"))
         self.secondInferSegment.setItemText("off", t("weapon_detect_off", "Off"))

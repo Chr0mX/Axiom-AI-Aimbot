@@ -663,7 +663,7 @@ class Config:
         self.aim_part: str = "head"
         
         # Single target mode
-        self.single_target_mode: bool = True  # 啟用單一目標模式（只瞄準置信度最高的目標）
+        self.single_target_mode: bool = True  # auto-fire/preview see only the target aim picked (aiming itself is unchanged)
         
         # Disclaimer agreement status
         self.disclaimer_agreed: bool = False 
