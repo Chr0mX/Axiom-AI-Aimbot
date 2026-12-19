@@ -583,7 +583,7 @@ class CapturePage(BasePage):
             "HUD UDP Stream",
             "Read the HUD strip from its own UDP stream/port instead of the "
             "main capture frame above — needed when the main UDP stream is "
-            "itself a center crop that excludes the HUD",
+            "itself a centre crop that excludes the HUD",
             parent=self.udpGroup,
         )
 
@@ -687,12 +687,12 @@ class CapturePage(BasePage):
         self.ocrResultCard.hBoxLayout.addWidget(self.ocrResultLabel, 1, Qt.AlignmentFlag.AlignRight)
         self.ocrResultCard.hBoxLayout.addSpacing(16)
 
-        # Smart Detected: only the held weapon + optic from the OCR1 weapon state (v1_ocr only).
+        # Held Weapon: only the held weapon + optic from the OCR1 weapon state (v1_ocr only).
         self.smartDetectedLabel = BodyLabel("\u2014")
         self.smartDetectedLabel.setWordWrap(False)
         self.smartDetectedCard = SettingCard(
             FluentIcon.ACCEPT,
-            t("smart_detected_title", "Smart Detected"),
+            t("smart_detected_title", "Held Weapon"),
             t("smart_detected_desc", "Held weapon and optic, matched against your weapon profiles"),
             self.ocrGroup
         )
@@ -1690,7 +1690,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.hudUdpEnabledCard.contentLabel.setText(
             "Read the HUD strip from its own UDP stream/port instead of the "
             "main capture frame above — needed when the main UDP stream is "
-            "itself a center crop that excludes the HUD"
+            "itself a centre crop that excludes the HUD"
         )
         self.hudUdpPortCard.titleLabel.setText("HUD UDP Port")
         self.ocrUdpEnabledCard.titleLabel.setText("OCR UDP Stream")
@@ -1713,6 +1713,6 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.ocrScanCard.contentLabel.setText("Run OCR on the fixed region once and update the ROI preview")
         self.ocrScanBtn.setText("Scan ROI")
         self.ocrResultCard.titleLabel.setText(t("ocr_result_title", "Detected"))
-        self.smartDetectedCard.titleLabel.setText(t("smart_detected_title", "Smart Detected"))
+        self.smartDetectedCard.titleLabel.setText(t("smart_detected_title", "Held Weapon"))
         self.smartDetectedCard.contentLabel.setText(
             t("smart_detected_desc", "Held weapon and optic, matched against your weapon profiles"))

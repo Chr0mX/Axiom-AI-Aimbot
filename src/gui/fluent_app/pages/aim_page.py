@@ -41,12 +41,16 @@ _TUNING_TEXT = (
      "prediction_capture_timestamps_desc", "Time each sample by when its frame was captured, not when it was processed"),
     ("lsqFitCard", "prediction_lsq_fit", "Least-Squares Velocity",
      "prediction_lsq_fit_desc", "Fit the speed through every point in the history, not just the oldest and newest"),
-    ("velocityDeadzoneCard", "prediction_velocity_deadzone", "Velocity Deadzone", None, ""),
+    ("velocityDeadzoneCard", "prediction_velocity_deadzone", "Velocity Deadzone",
+     "prediction_velocity_deadzone_desc", "Target speeds at or below this give no lead; faster ones are reduced by it. Filters out detection jitter on a standing target"),
     ("emaSmoothingCard", "aim_ema_smoothing_enabled", "Aim Step Smoothing", "aim_ema_smoothing_desc",
-     "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference page)"),
-    ("emaAmountCard", "aim_ema_smoothing", "Step Smoothing Amount", None, ""),
-    ("aimXOffsetCard", "aim_x_offset_frac", "Aim X Offset", None, ""),
-    ("aimYOffsetCard", "aim_y_offset_frac", "Aim Y Offset", None, ""),
+     "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator)"),
+    ("emaAmountCard", "aim_ema_smoothing", "Step Smoothing Response",
+     "aim_ema_smoothing_amount_desc", "How much of each new step is used. 100% = no smoothing; lower = smoother but slower to react"),
+    ("aimXOffsetCard", "aim_x_offset_frac", "Aim X Offset",
+     "aim_x_offset_frac_desc", "Shift the aim point sideways, as a % of the box width"),
+    ("aimYOffsetCard", "aim_y_offset_frac", "Aim Y Offset",
+     "aim_y_offset_frac_desc", "Shift the aim point up or down, as a % of the box height (positive = down)"),
 )
 
 # Recoil pattern cards (core/recoil_pattern.py): attr -> (i18n key, English title, English description).
@@ -84,7 +88,7 @@ _PROXIMITY_TEXT = {
 
 _LOCK_CARDS = (
     ("lostTimeoutCard", "lost_target_timeout", "Lost Target Timeout",
-     "Longest time without a valid detection before the lock is released and the target forgotten. Aim is held only for Lock Persistence (which is capped by this); the target stays reacquirable until this elapses. Anchor FOV's FOV Lost Delay (Inference page) is separate and only delays the FOV.",
+     "Longest time without a valid detection before the lock is released and the target forgotten. Aim is held only for Lock Persistence (which is capped by this); the target stays reacquirable until this elapses.",
      "HISTORY", 0, 10000, "ms", "lost_target_timeout_ms", 1, 1500),
     ("minLockCard", "min_lock_duration", "Minimum Target Lock Duration",
      "A lock can't be swapped for another target sooner than this after it was acquired. Never delays releasing a target that is really gone.",
@@ -96,7 +100,7 @@ _LOCK_CARDS = (
      "A target reappearing within this distance of where the lost one was last seen (extrapolated by its velocity) is treated as the same target.",
      "ZOOM_IN", 0, 1000, "px", "reacquire_radius_px", 1, 150),
     ("trackConfCard", "tracking_confidence", "Tracking Confidence",
-     "Minimum confidence to KEEP an existing lock. A new target still needs Min Confidence (Inference page, General Parameters), so a lock survives brief confidence dips. 0 = same as Min Confidence.",
+     "Minimum confidence to KEEP an existing lock. A new target still needs Min Confidence (Inference page, Detection Settings), so a lock survives brief confidence dips. 0 = same as Min Confidence.",
      "CERTIFICATE", 0, 100, "%", "tracking_confidence", 100, 0.0),
 )
 
@@ -112,7 +116,7 @@ _ANCHOR_EST_TEXT = (
     ("anchorStrengthCard", "anchor_strength", "Estimator Strength",
      "Scales the whole predicted movement (100% = full)"),
     ("anchorSmoothingCard", "anchor_velocity_smoothing", "Estimator Smoothing",
-     "Higher = steadier but slower to react (Smoothed / Adaptive modes). Separate from Aim Step Smoothing and the FOV Anchor Smoothing."),
+     "Higher = steadier but slower to react (Smoothed / Adaptive modes). Separate from Aim Step Smoothing."),
     ("anchorAccelCard", "anchor_accel_comp", "Acceleration Compensation",
      "How much of the estimated acceleration is applied. 0 = velocity only"),
     ("anchorConfCard", "anchor_confidence_threshold", "Confidence Threshold",
@@ -1001,7 +1005,7 @@ class AimPage(BasePage):
             300, 8000,
             format_func=lambda v: f"{v} px/s",
             label_width=70,
-            description=t("prediction_max_vel_desc", "Speeds above this (times the Scope Zoom) only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead"),
+            description=t("prediction_max_vel_desc", "Speeds above this only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead"),
             parent=self.trackingGroup
         )
 
@@ -1076,7 +1080,7 @@ class AimPage(BasePage):
 
         self.customYCard = SliderLabelCard(
             FluentIcon.MOVE,
-            t("aim_custom_y_pct", "Custom Aim Y Position (%)"),
+            t("aim_custom_y_pct", "Custom Aim Y Position"),
             0, 100,
             format_func=lambda v: f"{v}%",
             description=t("aim_custom_y_desc", "0% = top of box, 100% = bottom. ~20% = head, ~60% = body."),
@@ -1157,7 +1161,7 @@ class AimPage(BasePage):
         self.postureAwareCard = SwitchSettingCard(
             FluentIcon.PEOPLE,
             t("aim_posture_aware_enabled", "Posture-Aware Targeting"),
-            t("aim_posture_aware_desc", "Fall back to center-mass when box is wider than tall (crouch / slide / prone)."),
+            t("aim_posture_aware_desc", "Fall back to centre-mass when box is wider than tall (crouch / slide / prone)."),
             parent=self.targetAreaGroup
         )
 
@@ -1435,25 +1439,33 @@ class AimPage(BasePage):
         )
         self.velocityDeadzoneCard = SliderLabelCard(
             FluentIcon.REMOVE_FROM, t("prediction_velocity_deadzone", "Velocity Deadzone"),
-            0, 300, format_func=lambda v: "Off" if v == 0 else f"{v} px/s", parent=self.mathGroup,
+            0, 300, format_func=lambda v: "Off" if v == 0 else f"{v} px/s",
+            description=t("prediction_velocity_deadzone_desc", "Target speeds at or below this give no lead; faster ones are reduced by it. Filters out detection jitter on a standing target"),
+            parent=self.mathGroup,
         )
         self.emaSmoothingCard = SwitchSettingCard(
             FluentIcon.SYNC,
             t("aim_ema_smoothing_enabled", "Aim Step Smoothing"),
-            t("aim_ema_smoothing_desc", "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference page)"),
+            t("aim_ema_smoothing_desc", "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator)"),
             parent=self.mathGroup,
         )
         self.emaAmountCard = SliderLabelCard(
-            FluentIcon.SYNC, t("aim_ema_smoothing", "Step Smoothing Amount"),
-            1, 100, format_func=lambda v: f"{v}%", parent=self.mathGroup,
+            FluentIcon.SYNC, t("aim_ema_smoothing", "Step Smoothing Response"),
+            1, 100, format_func=lambda v: f"{v}%",
+            description=t("aim_ema_smoothing_amount_desc", "How much of each new step is used. 100% = no smoothing; lower = smoother but slower to react"),
+            parent=self.mathGroup,
         )
         self.aimXOffsetCard = SliderLabelCard(
             FluentIcon.MOVE, t("aim_x_offset_frac", "Aim X Offset"),
-            -100, 100, format_func=lambda v: f"{v}%", parent=self.mathGroup,
+            -100, 100, format_func=lambda v: f"{v}%",
+            description=t("aim_x_offset_frac_desc", "Shift the aim point sideways, as a % of the box width"),
+            parent=self.mathGroup,
         )
         self.aimYOffsetCard = SliderLabelCard(
             FluentIcon.MOVE, t("aim_y_offset_frac", "Aim Y Offset"),
-            -100, 100, format_func=lambda v: f"{v}%", parent=self.mathGroup,
+            -100, 100, format_func=lambda v: f"{v}%",
+            description=t("aim_y_offset_frac_desc", "Shift the aim point up or down, as a % of the box height (positive = down)"),
+            parent=self.mathGroup,
         )
         for card in (
             self.predictionAdaptiveLeadCard,
@@ -2771,7 +2783,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.predictionEnableCard.contentLabel.setText(t("prediction_desc", "Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon."))
         self.predictionHorizonCard.titleLabel.setText(t("prediction_horizon", "Aim Lead Horizon"))
         self.predictionMaxVelCard.titleLabel.setText(t("prediction_max_velocity", "Max Velocity Cap"))
-        self.predictionMaxVelCard.contentLabel.setText(t("prediction_max_vel_desc", "Speeds above this (times the Scope Zoom) only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead"))
+        self.predictionMaxVelCard.contentLabel.setText(t("prediction_max_vel_desc", "Speeds above this only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead"))
         self.predictionHistoryCard.titleLabel.setText(t("prediction_history", "Aim Lead History"))
         self.predictionHistoryCard.contentLabel.setText(t("prediction_history_desc", "How many recent detections the Aim Lead velocity estimate uses."))
         self.stickyLockCard.titleLabel.setText(t("sticky_lock_enabled", "Sticky Target Lock"))
@@ -2790,7 +2802,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         parts = ["head", "body", "custom"]
         idx = self.aimPartCombo.currentIndex()
         self._updateTargetAreaVisibility(parts[idx] if 0 <= idx < len(parts) else "head")
-        self.customYCard.titleLabel.setText(t("aim_custom_y_pct", "Custom Aim Y Position (%)"))
+        self.customYCard.titleLabel.setText(t("aim_custom_y_pct", "Custom Aim Y Position"))
         self.viewSegment.setItemText('aim', t("aim_view_aim", "Aim"))
         self.viewSegment.setItemText('experimental', t("aim_view_experimental", "Experimental"))
         self.experimentalGroup.titleLabel.setText(t("aim_experimental_group", "Experimental"))
@@ -2820,7 +2832,7 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
         self.adaptiveRatioRefHCard.titleLabel.setText(t("aim_adaptive_ratio_ref_h", "Reference Box Height"))
         self.adaptiveRatioRefHCard.contentLabel.setText(t("aim_adaptive_ratio_ref_h_desc", "Box height (px) where head ratio is nominal. Match to your typical close-range target."))
         self.postureAwareCard.titleLabel.setText(t("aim_posture_aware_enabled", "Posture-Aware Targeting"))
-        self.postureAwareCard.contentLabel.setText(t("aim_posture_aware_desc", "Fall back to center-mass when box is wider than tall (crouch / slide / prone)."))
+        self.postureAwareCard.contentLabel.setText(t("aim_posture_aware_desc", "Fall back to centre-mass when box is wider than tall (crouch / slide / prone)."))
         self.crouchAspectCard.titleLabel.setText(t("aim_crouch_aspect_threshold", "Crouch Aspect Threshold"))
         self.crouchAspectCard.contentLabel.setText(t("aim_crouch_aspect_desc", "box_w / box_h above which player is treated as crouching. Default 1.2×."))
         self.targetClassCard.titleLabel.setText(t("aim_target_class_ids", "Target Classes"))

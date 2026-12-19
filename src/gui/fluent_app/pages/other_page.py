@@ -22,7 +22,7 @@ from version import __version__
 
 _RECOIL_IMPORT_DESC = ("Imports per-weapon recoil patterns (auto and burst weapons) from a trajectory JSON file into "
                        "user/weapon_profiles.json. Then set Recoil Scale on the Aim page.")
-_ATTACH_DESC = ("Names the attachments in the weapon HUD boxes (V1 OCR) from your own icon pack. "
+_ATTACH_DESC = ("Names the attachments in the weapon HUD boxes (OCR) from your own icon pack. "
                 "Built once on this PC from the pack's .zip; nothing is uploaded.")
 
 

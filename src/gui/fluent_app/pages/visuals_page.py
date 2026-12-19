@@ -102,7 +102,7 @@ class VisualsPage(BasePage):
         self.detectRangeThicknessCard = _lineCard("detect_range_line_thickness", "Detection Range Line Thickness",
                                                   "detect_range_line_thickness_hint", "Width of the detection range outline.")
         self.tracerThicknessCard = _lineCard("tracer_line_thickness", "Tracer Line Thickness",
-                                             "tracer_line_thickness_hint", "Width of the line from screen center to each target.")
+                                             "tracer_line_thickness_hint", "Width of the line from screen centre to each target.")
         self.aimMarkerThicknessCard = _lineCard("aim_marker_line_thickness", "Predicted Aim Point Thickness",
                                                 "aim_marker_line_thickness_hint", "Width of the predicted aim point circle.")
 
@@ -152,15 +152,15 @@ class VisualsPage(BasePage):
         self.showTracerLineCard = SwitchSettingCard(
             FluentIcon.SHARE,
             t("show_tracer_line", "Tracer Line"),
-            t("show_tracer_line_hint", "Draw a line from screen center to each detected target"),
+            t("show_tracer_line_hint", "Draw a line from screen centre to each detected target"),
             parent=self.displayGroup
         )
 
-        # Tracer origin: bottom-center of the screen instead of the crosshair
+        # Tracer origin: bottom-centre of the screen instead of the crosshair
         self.tracerFromBottomCard = SwitchSettingCard(
             FluentIcon.DOWN,
-            t("tracer_from_bottom", "Tracer From Bottom Center"),
-            t("tracer_from_bottom_hint", "Start each tracer line at the bottom-center of the screen instead of the crosshair"),
+            t("tracer_from_bottom", "Tracer From Bottom Centre"),
+            t("tracer_from_bottom_hint", "Start each tracer line at the bottom-centre of the screen instead of the crosshair"),
             parent=self.displayGroup
         )
 
@@ -196,18 +196,18 @@ class VisualsPage(BasePage):
             FluentIcon.GAME,
             t("show_stick_gauge", "Stick Gauge"),
             t("show_stick_gauge_hint",
-              "Draw a circle showing the virtual stick position and dead zones (only with the vigem_network mouse method)"),
+              "Draw a circle showing the virtual stick position and dead zones (only with the ViGEm Network move method)"),
             parent=self.displayGroup
         )
 
-        # Confidence Box Color Theme
+        # Confidence Box Colour Theme
         self.boxThemeCombo = ComboBox()
         self.boxThemeCombo.addItems(["Default", "Cyan", "Red", "Yellow", "White", "Purple"])
         self.boxThemeCombo.setMinimumWidth(110)
         self.boxThemeCard = SettingCard(
             FluentIcon.PALETTE,
-            t("box_color_theme", "Box Color Theme"),
-            t("box_color_theme_hint", "Color preset for detection boxes"),
+            t("box_color_theme", "Box Colour Theme"),
+            t("box_color_theme_hint", "Colour preset for detection boxes"),
             self.displayGroup
         )
         self.boxThemeCard.hBoxLayout.addWidget(self.boxThemeCombo, 0, Qt.AlignmentFlag.AlignRight)
@@ -1121,13 +1121,13 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
         self.showStatusCard.titleLabel.setText(t("show_status_panel"))
         self.showDetectRangeCard.titleLabel.setText(t("show_detect_range"))
         self.showTracerLineCard.titleLabel.setText(t("show_tracer_line", "Tracer Line"))
-        self.showTracerLineCard.contentLabel.setText(t("show_tracer_line_hint", "Draw a line from screen center to each detected target"))
-        self.tracerFromBottomCard.titleLabel.setText(t("tracer_from_bottom", "Tracer From Bottom Center"))
-        self.tracerFromBottomCard.contentLabel.setText(t("tracer_from_bottom_hint", "Start each tracer line at the bottom-center of the screen instead of the crosshair"))
+        self.showTracerLineCard.contentLabel.setText(t("show_tracer_line_hint", "Draw a line from screen centre to each detected target"))
+        self.tracerFromBottomCard.titleLabel.setText(t("tracer_from_bottom", "Tracer From Bottom Centre"))
+        self.tracerFromBottomCard.contentLabel.setText(t("tracer_from_bottom_hint", "Start each tracer line at the bottom-centre of the screen instead of the crosshair"))
         for _card, _key, _title, _hkey, _hint in (
             (self.fovThicknessCard, "fov_line_thickness", "FOV Line Thickness", "fov_line_thickness_hint", "Width of the FOV box or ellipse."),
             (self.detectRangeThicknessCard, "detect_range_line_thickness", "Detection Range Line Thickness", "detect_range_line_thickness_hint", "Width of the detection range outline."),
-            (self.tracerThicknessCard, "tracer_line_thickness", "Tracer Line Thickness", "tracer_line_thickness_hint", "Width of the line from screen center to each target."),
+            (self.tracerThicknessCard, "tracer_line_thickness", "Tracer Line Thickness", "tracer_line_thickness_hint", "Width of the line from screen centre to each target."),
             (self.aimMarkerThicknessCard, "aim_marker_line_thickness", "Predicted Aim Point Thickness", "aim_marker_line_thickness_hint", "Width of the predicted aim point circle."),
         ):
             _card.titleLabel.setText(t(_key, _title))
@@ -1143,9 +1143,9 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
             "Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point."))
         self.showStickGaugeCard.titleLabel.setText(t("show_stick_gauge", "Stick Gauge"))
         self.showStickGaugeCard.contentLabel.setText(t("show_stick_gauge_hint",
-            "Draw a circle showing the virtual stick position and dead zones (only with the vigem_network mouse method)"))
-        self.boxThemeCard.titleLabel.setText(t("box_color_theme", "Box Color Theme"))
-        self.boxThemeCard.contentLabel.setText(t("box_color_theme_hint", "Color preset for detection boxes"))
+            "Draw a circle showing the virtual stick position and dead zones (only with the ViGEm Network move method)"))
+        self.boxThemeCard.titleLabel.setText(t("box_color_theme", "Box Colour Theme"))
+        self.boxThemeCard.contentLabel.setText(t("box_color_theme_hint", "Colour preset for detection boxes"))
         self.chromaSpeedCard.titleLabel.setText(t("chroma_box_speed", "Chroma Speed"))
         self.chromaSpeedCard.contentLabel.setText(t("chroma_box_speed_hint", "Rainbow cycle speed for boxes inside FOV. 0 = off."))
         self.statusPanelElementsCard.titleLabel.setText(t("status_panel_elements", "Status Panel Elements"))

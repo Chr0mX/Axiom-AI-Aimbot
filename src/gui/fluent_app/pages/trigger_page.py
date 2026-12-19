@@ -45,7 +45,7 @@ class TriggerPage(BasePage):
         self.fireTargetCard = SettingCard(
             FluentIcon.PEOPLE,
             t("auto_fire_target"),
-            "",
+            t("auto_fire_target_desc", "Which part of a target the crosshair must be on before it fires"),
             self.fireGroup
         )
         self.fireTargetCard.hBoxLayout.addWidget(self.fireTargetCombo, 0, Qt.AlignmentFlag.AlignRight)
@@ -55,7 +55,7 @@ class TriggerPage(BasePage):
         self.alwaysAutoFireCard = SwitchSettingCard(
             FluentIcon.RINGER,
             t("always_auto_fire"),
-            "",
+            t("always_auto_fire_desc", "Fire whenever the crosshair is on a target, without holding a key"),
             parent=self.fireGroup
         )
 
@@ -66,7 +66,7 @@ class TriggerPage(BasePage):
         self.mouseClickCard = SettingCard(
             FluentIcon.FINGERPRINT,
             t("mouse_click_method"),
-            "",
+            t("mouse_click_method_desc", "How the auto-fire click is sent. Setting the Move Method to MAKCU or ViGEm Network switches it to match"),
             self.fireGroup
         )
         self.mouseClickCard.hBoxLayout.addWidget(self.mouseClickCombo, 0, Qt.AlignmentFlag.AlignRight)
@@ -80,7 +80,7 @@ class TriggerPage(BasePage):
             decimals=2,
             step=0.01,
             suffix="s",
-            description="",
+            description=t("scope_delay_desc", "Wait this long after the fire key is pressed before the first shot"),
             parent=self.fireGroup
         )
 
@@ -92,7 +92,7 @@ class TriggerPage(BasePage):
             decimals=2,
             step=0.01,
             suffix="s",
-            description="",
+            description=t("fire_interval_desc", "Shortest time between two shots"),
             parent=self.fireGroup
         )
 
@@ -195,10 +195,15 @@ class TriggerPage(BasePage):
 
         # 自動射擊設定
         self.fireTargetCard.titleLabel.setText(t("auto_fire_target"))
+        self.fireTargetCard.contentLabel.setText(t("auto_fire_target_desc", "Which part of a target the crosshair must be on before it fires"))
         self.alwaysAutoFireCard.titleLabel.setText(t("always_auto_fire"))
+        self.alwaysAutoFireCard.contentLabel.setText(t("always_auto_fire_desc", "Fire whenever the crosshair is on a target, without holding a key"))
         self.mouseClickCard.titleLabel.setText(t("mouse_click_method"))
+        self.mouseClickCard.contentLabel.setText(t("mouse_click_method_desc", "How the auto-fire click is sent. Setting the Move Method to MAKCU or ViGEm Network switches it to match"))
         self.scopeDelayCard.titleLabel.setText(t("scope_delay"))
+        self.scopeDelayCard.contentLabel.setText(t("scope_delay_desc", "Wait this long after the fire key is pressed before the first shot"))
         self.fireIntervalCard.titleLabel.setText(t("fire_interval"))
+        self.fireIntervalCard.contentLabel.setText(t("fire_interval_desc", "Shortest time between two shots"))
         self.sprayCard.titleLabel.setText(t("auto_fire_spray", "Spray"))
         self.sprayCard.contentLabel.setText(t("auto_fire_spray_desc", "Hold fire while the crosshair is on target, and release when it leaves"))
 

@@ -553,7 +553,7 @@ class KeysPage(BasePage):
 
         self.makcuComPortCard = SettingCard(
             FluentIcon.CONNECT,
-            t("makcu_com_port", "COM Port:"),
+            t("makcu_com_port", "COM Port"),
             "",
             self.makcuConnGroup
         )
@@ -620,8 +620,8 @@ class KeysPage(BasePage):
             self.makcuInferenceCombo.addItem(label)
         self.makcuInferenceCard = SettingCard(
             FluentIcon.FINGERPRINT,
-            t("makcu_key_inference", "Inference"),
-            t("makcu_key_inference_desc", "Hold this mouse button to activate inference"),
+            t("makcu_key_inference", "Detection Button"),
+            t("makcu_key_inference_desc", "Hold this mouse button to run detection"),
             self.makcuKeysGroup
         )
         self.makcuInferenceCard.hBoxLayout.addWidget(self.makcuInferenceCombo, 0, Qt.AlignmentFlag.AlignRight)
@@ -1049,7 +1049,7 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
             always_aim = bool(getattr(self._config, 'always_aim', False))
             if not keep_detecting:
                 aim0 = self._config.AimKeys[0] if len(self._config.AimKeys) >= 1 else 0
-                alt_groups.append([(t("makcu_key_inference", "Inference"), aim0 or None)])
+                alt_groups.append([(t("makcu_key_inference", "Detection Button"), aim0 or None)])
             if not always_aim:
                 trigger_to_vk = {"lmb": 0x01, "rmb": 0x02, "mmb": 0x04, "off": None}
                 trigger = getattr(self._config, 'makcu_aim_button', 'lmb').lower()
@@ -1523,7 +1523,7 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         self.makcuKeysGroup.titleLabel.setText(t("makcu_keys_group", "MAKCU Keys"))
 
         # MAKCU Connection cards
-        self.makcuComPortCard.titleLabel.setText(t("makcu_com_port", "COM Port:"))
+        self.makcuComPortCard.titleLabel.setText(t("makcu_com_port", "COM Port"))
         self.makcuComRefreshBtn.setText(t("refresh", "Refresh"))
         self.makcuBaudCard.titleLabel.setText(t("arduino_baud_rate", "Baud Rate"))
         self.makcuConnectionCard.titleLabel.setText(t("connected", "Connected") + " / " + t("disconnected", "Disconnected"))
@@ -1545,8 +1545,8 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         self.fireKey2Card.titleLabel.setText(t("auto_fire_key_2"))
 
         # MAKCU Keys
-        self.makcuInferenceCard.titleLabel.setText(t("makcu_key_inference", "Inference"))
-        self.makcuInferenceCard.contentLabel.setText(t("makcu_key_inference_desc", "Hold this mouse button to activate inference"))
+        self.makcuInferenceCard.titleLabel.setText(t("makcu_key_inference", "Detection Button"))
+        self.makcuInferenceCard.contentLabel.setText(t("makcu_key_inference_desc", "Hold this mouse button to run detection"))
         self.makcuTriggerCard.titleLabel.setText(t("makcu_aim_trigger_key", "Aim Trigger Button"))
         self.makcuTriggerCard.contentLabel.setText(t("makcu_aim_trigger_key_desc", "Mouse button that activates aiming"))
         self.makcuAimModeCard.titleLabel.setText(t("makcu_aim_mode", "Aim Mode"))

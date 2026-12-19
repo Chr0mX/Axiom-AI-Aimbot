@@ -36,7 +36,7 @@ _AFOV_GROUPS = (
     ("afovMoveGroup", "afov_group_move", "FOV: Movement"),
     ("afovRadiusGroup", "afov_group_radius", "FOV: Radius"),
     ("fovRadiusGroup", "fov_group_radius", "FOV: Radius"),      # Adaptive / Dynamic (the Anchor one is above)
-    ("afovLostGroup", "afov_group_lost", "FOV: Lost"),
+    ("afovLostGroup", "afov_group_lost", "FOV: Lost Target"),
 )
 _AFOV_CARDS = (
     # attr, group, kind, config field, i18n key, title, description, extra
@@ -59,7 +59,7 @@ _AFOV_CARDS = (
     ("afovSmartTrackCard", "afovMoveGroup", "switch", "afov_smart_tracking", "afov_smart_tracking", "Smart Centre Tracking",
      "A steadier, lower-lag FOV centre: one adaptive follow stage (calmer on a still or unreliable target, quicker on a fast one) and a small bounded lead from the tracker's velocity that fades on stops, reversals, target switches and reacquisition. Never changes the FOV size. Off = the original centre movement.", None),
     ("afovRadiusModeCard", "afovRadiusGroup", "combo", "afov_radius_mode", "afov_radius_mode", "Radius Control",
-     "Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: always the FOV Width.",
+     "Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Time set the limits and speed). Fixed: always the FOV Width.",
      (("distance", "afov_radius_distance", "Distance Adaptive"), ("fixed", "afov_radius_fixed", "Fixed"))),
     ("afovShrinkStartCard", "afovRadiusGroup", "slider", "afov_shrink_start", "afov_shrink_start", "Shrink Start Distance",
      "Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.", (0, 200, "%", 100)),
@@ -67,7 +67,7 @@ _AFOV_CARDS = (
      "Target distance from the crosshair at which the FOV is back at its full configured size.", (5, 200, "%", 100)),
     # FOV: Radius for Adaptive and Dynamic (same distance curve as Anchor's, own settings)
     ("fovRadiusModeCard", "fovRadiusGroup", "combo", "fov_radius_mode", "fov_radius_mode", "Radius Control",
-     "Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Duration set the limits and speed). Fixed: the FOV Mode's own signals set the radius (Adaptive: position and tracking quality; Dynamic: speed and direction changes).",
+     "Distance Adaptive: the FOV is tight while the target is near the crosshair and widens as it moves away (Minimum Size, Shrink and Recovery Time set the limits and speed). Fixed: the FOV Mode's own signals set the radius (Adaptive: position and tracking quality; Dynamic: speed and direction changes).",
      (("distance", "fov_radius_distance", "Distance Adaptive"), ("fixed", "fov_radius_fixed", "Fixed"))),
     ("fovShrinkStartCard", "fovRadiusGroup", "slider", "fov_shrink_start", "fov_shrink_start", "Shrink Start Distance",
      "Target distance from the crosshair (as a share of the configured FOV) up to which the FOV stays at its minimum size.", (0, 200, "%", 100)),
@@ -139,7 +139,7 @@ class InferencePage(BasePage):
             FluentIcon.ZOOM,
             t("fov_size"),
             50, 500,
-            description="",
+            description=t("fov_size_desc", "Width of the area where targets are considered, in pixels"),
             parent=self.fovGroup
         )
 
@@ -151,14 +151,14 @@ class InferencePage(BasePage):
             FluentIcon.ZOOM,
             t("fov_height", "FOV Height"),
             50, 500,
-            description="",
+            description=t("fov_height_desc", "Height of that area. Equal to the width = a square (or a circle with Circular FOV Filter)"),
             parent=self.fovGroup
         )
 
         self.fovFollowCard = SwitchSettingCard(
             FluentIcon.MOVE,
             t("fov_follow_mouse"),
-            "",
+            t("fov_follow_mouse_desc", "Use the mouse cursor instead of the screen centre as the crosshair: the FOV, target distances and tracer lines are measured from it. Ignored for UVC / NDI / UDP capture"),
             parent=self.fovGroup
         )
 
@@ -174,7 +174,7 @@ class InferencePage(BasePage):
         # locked, so a random target near the edge of the normally-larger
         # FOV can't steal the lock mid-engagement. The two value cards are
         # only meaningful while this is on — see _updateFovReduceVisibility().
-        self.fovShrinkGroup = SettingCardGroup(t("fov_shrinking", "FOV Shrinking"), self.scrollWidget)
+        self.fovShrinkGroup = SettingCardGroup(t("fov_shrinking", "FOV Mode"), self.scrollWidget)
         self.advFovGroup = SettingCardGroup(t("advanced_fov", "Advanced FOV"), self.scrollWidget)
 
         self.fovModeCombo = ComboBox()
@@ -213,7 +213,7 @@ class InferencePage(BasePage):
 
         self.fovMinSizeDurationCard = SliderDoubleSpinCard(
             FluentIcon.HISTORY,
-            t("fov_min_size_duration", "FOV Min Size Duration"),
+            t("fov_min_size_duration", "FOV Shrink Time"),
             0.0, 10.0,
             decimals=1,
             step=0.1,
@@ -267,7 +267,7 @@ class InferencePage(BasePage):
         # --- Advanced FOV ---
         self.fovRecoveryCard = SliderSpinCard(
             FluentIcon.SPEED_HIGH,
-            t("fov_recovery_duration", "FOV Recovery Duration"),
+            t("fov_recovery_duration", "FOV Recovery Time"),
             0, 3000, suffix="ms",
             description=t("fov_recovery_duration_desc", "How long the FOV takes to grow from its minimum back to full size (also the speed limit for Adaptive/Dynamic expansion). Controls HOW FAST it recovers. 0 = instant."),
             parent=self.advFovGroup
@@ -316,7 +316,7 @@ class InferencePage(BasePage):
             t("detect_interval"),
             1, 100,
             suffix="ms",
-            description="",
+            description=t("detect_interval_desc", "Time between detection passes. Lower = quicker reaction but more GPU and CPU load"),
             parent=self.generalGroup
         )
 
@@ -325,13 +325,13 @@ class InferencePage(BasePage):
             t("min_confidence"),
             1, 100,
             suffix="%",
-            description="",
+            description=t("min_confidence_desc", "Lowest detection confidence accepted as a new target"),
             parent=self.generalGroup
         )
 
         self.semanticFilterCard = SwitchSettingCard(
             FluentIcon.FILTER,
-            t("semantic_filter_enabled", "Semantic FP Filter"),
+            t("semantic_filter_enabled", "False-Positive Filter"),
             t("semantic_filter_desc", "Discard trees, vehicles, and HUD elements by class name and geometry"),
             parent=self.generalGroup
         )
@@ -359,12 +359,12 @@ class InferencePage(BasePage):
 
         self.secondInferSegment = SegmentedWidget()
         self.secondInferSegment.addItem("off",     t("weapon_detect_off", "Off"))
-        self.secondInferSegment.addItem("v1_ocr",  t("weapon_detect_v1_ocr", "V1 OCR"))
-        self.secondInferSegment.addItem("v2_onnx", t("weapon_detect_v2_onnx", "V2 ONNX"))
+        self.secondInferSegment.addItem("v1_ocr",  t("weapon_detect_v1_ocr", "OCR"))
+        self.secondInferSegment.addItem("v2_onnx", t("weapon_detect_v2_onnx", "HUD Detector"))
         self.secondInferCard = SettingCard(
             FluentIcon.DOCUMENT,
             t("weapon_detection_method", "Weapon Detection Method"),
-            t("weapon_detection_method_desc", "Off / OCR (PaddleOCR) / ONNX (HUD weapon detector)"),
+            t("weapon_detection_method_desc", "OCR reads the weapon name text (PaddleOCR). HUD Detector recognises weapon and attachment icons with an ONNX model."),
             self.generalGroup,
         )
         self.secondInferCard.hBoxLayout.addWidget(self.secondInferSegment, 0, Qt.AlignmentFlag.AlignRight)
@@ -382,7 +382,7 @@ class InferencePage(BasePage):
         self.fovGroup.addSettingCard(self.detectRangeCard)
         self.addContent(self.fovGroup)
 
-        # FOV Shrinking: the cards Fixed / Adaptive / Dynamic use (FOV: Radius below is Anchor-only).
+        # FOV Mode: the cards Fixed / Adaptive / Dynamic use (FOV: Radius below is Anchor-only).
         for card in (self.fovModeCard, self.fovDynSafeCard, self.fovMinSizeCard, self.fovMinSizeDurationCard):
             self.fovShrinkGroup.addSettingCard(card)
         for attr, cg, *_rest in _AFOV_CARDS:
@@ -536,7 +536,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         mode = _fov_mode.mode_from_config(self._config) if self._config else _fov_mode.OFF
         self.fovModeCard.setVisible(True)
         self.fovDynSafeCard.setVisible(mode == 'dynamic')
-        # Min Size / Durations / Recovery are FOV Shrinking / Advanced FOV cards (_updateAnchorFovVisibility).
+        # Min Size / Durations / Recovery are FOV Mode / Advanced FOV cards (_updateAnchorFovVisibility).
         self._updateTrackingVisibility()
         self._updateAnchorVisibility()
         self._updateAnchorFovVisibility()
@@ -544,7 +544,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
     def _updateAnchorFovVisibility(self):
         """The FOV groups, per mode (hidden, not greyed out). Anchor: all four (FOV: Radius is
         Anchor-only). The shrink cards (Min Size / Duration / Recovery / Dynamic Safeguards /
-        Behaviour) live in FOV Shrinking / Advanced FOV; Anchor's Distance Adaptive reuses Min Size,
+        Behaviour) live in FOV Mode / Advanced FOV; Anchor's Distance Adaptive reuses Min Size,
         Duration and Recovery. The position needs a box source (Manual is a point from the crosshair;
         the offsets apply to every source)."""
         if not self._config:
@@ -733,18 +733,21 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.generalGroup.titleLabel.setText(t("inference_general_params", "Detection Settings"))
 
         self.fovCard.titleLabel.setText(t("fov_size"))
+        self.fovCard.contentLabel.setText(t("fov_size_desc", "Width of the area where targets are considered, in pixels"))
         self.fovHeightCard.titleLabel.setText(t("fov_height", "FOV Height"))
+        self.fovHeightCard.contentLabel.setText(t("fov_height_desc", "Height of that area. Equal to the width = a square (or a circle with Circular FOV Filter)"))
         self.fovFollowCard.titleLabel.setText(t("fov_follow_mouse"))
+        self.fovFollowCard.contentLabel.setText(t("fov_follow_mouse_desc", "Use the mouse cursor instead of the screen centre as the crosshair: the FOV, target distances and tracer lines are measured from it. Ignored for UVC / NDI / UDP capture"))
         self.fovCircleCard.titleLabel.setText(t("fov_circle_filter", "Circular FOV Filter"))
         self.fovCircleCard.contentLabel.setText(t("fov_circle_filter_desc", "Only track targets inside the FOV ellipse — a circle when Width equals Height — instead of the full rectangular region"))
         self.fovMinSizeCard.titleLabel.setText(t("fov_min_size_pct", "FOV Min Size"))
         self.fovMinSizeCard.contentLabel.setText(t("fov_min_size_pct_desc", "How much to shrink the FOV to, as a percentage of FOV Width/Height, while a target is locked"))
-        self.fovMinSizeDurationCard.titleLabel.setText(t("fov_min_size_duration", "FOV Min Size Duration"))
+        self.fovMinSizeDurationCard.titleLabel.setText(t("fov_min_size_duration", "FOV Shrink Time"))
         self.fovMinSizeDurationCard.contentLabel.setText(t("fov_min_size_duration_desc", "How long it takes the FOV to gradually shrink down to FOV Min Size after a target is acquired, then holds there for the rest of the engagement (0 = shrinks instantly)"))
         self.detectRangeCard.titleLabel.setText(t("detect_range_size"))
         self.detectRangeCard.contentLabel.setText(t("detect_range_note"))
 
-        self.fovShrinkGroup.titleLabel.setText(t("fov_shrinking", "FOV Shrinking"))
+        self.fovShrinkGroup.titleLabel.setText(t("fov_shrinking", "FOV Mode"))
         self.anchorGroup.titleLabel.setText(t("anchor_prediction", "Anchor Box Prediction"))
         for attr, (key, title, desc) in _ANCHOR_TEXT.items():
             card = getattr(self, attr)
@@ -771,7 +774,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         for i, (key, default) in enumerate((("fov_mode_off", "Off"), ("fov_mode_fixed", "Fixed"), ("fov_mode_adaptive", "Adaptive"), ("fov_mode_dynamic", "Dynamic"), ("fov_mode_anchor", "Anchor"))):
             self.fovModeCombo.setItemText(i, t(key, default))
         for card, key, title, desc in (
-            (self.fovRecoveryCard, "fov_recovery_duration", "FOV Recovery Duration", "How long the FOV takes to grow from its minimum back to full size (also the speed limit for Adaptive/Dynamic expansion). Controls HOW FAST it recovers. 0 = instant."),
+            (self.fovRecoveryCard, "fov_recovery_duration", "FOV Recovery Time", "How long the FOV takes to grow from its minimum back to full size (also the speed limit for Adaptive/Dynamic expansion). Controls HOW FAST it recovers. 0 = instant."),
             (self.stickyHintCard, "tracking_needs_sticky", "Needs Sticky Target Lock", "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Tracking on the Aim page, where the other lock settings are too."),
         ):
             card.titleLabel.setText(t(key, title))
@@ -779,8 +782,10 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             _tip(card, card.contentLabel.text())
 
         self.detectIntervalCard.titleLabel.setText(t("detect_interval"))
+        self.detectIntervalCard.contentLabel.setText(t("detect_interval_desc", "Time between detection passes. Lower = quicker reaction but more GPU and CPU load"))
         self.confidenceCard.titleLabel.setText(t("min_confidence"))
-        self.semanticFilterCard.titleLabel.setText(t("semantic_filter_enabled", "Semantic FP Filter"))
+        self.confidenceCard.contentLabel.setText(t("min_confidence_desc", "Lowest detection confidence accepted as a new target"))
+        self.semanticFilterCard.titleLabel.setText(t("semantic_filter_enabled", "False-Positive Filter"))
         self.semanticFilterCard.contentLabel.setText(t("semantic_filter_desc", "Discard trees, vehicles, and HUD elements by class name and geometry"))
         self.detectModeCard.titleLabel.setText(t("detect_mode", "When Not Aiming"))
         for i, (key, default) in enumerate(zip(("detect_mode_full", "detect_mode_reduced", "detect_mode_stop"),
@@ -790,8 +795,8 @@ anchorInflAdaptiveCard anchorInflDynamicCard
         self.singleTargetCard.titleLabel.setText(t("single_target_mode"))
         self.singleTargetCard.contentLabel.setText(t("single_target_mode_desc", _SINGLE_TARGET_DESC))
         self.secondInferCard.titleLabel.setText(t("weapon_detection_method", "Weapon Detection Method"))
-        self.secondInferCard.contentLabel.setText(t("weapon_detection_method_desc", "Off / OCR (PaddleOCR) / ONNX (HUD weapon detector)"))
+        self.secondInferCard.contentLabel.setText(t("weapon_detection_method_desc", "OCR reads the weapon name text (PaddleOCR). HUD Detector recognises weapon and attachment icons with an ONNX model."))
         self.secondInferSegment.setItemText("off", t("weapon_detect_off", "Off"))
-        self.secondInferSegment.setItemText("v1_ocr", t("weapon_detect_v1_ocr", "V1 OCR"))
-        self.secondInferSegment.setItemText("v2_onnx", t("weapon_detect_v2_onnx", "V2 ONNX"))
+        self.secondInferSegment.setItemText("v1_ocr", t("weapon_detect_v1_ocr", "OCR"))
+        self.secondInferSegment.setItemText("v2_onnx", t("weapon_detect_v2_onnx", "HUD Detector"))
 

@@ -167,8 +167,8 @@ class ConvertPage(BasePage):
         self.workspaceCombo.setCurrentText("2048")
         self.workspaceCard = SettingCard(
             FluentIcon.SPEED_MEDIUM,
-            t("trt_workspace", "Builder Workspace (MiB)"),
-            t("trt_workspace_desc", "GPU memory budget for the build. Increase for larger models."),
+            t("trt_workspace", "Builder Workspace"),
+            t("trt_workspace_desc", "GPU memory budget for the build, in MiB. Increase for larger models."),
             self.convertGroup,
         )
         self.workspaceCard.hBoxLayout.addWidget(self.workspaceCombo, 0, Qt.AlignmentFlag.AlignRight)
@@ -566,8 +566,8 @@ class ConvertPage(BasePage):
             "trt_precision_desc",
             "FP16 is ~2× faster on RTX GPUs. FP32 is full precision. Either engine can be selected later with the model.",
         ))
-        self.workspaceCard.titleLabel.setText(t("trt_workspace", "Builder Workspace (MiB)"))
-        self.workspaceCard.contentLabel.setText(t("trt_workspace_desc", "GPU memory budget for the build. Increase for larger models."))
+        self.workspaceCard.titleLabel.setText(t("trt_workspace", "Builder Workspace"))
+        self.workspaceCard.contentLabel.setText(t("trt_workspace_desc", "GPU memory budget for the build, in MiB. Increase for larger models."))
         self.outputCard.titleLabel.setText(t("trt_output", "Output Cache Directory"))
         self.logLabel.setText(t("trt_build_log", "Build Log"))
         self.logView.setPlaceholderText(

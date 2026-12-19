@@ -115,7 +115,7 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "fov_reduce_on_target_enabled": {"type": "bool"},
         "fov_min_size_pct": {"type": "float", "min": 1, "max": 100},
         "fov_min_size_duration": {"type": "float", "min": 0.0, "max": 10.0},
-        # FOV Shrinking / Advanced FOV (inference_page.py); the lock timing settings are on the aim tab
+        # FOV Mode / Advanced FOV (inference_page.py); the lock timing settings are on the aim tab
         "fov_shrink_mode": {"type": "choice", "choices": ["fixed", "adaptive", "dynamic", "anchor"]},
         # Anchor FOV (inference_page.py's Anchor FOV groups; core/anchor_fov.py)
         "afov_source": {"type": "choice", "choices": ["detection", "tracker", "manual"]},
