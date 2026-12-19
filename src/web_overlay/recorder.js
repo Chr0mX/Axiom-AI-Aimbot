@@ -25,7 +25,8 @@
   let srvAt = 0;             // performance.now() when srv arrived
   let cur = [0, 0];          // local virtual cursor (drawn instantly; Axiom keeps the authoritative one)
   let remX = 0, remY = 0;    // sub-count carry when the browser reports fractional movement
-  let useRaw = false, unadjusted = true;
+  let useRaw = false, rawLast = 0, unadjusted = true;
+  let nSeen = 0, nMoves = 0, nClicks = 0;   // diagnostics: events that reached the page / moved / clicked
   let note = "", doneAt = 0, flushTimer = 0;
   let tw = 0, th = 0;        // canvas size sent at join (CSS px)
   let stopSent = false;
@@ -104,10 +105,12 @@
   // Browsers may report a fractional movement (display scaling); carry the remainder so no distance is lost.
   function pushMove(e) {
     if (phase !== "live") return;
+    nSeen++;
     let vx = e.movementX + remX, vy = e.movementY + remY;
     const dx = Math.round(vx), dy = Math.round(vy);
     remX = vx - dx; remY = vy - dy;
     if (dx === 0 && dy === 0) return;
+    nMoves++;
     const t = Math.round((e.timeStamp - t0) * 1000);
     queue.push([t, dx, dy, e.buttons & 31, 0]);
     if (t >= sess.countdown_s * 1e6) {          // the cursor only starts moving when the recording does, as in Axiom
@@ -115,9 +118,14 @@
       cur[1] = Math.min(Math.max(cur[1] + dy * sess.px_per_count, 0), th - 1);
     }
   }
-  function onRawUpdate(e) { useRaw = true; pushMove(e); }
+  // pointerrawupdate delivers every report, but only trust it once it has actually carried movement: some
+  // browsers/devices fire it with movementX/Y = 0 under pointer lock, and ignoring pointermove then recorded nothing.
+  function onRawUpdate(e) {
+    if (e.movementX || e.movementY) { useRaw = true; rawLast = performance.now(); }
+    pushMove(e);
+  }
   function onPointerMove(e) {
-    if (useRaw) return;                          // pointerrawupdate already delivers every report
+    if (useRaw && performance.now() - rawLast < 250) return;   // raw updates are flowing: they already cover this
     const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     if (list.length) for (const c of list) pushMove(c); else pushMove(e);
   }
@@ -125,6 +133,7 @@
     return (e) => {
       if (phase !== "live") return;
       e.preventDefault();
+      if (down) nClicks++;
       queue.push([Math.round((e.timeStamp - t0) * 1000), 0, 0, e.buttons & 31, down ? 1 : 2]);
     };
   }
@@ -186,7 +195,7 @@
       return;
     }
     sess = data; key = data.k;
-    cur = [tw / 2, th / 2]; remX = remY = 0; queue = []; srv = null; stopSent = false; failures = 0; useRaw = false;
+    cur = [tw / 2, th / 2]; remX = remY = 0; queue = []; srv = null; stopSent = false; failures = 0; useRaw = false; rawLast = 0; nSeen = nMoves = nClicks = 0;
     phase = "live";
     attach();
     flushTimer = setInterval(flush, FLUSH_MS);
@@ -267,6 +276,13 @@
     text(ctx, T.name, 24, 28, 14, "rgba(255,255,255,0.9)");
     text(ctx, counting ? "Get ready" : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, w / 2, 28, 14, "rgba(255,255,255,0.9)", "center");
     text(ctx, srv ? `Hits ${srv.hits}/${srv.clicks}   ${srv.hz ? srv.hz + " Hz" : "-- Hz"}` : "", w - 24, 28, 14, "rgba(255,255,255,0.9)", "right");
+    const sinceMs = performance.now() - t0, lateMs = (sess.countdown_s + 2.5) * 1000;
+    text(ctx, `moves ${nMoves}   clicks ${nClicks}`, w - 24, h - 24, 13, "rgba(255,255,255,0.55)", "right");
+    if (sinceMs > lateMs && nMoves === 0) {
+      ctx.fillStyle = "rgba(120,20,20,0.85)"; ctx.fillRect(w / 2 - 330, h / 2 + 120, 660, 70);
+      text(ctx, nSeen > 0 ? "Mouse events arrive but carry no movement." : "No mouse movement is reaching this page.", w / 2, h / 2 + 144, 18, "#fff", "center");
+      text(ctx, "The mouse must be plugged into this PC (through MAKCU) and used over this window.", w / 2, h / 2 + 172, 14, "rgba(255,255,255,0.85)", "center");
+    }
     text(ctx, "Esc to stop" + (unadjusted ? "" : "   |   raw movement unavailable (mouse acceleration may apply)"), 24, h - 24, 13, "rgba(255,255,255,0.55)");
     if (counting) {
       ctx.fillStyle = "rgba(0,0,0,0.47)"; ctx.fillRect(0, 0, w, h);

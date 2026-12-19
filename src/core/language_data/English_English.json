@@ -830,5 +830,6 @@
   "mp_note_coalesced": "This browser merges mouse reports per frame, so the timing is coarser than the mouse's report rate.",
   "mp_note_rtt": "Link delay to Axiom: {ms} ms (the target appeared that much later than it was spawned).",
   "mp_record_note_web": "The Web overlay page shows the targets full screen on the PC your mouse is plugged into and captures the mouse there. Only mouse movement and buttons are sent, only while it runs.",
-  "mp_capture_web": "Browser Pointer Lock: raw movement where the browser supports it (Chromium). Times come from the browser; the measured rate is stored and shown after the run."
+  "mp_capture_web": "Browser Pointer Lock: raw movement where the browser supports it (Chromium). Times come from the browser; the measured rate is stored and shown after the run.",
+  "mp_web_no_move": "No mouse movement has arrived from the page yet. The mouse must be plugged into the PC that shows the page (through MAKCU)."
 }

@@ -348,8 +348,12 @@ class RemoteRecordDialog(MessageBoxBase):
                 return t("mp_web_countdown", "Page connected ({ip}). Starting in {s} s...").format(ip=st["client_ip"], s=max(1, round(st["remaining_s"])))
             secs = max(0, int(round(st["remaining_s"])))
             hz = f"{st['hz']:,} Hz" if st["hz"] else "-- Hz"
-            return t("mp_web_recording", "Recording {m}:{s:02d}   hits {h}/{c}   {hz}").format(
+            line = t("mp_web_recording", "Recording {m}:{s:02d}   hits {h}/{c}   {hz}").format(
                 m=secs // 60, s=secs % 60, h=st["hits"], c=st["clicks"], hz=hz)
+            if not st["hz"] and self._rec.duration_s - st["remaining_s"] > 3.0:
+                line += "\n" + t("mp_web_no_move", "No mouse movement has arrived from the page yet. The mouse must be plugged into "
+                                                    "the PC that shows the page (through MAKCU).")
+            return line
         return ""
 
     def _tick(self):
