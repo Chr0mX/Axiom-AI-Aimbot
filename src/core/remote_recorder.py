@@ -320,7 +320,8 @@ class RemoteRecorder:
         """What the WebSocket snapshot announces to every overlay page (no key, no address)."""
         with self._lock:
             if self.state in (WAITING, ACTIVE):
-                return {"state": self.state, "theme": _theme_payload(self.theme_key), "duration_s": self.duration_s}
+                return {"state": self.state, "theme": _theme_payload(self.theme_key), "duration_s": self.duration_s,
+                        "input": self.input_source}
             return None
 
     def status(self) -> dict:

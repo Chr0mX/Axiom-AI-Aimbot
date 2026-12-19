@@ -331,6 +331,11 @@ class TestRemoteRecorderMakcuMode:
         assert res == {"ok": False, "reason": "input_failed", "detail": "no answer"}
         assert rec.state == rr.WAITING and rec.session is None and rec.status()["error"] == "no answer"
 
+    def test_the_announcement_says_where_the_movement_comes_from(self):
+        rec, _ = self.make(FakeMotion())
+        assert rec.public_state()["input"] == "makcu"
+        assert rr.RemoteRecorder(theme="range_grid", duration_s=5, px_per_count=1.0).public_state()["input"] == "browser"
+
     def test_the_source_is_given_the_sessions_clock(self):
         seen = []
         m = FakeMotion()

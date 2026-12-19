@@ -31,6 +31,8 @@
   let tw = 0, th = 0;        // canvas size sent at join (CSS px)
   let makcu = false;         // movement comes from the MAKCU (read by Axiom); the page only draws
   let stopSent = false;
+  let lockHeld = false;      // the pointer really is locked (optional when the MAKCU supplies the movement)
+  let autoTries = 0, autoAt = 0;   // MAKCU input starts by itself; retries are spaced and bounded
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -48,8 +50,15 @@
   // ── hooks used by app.js ────────────────────────────────────────
   function onSnapshot(st) {
     ann = st && st.rec ? st.rec : null;
-    if (ann && ann.state === "waiting" && phase === "idle") { phase = "ready"; note = ""; }
+    if (ann && ann.state === "waiting" && phase === "idle") { phase = "ready"; note = ""; autoTries = 0; autoAt = 0; }
     else if (phase === "ready" && !(ann && ann.state === "waiting")) { phase = "idle"; chrome(false); }
+    // With MAKCU input Axiom reads the mouse itself, so the page needs no click (the mouse may not even reach this PC):
+    // it joins by itself, a few times at most if Axiom cannot read the device yet.
+    if (phase === "ready" && ann && ann.state === "waiting" && ann.input === "makcu" && autoTries < 5
+        && performance.now() >= autoAt) {
+      autoTries++; autoAt = performance.now() + 3000;
+      start(true);
+    }
   }
   function active() { return phase !== "idle"; }
 
@@ -89,6 +98,8 @@
       disconnected: "Stopped: Axiom stopped hearing from this page.", overflow: "Stopped: too many events.",
     }[reason] || reason);
     clearInterval(flushTimer);
+    canvas.style.cursor = "";
+    lockHeld = false;
     detach();
     try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) { /* ignore */ }
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* ignore */ }
@@ -141,9 +152,11 @@
   }
   const onDown = onButton(true), onUp = onButton(false);
   const onContext = (e) => e.preventDefault();
-  function onLockChange() { if (phase === "live" && !document.pointerLockElement) stop("esc"); }
-  function onVisibility() { if (phase === "live" && document.hidden) stop("focus_lost"); }
-  function onBlur() { if (phase === "live") stop("focus_lost"); }
+  function onLockChange() { if (phase === "live" && lockHeld && !document.pointerLockElement) stop("esc"); }
+  // The page need not have focus when the MAKCU supplies the movement (the mouse may not be on this PC at all).
+  function onVisibility() { if (phase === "live" && !makcu && document.hidden) stop("focus_lost"); }
+  function onBlur() { if (phase === "live" && !makcu) stop("focus_lost"); }
+  function onKey(e) { if (phase === "live" && e.key === "Escape") stop("esc"); }
   function onResize() { if (phase === "live" && (innerWidth !== tw || innerHeight !== th)) stop("abort"); }
 
   function attach() {
@@ -156,8 +169,10 @@
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", onBlur);
     window.addEventListener("resize", onResize);
+    document.addEventListener("keydown", onKey);
   }
   function detach() {
+    document.removeEventListener("keydown", onKey);
     document.removeEventListener("pointerrawupdate", onRawUpdate);
     document.removeEventListener("pointermove", onPointerMove);
     document.removeEventListener("pointerdown", onDown, true);
@@ -170,9 +185,12 @@
   }
 
   // ── start ───────────────────────────────────────────────────────
-  async function start() {
+  async function start(auto) {
     if (phase !== "ready") return;
     phase = "joining"; note = "";
+    const viaMakcu = !!(ann && ann.input === "makcu");
+    // Fullscreen and Pointer Lock need a click on this page. A click starts it when the mouse reaches this PC; with MAKCU
+    // input an automatic start is fine without them (press F11 for full screen) and a lock is a bonus, not a requirement.
     try { if (!document.fullscreenElement) await canvas.requestFullscreen(); } catch (e) { /* windowed is fine */ }
     await sleep(300);                            // let the resize after fullscreen settle
     unadjusted = true;
@@ -183,7 +201,8 @@
       try { await canvas.requestPointerLock(); } catch (e2) { /* checked below */ }
     }
     await sleep(80);
-    if (document.pointerLockElement !== canvas) { fail("The browser did not lock the mouse. Click again."); return; }
+    lockHeld = document.pointerLockElement === canvas;
+    if (!lockHeld && !viaMakcu) { fail("The browser did not lock the mouse. Click again."); return; }
     tw = innerWidth; th = innerHeight;
     t0 = performance.now();
     let data;
@@ -200,6 +219,7 @@
     sess = data; key = data.k; makcu = data.input === "makcu";
     cur = [tw / 2, th / 2]; remX = remY = 0; queue = []; srv = null; stopSent = false; failures = 0; useRaw = false; rawLast = 0; nSeen = nMoves = nClicks = 0;
     phase = "live";
+    canvas.style.cursor = "none";
     attach();
     flushTimer = setInterval(flush, makcu ? 10 : FLUSH_MS);   // the picture comes from Axiom, so poll it faster
   }
@@ -208,7 +228,7 @@
     try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) { /* ignore */ }
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* ignore */ }
   }
-  canvas.addEventListener("click", () => { if (phase === "ready") start(); });
+  canvas.addEventListener("click", () => { if (phase === "ready") start(false); });
 
   // ── drawing ─────────────────────────────────────────────────────
   function themeColors() {
@@ -243,7 +263,9 @@
       drawCentred(ctx, w, h, phase === "joining" ? [["Starting...", 28, "#fff"]] : [
         ["Axiom is ready to record a mouse profile", 28, "#fff"],
         [`${T.name || "Mouse profile"} - ${Math.round((ann && ann.duration_s) || 0)} s`, 18, "rgba(255,255,255,0.75)"],
-        ["Click anywhere to start. The mouse is locked to this page; Esc stops.", 16, "rgba(255,255,255,0.75)"],
+        (ann && ann.input === "makcu")
+          ? ["Starting by itself: Axiom reads the mouse from the MAKCU. Press F11 for full screen; Esc stops.", 16, "rgba(255,255,255,0.75)"]
+          : ["Click anywhere to start. The mouse is locked to this page; Esc stops.", 16, "rgba(255,255,255,0.75)"],
         ...(note ? [[note, 16, "#ff9a9a"]] : []),
       ]);
       return;

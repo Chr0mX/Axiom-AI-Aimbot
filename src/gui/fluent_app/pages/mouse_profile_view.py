@@ -369,8 +369,8 @@ class RemoteRecordDialog(MessageBoxBase):
         self.viewLayout.addWidget(StrongBodyLabel(t("mp_web_title", "Recording on the Web overlay page")))
         if getattr(rec, "input_source", "browser") == "makcu":
             note = CaptionLabel(t(
-                "mp_web_body_makcu", "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the "
-                                     "recorder by itself), then click in the page. Axiom reads the mouse movement from the MAKCU while it runs."))
+                "mp_web_body_makcu", "Open the Web ESP overlay on any screen you will look at (an already open page switches to the recorder "
+                                     "and starts by itself). Axiom reads the mouse movement and buttons from the MAKCU, so the page needs no click."))
         else:
             note = CaptionLabel(t(
                 "mp_web_body", "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the "
@@ -403,7 +403,10 @@ class RemoteRecordDialog(MessageBoxBase):
     def statusText(self, st):
         state = st["state"]
         if state == "waiting":
-            text = t("mp_web_waiting", "Waiting for the overlay page. Open it and click anywhere to start.")
+            if getattr(self._rec, "input_source", "browser") == "makcu":
+                text = t("mp_web_waiting_makcu", "Waiting for the overlay page. Open it: it starts by itself, no click needed.")
+            else:
+                text = t("mp_web_waiting", "Waiting for the overlay page. Open it and click anywhere to start.")
             if st.get("error"):
                 text += "\n" + t("mp_web_error", "Last start failed: {e}").format(e=st["error"])
             return text

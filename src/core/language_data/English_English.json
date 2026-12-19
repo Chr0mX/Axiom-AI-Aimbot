@@ -843,5 +843,6 @@
   "mp_makcu_needed_desc": "MAKCU input needs a connected MAKCU V4 (Keys & HW). Connect it, or pick the overlay page as the input.",
   "mp_stopped_input": "Stopped: the MAKCU stopped answering.",
   "mp_web_error": "Last start failed: {e}",
-  "mp_web_body_makcu": "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the recorder by itself), then click in the page. Axiom reads the mouse movement from the MAKCU while it runs."
+  "mp_web_body_makcu": "Open the Web ESP overlay on any screen you will look at (an already open page switches to the recorder and starts by itself). Axiom reads the mouse movement and buttons from the MAKCU, so the page needs no click.",
+  "mp_web_waiting_makcu": "Waiting for the overlay page. Open it: it starts by itself, no click needed."
 }

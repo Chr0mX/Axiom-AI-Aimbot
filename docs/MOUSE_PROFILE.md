@@ -139,8 +139,11 @@ MAKCU V4 has no movement stream, and a browser can only see a mouse plugged into
   mechanism `_query_info()` uses), the source parses the wire itself (`MixedParser`: binary frames + ASCII replies) and the
   button frames it saw are handed back to the reader on the way out, so a button held across the capture ends up right.
 - The session clock is Axiom's (`perf_counter` since the join); the page only sends a heartbeat and draws the state it gets
-  back (every 10 ms in this mode), so the cursor on the page lags by about one round trip. The page still locks the pointer
-  so the real mouse cannot click other windows on that PC, but its events are not used.
+  back (every 10 ms in this mode), so the cursor on the page lags by about one round trip. **The page starts by itself** (the
+  announcement carries `input: "makcu"`; it joins up to 5 times, 3 s apart, if Axiom cannot read the device yet) because the
+  mouse often does not reach the PC that shows the page, so a click there is impossible. Full screen and Pointer Lock need a
+  click, so they are tried and optional here (press F11 for full screen); the page does not stop when it loses focus, and Esc or
+  Axiom's Stop ends the run. If the lock is held it still keeps the real mouse from clicking other windows.
 - Ends like the browser mode, plus `input_lost` when the MAKCU stops answering.
 
 Not verified on a device: the end-to-end capture inside Axiom with its stream reader running (only a fake device and the
