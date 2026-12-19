@@ -292,7 +292,7 @@ class InferencePage(BasePage):
         self.stickyHintCard = SettingCard(
             FluentIcon.INFO,
             t("tracking_needs_sticky", "Needs Sticky Target Lock"),
-            t("tracking_needs_sticky_desc", "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Tracking on the Aim page, where the other lock settings are too."),
+            t("tracking_needs_sticky_desc", "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Lock & Switching on the Aim page, where the other lock settings are too."),
             self.advFovGroup
         )
 
@@ -785,7 +785,7 @@ anchorInflAdaptiveCard anchorInflDynamicCard
             self.fovModeCombo.setItemText(i, t(key, default))
         for card, key, title, desc in (
             (self.fovRecoveryCard, "fov_recovery_duration", "FOV Recovery Time", "How long the FOV takes to grow from its minimum back to full size (also the speed limit for Adaptive/Dynamic expansion). Controls HOW FAST it recovers. 0 = instant."),
-            (self.stickyHintCard, "tracking_needs_sticky", "Needs Sticky Target Lock", "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Tracking on the Aim page, where the other lock settings are too."),
+            (self.stickyHintCard, "tracking_needs_sticky", "Needs Sticky Target Lock", "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Lock & Switching on the Aim page, where the other lock settings are too."),
         ):
             card.titleLabel.setText(t(key, title))
             card.contentLabel.setText(t(key + "_desc" if key != "tracking_needs_sticky" else "tracking_needs_sticky_desc", desc))

@@ -840,8 +840,9 @@ class AimPage(BasePage):
                 description=t(_pt[_a][0] + "_desc", _pt[_a][2]), slider_width=160,
                 parent=self.targetPriorityGroup))
 
-        # === Target Tracking ===
-        self.trackingGroup = SettingCardGroup(t("target_tracking", "Target Tracking"), self.scrollWidget)
+        # === Target Lock & Switching (sticky lock + its timing) and Aim Lead & Smoothing (prediction, Kalman) ===
+        self.trackingGroup = SettingCardGroup(t("target_lock_group", "Target Lock & Switching"), self.scrollWidget)
+        self.leadGroup = SettingCardGroup(t("aim_lead_group", "Aim Lead & Smoothing"), self.scrollWidget)
 
         self.predictionEnableCard = SwitchSettingCard(
             FluentIcon.RINGER,
@@ -1092,7 +1093,7 @@ class AimPage(BasePage):
     def _aimGroups(self):
         return (self.generalGroup, self.arduinoGroup, self.xboxGroup, self.vigemNetGroup, self.pidGroup,
                 self.yReduceGroup, self.humanizationGroup, self.targetPriorityGroup, self.trackingGroup,
-                self.mathGroup, self.recoilGroup, self.anchorEstGroup, self.targetAreaGroup)
+                self.leadGroup, self.recoilGroup, self.anchorEstGroup, self.targetAreaGroup)
 
     def _setGroupVisible(self, widget, visible: bool):
         """Aim groups keep their own visibility rules; the tab only gates them (the wanted state is remembered)."""
@@ -1251,57 +1252,49 @@ class AimPage(BasePage):
             self.targetPriorityGroup.addSettingCard(getattr(self, _a))
         self.addContent(self.targetPriorityGroup)
 
-        # Target Tracking
-        self.trackingGroup.addSettingCard(self.predictionEnableCard)
-        self.trackingGroup.addSettingCard(self.predictionHorizonCard)
-        self.trackingGroup.addSettingCard(self.predictionMaxVelCard)
-        self.trackingGroup.addSettingCard(self.predictionHistoryCard)
+        # Target Lock & Switching
         self.trackingGroup.addSettingCard(self.stickyLockCard)
         self.trackingGroup.addSettingCard(self.lockDecayCard)
         for _attr, *_rest in _LOCK_CARDS:
             self.trackingGroup.addSettingCard(getattr(self, _attr))
-        self.trackingGroup.addSettingCard(self.kalmanEnableCard)
-        self.trackingGroup.addSettingCard(self.kalmanProcessNoiseCard)
-        self.trackingGroup.addSettingCard(self.kalmanMeasNoiseCard)
-        self.trackingGroup.addSettingCard(self.camMotionCompCard)
         self.addContent(self.trackingGroup)
 
-        self.mathGroup = SettingCardGroup(t("aim_tuning_group", "Advanced Aim Tuning"), self.scrollWidget)
+        # Aim Lead & Smoothing: the lead cards are created below, then the group is laid out
         self.predictionAdaptiveLeadCard = SwitchSettingCard(
             FluentIcon.SPEED_HIGH,
             t("prediction_adaptive_lead", "Adaptive Lead"),
             t("prediction_adaptive_lead_desc", "Stretch the time lead when the mouse is moving slowly"),
-            parent=self.mathGroup,
+            parent=self.leadGroup,
         )
         self.captureTimestampsCard = SwitchSettingCard(
             FluentIcon.STOP_WATCH,
             t("prediction_capture_timestamps", "Capture Timestamps"),
             t("prediction_capture_timestamps_desc", "Time each sample by when its frame was captured, not when it was processed"),
-            parent=self.mathGroup,
+            parent=self.leadGroup,
         )
         self.lsqFitCard = SwitchSettingCard(
             FluentIcon.MARKET,
             t("prediction_lsq_fit", "Least-Squares Velocity"),
             t("prediction_lsq_fit_desc", "Fit the speed through every point in the history, not just the oldest and newest"),
-            parent=self.mathGroup,
+            parent=self.leadGroup,
         )
         self.velocityDeadzoneCard = SliderLabelCard(
             FluentIcon.REMOVE_FROM, t("prediction_velocity_deadzone", "Velocity Deadzone"),
             0, 300, format_func=lambda v: "Off" if v == 0 else f"{v} px/s",
             description=t("prediction_velocity_deadzone_desc", "Target speeds at or below this give no lead; faster ones are reduced by it. Filters out detection jitter on a standing target"),
-            parent=self.mathGroup,
+            parent=self.leadGroup,
         )
         self.emaSmoothingCard = SwitchSettingCard(
             FluentIcon.SYNC,
             t("aim_ema_smoothing_enabled", "Aim Step Smoothing"),
             t("aim_ema_smoothing_desc", "Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator)"),
-            parent=self.mathGroup,
+            parent=self.leadGroup,
         )
         self.emaAmountCard = SliderLabelCard(
             FluentIcon.SYNC, t("aim_ema_smoothing", "Step Smoothing Response"),
             1, 100, format_func=lambda v: f"{v}%",
             description=t("aim_ema_smoothing_amount_desc", "How much of each new step is used. 100% = no smoothing; lower = smoother but slower to react"),
-            parent=self.mathGroup,
+            parent=self.leadGroup,
         )
         self.aimXOffsetCard = SliderLabelCard(
             FluentIcon.MOVE, t("aim_x_offset_frac", "Aim X Offset"),
@@ -1315,13 +1308,25 @@ class AimPage(BasePage):
             description=t("aim_y_offset_frac_desc", "Shift the aim point up or down, as a % of the box height (positive = down)"),
             parent=self.targetAreaGroup,
         )
+        # Acceleration term of the Aim Lead (core/target_predictor.py)
+        self.predictionAccelCard = SliderLabelCard(
+            FluentIcon.SPEED_HIGH, t("prediction_accel", "Lead Acceleration"), 0, 100,
+            format_func=lambda v: "Off" if v == 0 else f"{v}%",
+            description=t("prediction_accel_desc", "Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points."),
+            slider_width=160, parent=self.leadGroup)
         for card in (
-            self.predictionAdaptiveLeadCard,
-            self.captureTimestampsCard, self.lsqFitCard, self.velocityDeadzoneCard,
-            self.emaSmoothingCard, self.emaAmountCard,
+            self.predictionEnableCard, self.predictionHorizonCard,
+            self.predictionAdaptiveLeadCard, self.captureTimestampsCard, self.lsqFitCard,
+            self.velocityDeadzoneCard, self.predictionAccelCard,
+            self.predictionMaxVelCard, self.predictionHistoryCard,
+            self.kalmanEnableCard, self.kalmanProcessNoiseCard, self.kalmanMeasNoiseCard,
+            self.camMotionCompCard,
         ):
-            self.mathGroup.addSettingCard(card)
-        self.addContent(self.mathGroup)
+            self.leadGroup.addSettingCard(card)
+        self.addContent(self.leadGroup)
+        # Step smoothing runs on the PID output, so it sits with the PID cards.
+        self.pidGroup.addSettingCard(self.emaSmoothingCard)
+        self.pidGroup.addSettingCard(self.emaAmountCard)
 
         # === Recoil Pattern (core/recoil_pattern.py) ===
         self.recoilGroup = SettingCardGroup(t("recoil_group", "Recoil Pattern"), self.scrollWidget)
@@ -1349,14 +1354,6 @@ class AimPage(BasePage):
         for _attr in _RECOIL_TEXT:
             self.recoilGroup.addSettingCard(getattr(self, _attr))
         self.addContent(self.recoilGroup)
-        # Acceleration term of the Aim Lead (core/target_predictor.py), in the lead cards above
-        self.predictionAccelCard = SliderLabelCard(
-            FluentIcon.SPEED_HIGH, t("prediction_accel", "Lead Acceleration"), 0, 100,
-            format_func=lambda v: "Off" if v == 0 else f"{v}%",
-            description=t("prediction_accel_desc", "Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points."),
-            slider_width=160, parent=self.mathGroup)
-        self.mathGroup.addSettingCard(self.predictionAccelCard)
-
         # Anchor Estimator: the one home for the Inference page's Box Prediction tuning
         # (it used to live on the Inference page).
         self.anchorEstGroup = SettingCardGroup(t("anchor_estimator", "Anchor Estimator"), self.scrollWidget)
@@ -2584,8 +2581,8 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             _c.titleLabel.setText(t(_k, _title))
             _c.contentLabel.setText(t(_k + "_desc", _desc))
 
-        self.trackingGroup.titleLabel.setText(t("target_tracking", "Target Tracking"))
-        self.mathGroup.titleLabel.setText(t("aim_tuning_group", "Advanced Aim Tuning"))
+        self.trackingGroup.titleLabel.setText(t("target_lock_group", "Target Lock & Switching"))
+        self.leadGroup.titleLabel.setText(t("aim_lead_group", "Aim Lead & Smoothing"))
         for attr, title_key, title, desc_key, desc in _TUNING_TEXT:
             card = getattr(self, attr)
             card.titleLabel.setText(t(title_key, title))

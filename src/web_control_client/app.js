@@ -1774,6 +1774,8 @@
     }
     setHidden("vis-stick-gauge-card", data.mouse_move_method !== "vigem_network");
     setHidden("vis-anchor-debug-card", !data.anchor_enabled);
+    // the Debug Overlays module only has a frame while one of its two options can exist
+    setHidden("vis-debug-module", data.mouse_move_method !== "vigem_network" && !data.anchor_enabled);
     setHidden("vis-aim-marker-card", !data.prediction_or_kalman);
     var acrylic = document.getElementById("vis-enable_acrylic");
     setHidden("vis-acrylic-alpha-card", !(acrylic && acrylic.checked));
@@ -3191,7 +3193,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "54") return;
+    if (cssVer !== "55") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

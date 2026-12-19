@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=54">
+  <link rel="stylesheet" href="styles.css?v=55">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -679,7 +679,7 @@
             <div class="field-card" id="inf-fov-retention-card">
               <div class="field-info">
                 <div class="field-title">Keep Lock Outside Shrunk FOV</div>
-                <div class="field-desc">Keep tracking a locked target that drifts outside the shrunk FOV (no aiming there) instead of dropping it. Needs Sticky Target Lock (Aim tab, Target Tracking). Rivals can't take the lock meanwhile.</div>
+                <div class="field-desc">Keep tracking a locked target that drifts outside the shrunk FOV (no aiming there) instead of dropping it. Needs Sticky Target Lock (Aim tab, Target Lock &amp; Switching). Rivals can't take the lock meanwhile.</div>
               </div>
               <div class="field-control">
                 <label class="switch">
@@ -701,7 +701,7 @@
             <div class="field-card" id="inf-sticky-hint-card">
               <div class="field-info">
                 <div class="field-title">Needs Sticky Target Lock</div>
-                <div class="field-desc">Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Tracking on the Aim tab, where the other lock settings are too.</div>
+                <div class="field-desc">Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Lock & Switching on the Aim tab, where the other lock settings are too.</div>
               </div>
             </div>
             <div class="field-card">
@@ -1178,6 +1178,19 @@
                 <span class="field-slider-value">px</span>
               </div>
             </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Aim Step Smoothing</div><div class="field-desc">Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference tab)</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-aim_ema_smoothing_enabled" data-key="aim_ema_smoothing_enabled" data-advanced="1" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Step Smoothing Response</div><div class="field-desc">100% follows the new step; lower values hold on to the previous step</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_ema_smoothing" data-key="aim_ema_smoothing" data-advanced="1" data-type="number" min="1" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
           </div>
           </section>
 
@@ -1461,104 +1474,8 @@
           </section>
 
           <section class="module">
-          <div class="field-group-title">Target Tracking</div>
+          <div class="field-group-title">Target Lock &amp; Switching</div>
           <div class="field-group">
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Aim Lead</div>
-                <div class="field-desc">Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch">
-                  <input type="checkbox" id="aim-prediction_enabled" data-key="prediction_enabled" data-type="bool">
-                  <span class="slider"></span>
-                </label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim Lead Horizon</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-prediction_horizon_ms" data-key="prediction_horizon_ms" data-type="number" min="5" max="50" step="1">
-                <span class="field-slider-value">ms</span>
-              </div>
-            </div>
-            <div class="micro-grid" data-cols="2" data-kind="toggles">
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Adaptive Lead</div><div class="field-desc">Stretch the time lead when the mouse is moving slowly</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-prediction_adaptive_lead" data-key="prediction_adaptive_lead" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Capture Timestamps</div><div class="field-desc">Time each sample by when its frame was captured, not when it was processed</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-prediction_capture_timestamps" data-key="prediction_capture_timestamps" data-advanced="1" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Lead Acceleration</div><div class="field-desc">Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points.</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-prediction_accel_comp" data-key="prediction_accel_comp" data-advanced="1" data-type="number" min="0" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Least-Squares Velocity</div><div class="field-desc">Fit the speed through every point in the history, not just the oldest and newest</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-prediction_lsq_fit" data-key="prediction_lsq_fit" data-advanced="1" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Velocity Deadzone</div><div class="field-desc">Speeds at or below this give no lead; 0 is off</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-prediction_velocity_deadzone_px_s" data-key="prediction_velocity_deadzone_px_s" data-advanced="1" data-type="number" min="0" max="300" step="1">
-                <span class="field-slider-value">px/s</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim Step Smoothing</div><div class="field-desc">Smooths each mouse step after the PID. Separate from Estimator Smoothing (Anchor Estimator) and FOV Anchor Smoothing (Inference tab)</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="aim-aim_ema_smoothing_enabled" data-key="aim_ema_smoothing_enabled" data-advanced="1" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Step Smoothing Response</div><div class="field-desc">100% follows the new step; lower values hold on to the previous step</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-aim_ema_smoothing" data-key="aim_ema_smoothing" data-advanced="1" data-type="number" min="1" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim X Offset</div><div class="field-desc">Percent of the box width. Negative moves the point left</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-aim_x_offset_frac" data-key="aim_x_offset_frac" data-type="number" min="-100" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim Y Offset</div><div class="field-desc">Percent of the box height. Positive moves the point down</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-aim_y_offset_frac" data-key="aim_y_offset_frac" data-type="number" min="-100" max="100" step="1">
-                <span class="field-slider-value">%</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Max Velocity Cap</div>
-                <div class="field-desc">Speeds above this only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="aim-prediction_max_velocity" data-key="prediction_max_velocity" data-advanced="1" data-type="number" min="300" max="8000" step="10">
-                <span class="field-slider-value">px/s</span>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Aim Lead History</div><div class="field-desc">How many recent detections the Aim Lead velocity estimate uses.</div></div>
-              <div class="field-control">
-                <input type="number" id="aim-prediction_history_len" data-key="prediction_history_len" data-advanced="1" data-type="number" min="2" max="6" step="1">
-              </div>
-            </div>
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Sticky Target Lock</div>
@@ -1629,6 +1546,81 @@
               <div class="field-control">
                 <input type="number" id="aim-tracking_confidence" data-key="tracking_confidence" data-advanced="1" data-type="number" min="0" max="100" step="1">
                 <span class="field-slider-value">%</span>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module">
+          <div class="field-group-title">Aim Lead &amp; Smoothing</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Aim Lead</div>
+                <div class="field-desc">Aim slightly ahead of a moving target: extrapolates its position forward by the Aim Lead Horizon.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="aim-prediction_enabled" data-key="prediction_enabled" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Aim Lead Horizon</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-prediction_horizon_ms" data-key="prediction_horizon_ms" data-type="number" min="5" max="50" step="1">
+                <span class="field-slider-value">ms</span>
+              </div>
+            </div>
+            <div class="micro-grid" data-cols="2" data-kind="toggles">
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Adaptive Lead</div><div class="field-desc">Stretch the time lead when the mouse is moving slowly</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-prediction_adaptive_lead" data-key="prediction_adaptive_lead" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Capture Timestamps</div><div class="field-desc">Time each sample by when its frame was captured, not when it was processed</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-prediction_capture_timestamps" data-key="prediction_capture_timestamps" data-advanced="1" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Lead Acceleration</div><div class="field-desc">Also lead by how fast the target's speed is changing (strafe starts/reversals). Noise-gated: only counts when the motion clearly accelerates. Uses at least 6 history points.</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-prediction_accel_comp" data-key="prediction_accel_comp" data-advanced="1" data-type="number" min="0" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Least-Squares Velocity</div><div class="field-desc">Fit the speed through every point in the history, not just the oldest and newest</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="aim-prediction_lsq_fit" data-key="prediction_lsq_fit" data-advanced="1" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Velocity Deadzone</div><div class="field-desc">Speeds at or below this give no lead; 0 is off</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-prediction_velocity_deadzone_px_s" data-key="prediction_velocity_deadzone_px_s" data-advanced="1" data-type="number" min="0" max="300" step="1">
+                <span class="field-slider-value">px/s</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Max Velocity Cap</div>
+                <div class="field-desc">Speeds above this only count as a detection jump when the motion is also inconsistent; steady fast motion keeps its lead</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="aim-prediction_max_velocity" data-key="prediction_max_velocity" data-advanced="1" data-type="number" min="300" max="8000" step="10">
+                <span class="field-slider-value">px/s</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Aim Lead History</div><div class="field-desc">How many recent detections the Aim Lead velocity estimate uses.</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-prediction_history_len" data-key="prediction_history_len" data-advanced="1" data-type="number" min="2" max="6" step="1">
               </div>
             </div>
             <div class="field-card">
@@ -1840,6 +1832,20 @@
               <div class="field-control">
                 <input type="number" id="aim-aim_custom_snap_inset_px" data-key="aim_custom_snap_inset_px" data-advanced="1" data-type="number" min="0" max="100" step="1">
                 <span class="field-slider-value">px</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Aim X Offset</div><div class="field-desc">Percent of the box width. Negative moves the point left</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_x_offset_frac" data-key="aim_x_offset_frac" data-type="number" min="-100" max="100" step="1">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Aim Y Offset</div><div class="field-desc">Percent of the box height. Positive moves the point down</div></div>
+              <div class="field-control">
+                <input type="number" id="aim-aim_y_offset_frac" data-key="aim_y_offset_frac" data-type="number" min="-100" max="100" step="1">
+                <span class="field-slider-value">%</span>
               </div>
             </div>
             <div class="field-card">
@@ -2420,15 +2426,8 @@
 
           <div class="modules">
           <section class="module">
-          <div class="field-group-title">Display</div>
+          <div class="field-group-title">Boxes</div>
           <div class="field-group">
-            <div class="micro-grid" data-cols="2" data-kind="toggles">
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Show FOV</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_fov" data-key="show_fov" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
             <div class="field-card">
               <div class="field-info"><div class="field-title">Show Boxes</div></div>
               <div class="field-control">
@@ -2443,7 +2442,6 @@
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="vis-box_full_rect" data-key="box_full_rect" data-type="bool"><span class="slider"></span></label>
               </div>
-            </div>
             </div>
             <div class="field-card">
               <div class="field-info">
@@ -2465,113 +2463,11 @@
                 <span class="field-slider-value">%</span>
               </div>
             </div>
-            <div class="field-card" id="vis-fov-thickness-card">
-              <div class="field-info">
-                <div class="field-title">FOV Line Thickness</div>
-                <div class="field-desc">Width of the FOV box or ellipse.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="vis-fov_line_thickness" data-key="fov_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="vis-range-thickness-card">
-              <div class="field-info">
-                <div class="field-title">Detection Range Line Thickness</div>
-                <div class="field-desc">Width of the detection range outline.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="vis-detect_range_line_thickness" data-key="detect_range_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="vis-tracer-thickness-card">
-              <div class="field-info">
-                <div class="field-title">Tracer Line Thickness</div>
-                <div class="field-desc">Width of the line from screen centre to each target.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="vis-tracer_line_thickness" data-key="tracer_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="field-card" id="vis-tracer-origin-card">
-              <div class="field-info">
-                <div class="field-title">Tracer From Bottom Centre</div>
-                <div class="field-desc">Start each tracer line at the bottom-centre of the screen instead of the crosshair.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-tracer_from_bottom" data-key="tracer_from_bottom" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card" id="vis-marker-thickness-card">
-              <div class="field-info">
-                <div class="field-title">Predicted Aim Point Thickness</div>
-                <div class="field-desc">Width of the predicted aim point circle.</div>
-              </div>
-              <div class="field-control">
-                <input type="number" id="vis-aim_marker_line_thickness" data-key="aim_marker_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
-                <span class="field-slider-value">px</span>
-              </div>
-            </div>
-            <div class="micro-grid" data-cols="2" data-kind="toggles">
             <div class="field-card">
               <div class="field-info"><div class="field-title">Show Confidence</div></div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="vis-show_confidence" data-key="show_confidence" data-type="bool"><span class="slider"></span></label>
               </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info"><div class="field-title">Show Detection Range</div></div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_detect_range" data-key="show_detect_range" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card">
-              <div class="field-info">
-                <div class="field-title">Tracer Line</div>
-                <div class="field-desc">Draw a line from screen centre to each detected target</div>
-              </div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_tracer_line" data-key="show_tracer_line" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card" id="vis-aim-marker-card">
-              <div class="field-info">
-                <div class="field-title">Predicted Aim Point</div>
-                <div class="field-desc">Draw a second marker at the locked target's post-prediction/Kalman point.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_aim_prediction_marker" data-key="show_aim_prediction_marker" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card" id="vis-anchor-debug-card">
-              <div class="field-info">
-                <div class="field-title">Anchor Box Debug</div>
-                <div class="field-desc">Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page).</div>
-              </div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_anchor_debug" data-key="show_anchor_debug" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card" id="vis-target-link-card">
-              <div class="field-info">
-                <div class="field-title">Target Link</div>
-                <div class="field-desc">Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point.</div>
-              </div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_target_link" data-key="show_target_link" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="field-card" id="vis-stick-gauge-card">
-              <div class="field-info">
-                <div class="field-title">Stick Gauge</div>
-                <div class="field-desc">Draw a circle showing the virtual stick position and dead zones (vigem_network mouse method only).</div>
-              </div>
-              <div class="field-control">
-                <label class="switch"><input type="checkbox" id="vis-show_stick_gauge" data-key="show_stick_gauge" data-type="bool"><span class="slider"></span></label>
-              </div>
-            </div>
             </div>
             <div class="field-card">
               <div class="field-info">
@@ -2596,6 +2492,130 @@
               </div>
               <div class="field-control">
                 <input type="number" id="vis-chroma_box_speed" data-key="chroma_box_speed" data-advanced="1" data-type="number" min="0" max="20" step="1">
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module">
+          <div class="field-group-title">FOV &amp; Detection Range</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Show FOV</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_fov" data-key="show_fov" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="vis-fov-thickness-card">
+              <div class="field-info">
+                <div class="field-title">FOV Line Thickness</div>
+                <div class="field-desc">Width of the FOV box or ellipse.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="vis-fov_line_thickness" data-key="fov_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info"><div class="field-title">Show Detection Range</div></div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_detect_range" data-key="show_detect_range" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="vis-range-thickness-card">
+              <div class="field-info">
+                <div class="field-title">Detection Range Line Thickness</div>
+                <div class="field-desc">Width of the detection range outline.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="vis-detect_range_line_thickness" data-key="detect_range_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module">
+          <div class="field-group-title">Tracer &amp; Markers</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Tracer Line</div>
+                <div class="field-desc">Draw a line from screen centre to each detected target</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_tracer_line" data-key="show_tracer_line" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="vis-tracer-thickness-card">
+              <div class="field-info">
+                <div class="field-title">Tracer Line Thickness</div>
+                <div class="field-desc">Width of the line from screen centre to each target.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="vis-tracer_line_thickness" data-key="tracer_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+            <div class="field-card" id="vis-tracer-origin-card">
+              <div class="field-info">
+                <div class="field-title">Tracer From Bottom Centre</div>
+                <div class="field-desc">Start each tracer line at the bottom-centre of the screen instead of the crosshair.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-tracer_from_bottom" data-key="tracer_from_bottom" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="vis-aim-marker-card">
+              <div class="field-info">
+                <div class="field-title">Predicted Aim Point</div>
+                <div class="field-desc">Draw a second marker at the locked target's post-prediction/Kalman point.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_aim_prediction_marker" data-key="show_aim_prediction_marker" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="vis-marker-thickness-card">
+              <div class="field-info">
+                <div class="field-title">Predicted Aim Point Thickness</div>
+                <div class="field-desc">Width of the predicted aim point circle.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="vis-aim_marker_line_thickness" data-key="aim_marker_line_thickness" data-advanced="1" data-type="number" min="1" max="10" step="1">
+                <span class="field-slider-value">px</span>
+              </div>
+            </div>
+            <div class="field-card" id="vis-target-link-card">
+              <div class="field-info">
+                <div class="field-title">Target Link</div>
+                <div class="field-desc">Draw a line between the two nearby detections that compete for the aim: green = the one closer to the crosshair, pink = the other. A picture of the relationship only, not an aim point.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_target_link" data-key="show_target_link" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+          </div>
+          </section>
+
+          <section class="module" id="vis-debug-module">
+          <div class="field-group-title">Debug Overlays</div>
+          <div class="field-group">
+            <div class="field-card" id="vis-anchor-debug-card">
+              <div class="field-info">
+                <div class="field-title">Anchor Box Debug</div>
+                <div class="field-desc">Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page).</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_anchor_debug" data-key="show_anchor_debug" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card" id="vis-stick-gauge-card">
+              <div class="field-info">
+                <div class="field-title">Stick Gauge</div>
+                <div class="field-desc">Draw a circle showing the virtual stick position and dead zones (vigem_network mouse method only).</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-show_stick_gauge" data-key="show_stick_gauge" data-type="bool"><span class="slider"></span></label>
               </div>
             </div>
           </div>
@@ -3081,6 +3101,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=54"></script>
+  <script src="app.js?v=55"></script>
 </body>
 </html>

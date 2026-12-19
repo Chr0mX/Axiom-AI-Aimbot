@@ -11,6 +11,7 @@ from qfluentwidgets import (
     PushButton, BodyLabel, ComboBox, SubtitleLabel, CaptionLabel, isDarkTheme
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
+from ..components.appearance_group import AppearanceGroup
 
 from ..base_page import BasePage
 from core.paths import src_dir
@@ -68,6 +69,10 @@ class OtherPage(BasePage):
         self.languageCard.hBoxLayout.addSpacing(16)
 
         # === Performance ===
+        # Interface look, accent, animations, navigation dock, acrylic (moved here from the Visuals page).
+        self.appearanceGroup = AppearanceGroup(self.scrollWidget)
+        self.windowAlphaCard = self.appearanceGroup.windowAlphaCard      # advanced card, registered below
+
         self.perfGroup = SettingCardGroup(t("performance_settings", "Performance"), self.scrollWidget)
 
         self.threadPriorityCombo = ComboBox()
@@ -146,24 +151,23 @@ class OtherPage(BasePage):
         self.recoilImportCard.hBoxLayout.addSpacing(16)
         self._refreshRecoilImportText()
 
-        # === 程式控制 ===
-        self.programGroup = SettingCardGroup(t("program_control"), self.scrollWidget)
+        # === Console window and Exit & Save: part of the Application group (the page is already "Other") ===
 
         # 顯示終端視窗
         self.showConsoleCard = SwitchSettingCard(
             FluentIcon.COMMAND_PROMPT,
             t("show_console"),
             t("show_console_desc", "Log window. The app keeps running while text in this window is selected."),
-            parent=self.programGroup
+            parent=self.appSettingsGroup
         )
 
         # 離開並儲存
-        self.exitSaveBtn = PrimaryPushButton(t("exit_and_save"))
+        self.exitSaveBtn = PrimaryPushButton(t("exit_and_save").replace("&", "&&"))
         self.exitSaveCard = SettingCard(
             FluentIcon.POWER_BUTTON,
             t("exit_and_save"),
             "",
-            self.programGroup
+            self.appSettingsGroup
         )
         self.exitSaveCard.hBoxLayout.addWidget(self.exitSaveBtn, 0, Qt.AlignmentFlag.AlignRight)
         self.exitSaveCard.hBoxLayout.addSpacing(16)
@@ -349,7 +353,10 @@ class OtherPage(BasePage):
         """排版所有控制項"""
         # Application settings
         self.appSettingsGroup.addSettingCard(self.languageCard)
+        self.appSettingsGroup.addSettingCard(self.showConsoleCard)
+        self.appSettingsGroup.addSettingCard(self.exitSaveCard)
         self.addContent(self.appSettingsGroup)
+        self.addContent(self.appearanceGroup)
 
         # Performance
         self.perfGroup.addSettingCard(self.threadPriorityCard)
@@ -364,9 +371,6 @@ class OtherPage(BasePage):
         self.addContent(self.attachGroup)
 
         # 程式控制
-        self.programGroup.addSettingCard(self.showConsoleCard)
-        self.programGroup.addSettingCard(self.exitSaveCard)
-        self.addContent(self.programGroup)
 
         # Remote Control
         self.webControlGroup.addSettingCard(self.webControlEnableCard)
@@ -434,7 +438,7 @@ class OtherPage(BasePage):
         (components/advanced.py). Their values are never touched; the page's own visibility
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
-pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPortCard
+pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPortCard windowAlphaCard
             """.split())
 
     def _connectSignals(self):
@@ -487,6 +491,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             return
 
         self.showConsoleCard.setChecked(self._config.show_console)
+        self.appearanceGroup.setConfig(self._config)
 
         _prio_rev = {"normal": "Normal", "above_normal": "Above Normal",
                      "high": "High", "time_critical": "Time Critical"}
@@ -1056,6 +1061,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
     def retranslateUi(self):
         """刷新翻譯"""
         super().retranslateUi()
+        self.appearanceGroup.retranslate()
         self.recoilImportCard.titleLabel.setText(t("recoil_import_title", "Recoil Patterns"))
         self.recoilImportBtn.setText(t("recoil_import_btn", "Import from JSON…"))
         self._refreshRecoilImportText()
@@ -1067,7 +1073,6 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.appSettingsGroup.titleLabel.setText(t("app_settings", "Application"))
         self.languageCard.titleLabel.setText(t("language_settings", "Language"))
         self.languageBtn.setText(t("change_language", "Change Language"))
-        self.programGroup.titleLabel.setText(t("program_control"))
 
         # Performance
         self.perfGroup.titleLabel.setText(t("performance_settings", "Performance"))
@@ -1091,7 +1096,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.showConsoleCard.contentLabel.setText(
             t("show_console_desc", "Log window. The app keeps running while text in this window is selected."))
         self.exitSaveCard.titleLabel.setText(t("exit_and_save"))
-        self.exitSaveBtn.setText(t("exit_and_save"))
+        self.exitSaveBtn.setText(t("exit_and_save").replace("&", "&&"))   # a bare & would be a mnemonic
 
         # Remote Control (Web Control API)
         self.webControlGroup.titleLabel.setText(t("web_control_settings", "Remote Control"))

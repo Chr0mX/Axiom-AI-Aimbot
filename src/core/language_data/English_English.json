@@ -322,7 +322,7 @@
   "min_lock_duration": "Minimum Target Lock Duration",
   "min_lock_duration_desc": "A lock can't be swapped for another target sooner than this after it was acquired. Never delays releasing a target that is really gone.",
   "tracking_needs_sticky": "Needs Sticky Target Lock",
-  "tracking_needs_sticky_desc": "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Tracking on the Aim page, where the other lock settings are too.",
+  "tracking_needs_sticky_desc": "Keeping a lock outside the shrunk FOV needs Sticky Target Lock - turn it on under Target Lock & Switching on the Aim page, where the other lock settings are too.",
   "tracking_confidence": "Tracking Confidence",
   "tracking_confidence_desc": "Minimum confidence to KEEP an existing lock. A new target still needs Min Confidence (Inference page, Detection Settings), so a lock survives brief confidence dips. 0 = same as Min Confidence.",
   "target_switch_threshold": "Target Switch Threshold",
@@ -577,7 +577,7 @@
   "show_advanced_settings": "Show advanced settings",
   "show_advanced_settings_desc": "Also show fine-tuning options. Hidden options keep their values.",
   "show_aim_prediction_marker": "Predicted Aim Point",
-  "show_aim_prediction_marker_hint": "Draw a second marker at the locked target's post-prediction point (only while Target Tracking's prediction or Kalman is on)",
+  "show_aim_prediction_marker_hint": "Draw a second marker at the locked target's post-prediction point (only while the Aim Lead or Kalman Filter is on)",
   "show_anchor_debug": "Anchor Box Debug",
   "show_anchor_debug_hint": "Draw the predicted box, current and predicted centre, a direction arrow, velocity and prediction confidence for the locked target (needs Anchor Box Prediction on the Inference page)",
   "recoil_group": "Recoil Pattern",
@@ -862,5 +862,11 @@
   "aim_y_offset_frac_desc": "Shift the aim point up or down, as a % of the box height (positive = down)",
   "head_width_ratio_desc": "Width of the head zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the head",
   "head_height_ratio_desc": "Height of the head zone, as % of the box height. Sets the Head aim point and the auto-fire head zone. Body Height = 100% - Head Height",
-  "body_width_ratio_desc": "Width of the body zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the body"
+  "body_width_ratio_desc": "Width of the body zone, as % of the box width. Used by auto-fire to decide when the crosshair is on the body",
+  "target_lock_group": "Target Lock & Switching",
+  "aim_lead_group": "Aim Lead & Smoothing",
+  "display_boxes_group": "Boxes",
+  "display_fov_group": "FOV & Detection Range",
+  "display_lines_group": "Tracer & Markers",
+  "display_debug_group": "Debug Overlays"
 }
