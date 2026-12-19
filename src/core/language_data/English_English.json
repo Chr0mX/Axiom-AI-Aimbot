@@ -831,5 +831,17 @@
   "mp_note_rtt": "Link delay to Axiom: {ms} ms (the target appeared that much later than it was spawned).",
   "mp_record_note_web": "The Web overlay page shows the targets full screen on the PC your mouse is plugged into and captures the mouse there. Only mouse movement and buttons are sent, only while it runs.",
   "mp_capture_web": "Browser Pointer Lock: raw movement where the browser supports it (Chromium). Times come from the browser; the measured rate is stored and shown after the run.",
-  "mp_web_no_move": "No mouse movement has arrived from the page yet. The mouse must be plugged into the PC that shows the page (through MAKCU)."
+  "mp_web_no_move": "No mouse movement has arrived from the page yet. The mouse must be plugged into the PC that shows the page (through MAKCU).",
+  "mp_input_from": "Mouse movement from",
+  "mp_input_browser": "The overlay page (browser, raw)",
+  "mp_input_makcu": "MAKCU (estimated, V4)",
+  "mp_record_note_makcu": "The Web overlay page shows the targets full screen on the PC your mouse is plugged into. The mouse movement is read from the MAKCU by Axiom, not by the page. Only mouse movement and buttons are used, only while it runs.",
+  "mp_capture_makcu": "MAKCU V4 has no movement stream: the position estimate (km.getpos) is polled about 1,500 times a second and differenced. Times are poll times and the rate and scaling are estimates; the profile is marked as such.",
+  "mp_note_makcu": "Movement was estimated from the MAKCU position (km.getpos) polled at about {hz} Hz ({rt} ms round trip): times are poll times, and scaling and acceleration are not guaranteed to match the mouse's raw counts.",
+  "mp_note_recentre": "The pointer estimate was re-centred {n} time(s); a little movement can be missing at each one.",
+  "mp_makcu_needed": "Connect the MAKCU first",
+  "mp_makcu_needed_desc": "MAKCU input needs a connected MAKCU V4 (Keys & HW). Connect it, or pick the overlay page as the input.",
+  "mp_stopped_input": "Stopped: the MAKCU stopped answering.",
+  "mp_web_error": "Last start failed: {e}",
+  "mp_web_body_makcu": "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the recorder by itself), then click in the page. Axiom reads the mouse movement from the MAKCU while it runs."
 }

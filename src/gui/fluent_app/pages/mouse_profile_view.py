@@ -56,12 +56,36 @@ def _quality_lines(s: dict) -> list:
     return out
 
 
+def _makcu_v4_ready() -> bool:
+    """A connected MAKCU V4 whose position estimate can stand in for a movement stream."""
+    try:
+        from win_utils.makcu_mouse import makcu_mouse
+        return bool(makcu_mouse.is_connected() and makcu_mouse.is_mak_api)
+    except Exception:
+        return False
+
+
+def _makcu_motion_factory(clock):
+    from core.makcu_motion import ExclusiveSerialLink, MakcuMotionSource
+    from win_utils.makcu_mouse import makcu_mouse
+    return MakcuMotionSource(ExclusiveSerialLink(makcu_mouse), clock)
+
+
 def _remote_notes(meta: dict) -> list:
     """Quality caveats for a recording made through the browser."""
     remote = meta.get("remote") or {}
     if not remote:
         return []
     out = []
+    if remote.get("input") == "makcu":
+        mk = remote.get("makcu") or {}
+        out.append(t("mp_note_makcu", "Movement was estimated from the MAKCU position (km.getpos) polled at about {hz} Hz ({rt} ms round trip): "
+                                      "times are poll times, and scaling and acceleration are not guaranteed to match the mouse's raw counts.")
+                   .format(hz=int(mk.get("poll_hz") or 0), rt=mk.get("round_trip_ms_median")))
+        if mk.get("recentres"):
+            out.append(t("mp_note_recentre", "The pointer estimate was re-centred {n} time(s); a little movement can be missing at each one.")
+                       .format(n=mk["recentres"]))
+        return out
     if abs(float(remote.get("dpr", 1.0)) - 1.0) > 0.01:
         out.append(t("mp_note_dpr", "The browser ran at {p} % display scaling. Browsers may report movement in scaled pixels, so the counts "
                                      "can differ from the mouse's real counts. Use 100 % scaling and browser zoom for exact counts.")
@@ -146,7 +170,8 @@ def _dark(widget) -> bool:
 class RecordSettingsDialog(MessageBoxBase):
     """Duration, theme and cursor speed, plus what the capture will use. ``values()`` after ``exec()``."""
 
-    def __init__(self, parent, theme, duration_s, scale, raw_available, target="auto", auto_target="local"):
+    def __init__(self, parent, theme, duration_s, scale, raw_available, target="auto", auto_target="local",
+                 mouse_input="auto", auto_input="browser"):
         super().__init__(parent)
         self._theme = theme if theme in THEMES else "range_grid"
         self.viewLayout.addWidget(StrongBodyLabel(t("mp_record_title", "Record a mouse profile")))
@@ -166,6 +191,22 @@ class RecordSettingsDialog(MessageBoxBase):
         drow.addWidget(self.destCombo)
         drow.addStretch(1)
         self.viewLayout.addLayout(drow)
+        irow = QHBoxLayout()
+        self.inputLabel = BodyLabel(t("mp_input_from", "Mouse movement from"))
+        irow.addWidget(self.inputLabel)
+        self.inputCombo = ComboBox()
+        name_browser = t("mp_input_browser", "The overlay page (browser, raw)")
+        name_makcu = t("mp_input_makcu", "MAKCU (estimated, V4)")
+        self.inputCombo.addItem(f"{t('mp_dest_auto', 'Auto')}: {name_makcu if auto_input == 'makcu' else name_browser}", userData="auto")
+        self.inputCombo.addItem(name_browser, userData="browser")
+        self.inputCombo.addItem(name_makcu, userData="makcu")
+        self.inputCombo.setCurrentIndex({"auto": 0, "browser": 1, "makcu": 2}.get(mouse_input, 0))
+        self.inputCombo.setMinimumWidth(260)
+        irow.addWidget(self.inputCombo)
+        irow.addStretch(1)
+        self.inputRow = irow
+        self.viewLayout.addLayout(irow)
+        self._autoInput = auto_input
         row = QHBoxLayout()
         row.addWidget(BodyLabel(t("mp_duration", "Duration")))
         self._chips = []
@@ -215,6 +256,7 @@ class RecordSettingsDialog(MessageBoxBase):
         self.captureLabel.setWordWrap(True)
         self.viewLayout.addWidget(self.captureLabel)
         self.destCombo.currentIndexChanged.connect(lambda _i: self._syncDest())
+        self.inputCombo.currentIndexChanged.connect(lambda _i: self._syncDest())
         self._syncDest()
         self.yesButton.setText(t("mp_start", "Start"))
         self.cancelButton.setText(t("mp_cancel", "Cancel"))
@@ -224,7 +266,18 @@ class RecordSettingsDialog(MessageBoxBase):
         """The two captions describe whichever recorder the choice will start."""
         pick = self.target()
         web = (self._autoTarget if pick == "auto" else pick) == "web"
-        if web:
+        self.inputLabel.setVisible(web)
+        self.inputCombo.setVisible(web)
+        ipick = self.mouseInput()
+        makcu = web and (self._autoInput if ipick == "auto" else ipick) == "makcu"
+        if web and makcu:
+            self.noteLabel.setText(t("mp_record_note_makcu", "The Web overlay page shows the targets full screen on the PC your mouse is plugged "
+                                                             "into. The mouse movement is read from the MAKCU by Axiom, not by the page. Only mouse "
+                                                             "movement and buttons are used, only while it runs."))
+            self.captureLabel.setText(t("mp_capture_makcu", "MAKCU V4 has no movement stream: the position estimate (km.getpos) is polled about 1,500 "
+                                                            "times a second and differenced. Times are poll times and the rate and scaling are "
+                                                            "estimates; the profile is marked as such."))
+        elif web:
             self.noteLabel.setText(t("mp_record_note_web", "The Web overlay page shows the targets full screen on the PC your mouse is plugged "
                                                            "into and captures the mouse there. Only mouse movement and buttons are sent, only "
                                                            "while it runs."))
@@ -258,6 +311,9 @@ class RecordSettingsDialog(MessageBoxBase):
 
     def target(self):
         return self.destCombo.currentData() or "auto"
+
+    def mouseInput(self):
+        return self.inputCombo.currentData() or "auto"
 
 
 class SummaryDialog(MessageBoxBase):
@@ -311,9 +367,14 @@ class RemoteRecordDialog(MessageBoxBase):
         super().__init__(parent)
         self._rec = rec
         self.viewLayout.addWidget(StrongBodyLabel(t("mp_web_title", "Recording on the Web overlay page")))
-        note = CaptionLabel(t(
-            "mp_web_body", "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the "
-                           "recorder by itself), then click in the page. Only mouse movement and buttons are sent, only for this run."))
+        if getattr(rec, "input_source", "browser") == "makcu":
+            note = CaptionLabel(t(
+                "mp_web_body_makcu", "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the "
+                                     "recorder by itself), then click in the page. Axiom reads the mouse movement from the MAKCU while it runs."))
+        else:
+            note = CaptionLabel(t(
+                "mp_web_body", "Open the Web ESP overlay on the PC your mouse is plugged into (an already open page switches to the "
+                               "recorder by itself), then click in the page. Only mouse movement and buttons are sent, only for this run."))
         note.setWordWrap(True)
         self.viewLayout.addWidget(note)
         self.urlLabel = BodyLabel(url or t("mp_web_no_url", "(the overlay address is unknown: is Web ESP enabled?)"))
@@ -342,7 +403,10 @@ class RemoteRecordDialog(MessageBoxBase):
     def statusText(self, st):
         state = st["state"]
         if state == "waiting":
-            return t("mp_web_waiting", "Waiting for the overlay page. Open it and click anywhere to start.")
+            text = t("mp_web_waiting", "Waiting for the overlay page. Open it and click anywhere to start.")
+            if st.get("error"):
+                text += "\n" + t("mp_web_error", "Last start failed: {e}").format(e=st["error"])
+            return text
         if state == "active":
             if st["phase"] == "countdown":
                 return t("mp_web_countdown", "Page connected ({ip}). Starting in {s} s...").format(ip=st["client_ip"], s=max(1, round(st["remaining_s"])))
@@ -523,13 +587,16 @@ class MouseProfileView:
         from core.mouse_recorder import RawInputSource
         dlg = RecordSettingsDialog(self._window(), theme, duration, scale, RawInputSource.available(),
                                    getattr(cfg, "mouse_profile_target", "auto"),
-                                   remote_recorder.default_destination(cfg) if cfg is not None else "local")
+                                   remote_recorder.default_destination(cfg) if cfg is not None else "local",
+                                   getattr(cfg, "mouse_profile_input", "auto"),
+                                   remote_recorder.resolve_input(cfg, _makcu_v4_ready()) if cfg is not None else "browser")
         if not dlg.exec():
             return
         theme, duration, scale = dlg.values()
         if cfg is not None:
             cfg.mouse_profile_theme, cfg.mouse_profile_duration_s, cfg.mouse_profile_cursor_scale = theme, duration, scale
             cfg.mouse_profile_target = dlg.target()
+            cfg.mouse_profile_input = dlg.mouseInput()
         self._launch(theme, duration, scale)
 
     def _launch(self, theme, duration, scale):
@@ -559,7 +626,14 @@ class MouseProfileView:
                 notify(win, "error", t("mp_web_failed", "Could not start the Web overlay server"),
                        t("mp_web_failed_desc", "Check the Web ESP ports on the Visuals page."))
                 return
-        rec = remote_recorder.RemoteRecorder(theme=theme, duration_s=duration, px_per_count=scale)
+        ready = _makcu_v4_ready()
+        source = remote_recorder.resolve_input(cfg, ready)
+        if source == "makcu" and not ready:
+            notify(win, "error", t("mp_makcu_needed", "Connect the MAKCU first"),
+                   t("mp_makcu_needed_desc", "MAKCU input needs a connected MAKCU V4 (Keys & HW). Connect it, or pick the overlay page as the input."))
+            return
+        rec = remote_recorder.RemoteRecorder(theme=theme, duration_s=duration, px_per_count=scale, input_source=source,
+                                             motion_factory=_makcu_motion_factory if source == "makcu" else None)
         if not remote_recorder.register(rec):
             notify(win, "warning", t("mp_web_busy", "A web recording is already open"), "")
             return
@@ -581,7 +655,8 @@ class MouseProfileView:
                   "focus_lost": t("mp_stopped_focus", "Stopped: the recorder window lost focus."),
                   "overflow": t("mp_stopped_overflow", "Stopped: the event buffer was full."),
                   "abort": t("mp_stopped_abort", "The recorder window was closed."),
-                  "disconnected": t("mp_stopped_disconnected", "Stopped: the overlay page stopped sending data.")}.get(session.reason, "")
+                  "disconnected": t("mp_stopped_disconnected", "Stopped: the overlay page stopped sending data."),
+                  "input_lost": t("mp_stopped_input", "Stopped: the MAKCU stopped answering.")}.get(session.reason, "")
         try:
             rec = session.result()
         except ProfileError as exc:

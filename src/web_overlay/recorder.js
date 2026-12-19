@@ -29,6 +29,7 @@
   let nSeen = 0, nMoves = 0, nClicks = 0;   // diagnostics: events that reached the page / moved / clicked
   let note = "", doneAt = 0, flushTimer = 0;
   let tw = 0, th = 0;        // canvas size sent at join (CSS px)
+  let makcu = false;         // movement comes from the MAKCU (read by Axiom); the page only draws
   let stopSent = false;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -104,7 +105,7 @@
   // ── input ───────────────────────────────────────────────────────
   // Browsers may report a fractional movement (display scaling); carry the remainder so no distance is lost.
   function pushMove(e) {
-    if (phase !== "live") return;
+    if (phase !== "live" || makcu) return;     // with MAKCU input Axiom reads the movement itself; the page only draws
     nSeen++;
     let vx = e.movementX + remX, vy = e.movementY + remY;
     const dx = Math.round(vx), dy = Math.round(vy);
@@ -133,6 +134,7 @@
     return (e) => {
       if (phase !== "live") return;
       e.preventDefault();
+      if (makcu) return;
       if (down) nClicks++;
       queue.push([Math.round((e.timeStamp - t0) * 1000), 0, 0, e.buttons & 31, down ? 1 : 2]);
     };
@@ -191,14 +193,15 @@
     } catch (e) { fail("Could not reach Axiom."); return; }
     if (!data.ok) {
       fail({ busy: "Another page is already recording.", canvas_too_small: "This window is too small.",
-             no_session: "Axiom is no longer waiting." }[data.reason] || "Axiom refused the recording.");
+             no_session: "Axiom is no longer waiting." }[data.reason] ||
+           (data.reason === "input_failed" ? "Axiom could not read the MAKCU" + (data.detail ? ": " + data.detail : ".") : "Axiom refused the recording."));
       return;
     }
-    sess = data; key = data.k;
+    sess = data; key = data.k; makcu = data.input === "makcu";
     cur = [tw / 2, th / 2]; remX = remY = 0; queue = []; srv = null; stopSent = false; failures = 0; useRaw = false; rawLast = 0; nSeen = nMoves = nClicks = 0;
     phase = "live";
     attach();
-    flushTimer = setInterval(flush, FLUSH_MS);
+    flushTimer = setInterval(flush, makcu ? 10 : FLUSH_MS);   // the picture comes from Axiom, so poll it faster
   }
   function fail(msg) {
     note = msg; phase = "ready";
@@ -265,7 +268,8 @@
       ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2);
       ctx.lineWidth = 2; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.stroke();
     }
-    // cursor
+    // cursor: drawn locally from the page's own mouse events, or from Axiom's state when the MAKCU supplies the movement
+    if (makcu && srv && srv.cur) { cur = srv.cur; }
     ctx.strokeStyle = "rgba(255,255,255,0.92)"; ctx.lineWidth = 2; ctx.beginPath();
     ctx.moveTo(cur[0] - 11, cur[1]); ctx.lineTo(cur[0] - 3, cur[1]); ctx.moveTo(cur[0] + 3, cur[1]); ctx.lineTo(cur[0] + 11, cur[1]);
     ctx.moveTo(cur[0], cur[1] - 11); ctx.lineTo(cur[0], cur[1] - 3); ctx.moveTo(cur[0], cur[1] + 3); ctx.lineTo(cur[0], cur[1] + 11);
@@ -277,8 +281,17 @@
     text(ctx, counting ? "Get ready" : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, w / 2, 28, 14, "rgba(255,255,255,0.9)", "center");
     text(ctx, srv ? `Hits ${srv.hits}/${srv.clicks}   ${srv.hz ? srv.hz + " Hz" : "-- Hz"}` : "", w - 24, 28, 14, "rgba(255,255,255,0.9)", "right");
     const sinceMs = performance.now() - t0, lateMs = (sess.countdown_s + 2.5) * 1000;
-    text(ctx, `moves ${nMoves}   clicks ${nClicks}`, w - 24, h - 24, 13, "rgba(255,255,255,0.55)", "right");
-    if (sinceMs > lateMs && nMoves === 0) {
+    if (makcu) {
+      text(ctx, "input: MAKCU (estimated)", w - 24, h - 24, 13, "rgba(255,255,255,0.55)", "right");
+      if (sinceMs > lateMs && srv && !srv.hz) {
+        ctx.fillStyle = "rgba(120,20,20,0.85)"; ctx.fillRect(w / 2 - 330, h / 2 + 120, 660, 70);
+        text(ctx, "No movement from the MAKCU yet.", w / 2, h / 2 + 144, 18, "#fff", "center");
+        text(ctx, "Move the mouse that is plugged into the MAKCU. Axiom reads it from the device.", w / 2, h / 2 + 172, 14, "rgba(255,255,255,0.85)", "center");
+      }
+    } else {
+      text(ctx, `moves ${nMoves}   clicks ${nClicks}`, w - 24, h - 24, 13, "rgba(255,255,255,0.55)", "right");
+    }
+    if (!makcu && sinceMs > lateMs && nMoves === 0) {
       ctx.fillStyle = "rgba(120,20,20,0.85)"; ctx.fillRect(w / 2 - 330, h / 2 + 120, 660, 70);
       text(ctx, nSeen > 0 ? "Mouse events arrive but carry no movement." : "No mouse movement is reaching this page.", w / 2, h / 2 + 144, 18, "#fff", "center");
       text(ctx, "The mouse must be plugged into this PC (through MAKCU) and used over this window.", w / 2, h / 2 + 172, 14, "rgba(255,255,255,0.85)", "center");

@@ -119,6 +119,34 @@ Why the browser and not MAKCU itself: MAKCU V4 has **no movement stream** (only 
 `km.mouse` exist on V3 only, and `km.getpos` is a clamped position estimate you would have to poll. The browser sees the
 mouse on the PC it is plugged into, with real timestamps.
 
+### Movement from the MAKCU (V4) instead of the browser
+
+MAKCU V4 has no movement stream, and a browser can only see a mouse plugged into its own PC. **Mouse movement from**
+(Auto / The overlay page / MAKCU) lets Axiom read the movement from the MAKCU while the overlay page only draws.
+`core/makcu_motion.py`:
+
+- It polls `km.getpos()` (the firmware's pointer estimate, "from every mouse report the PC accepted") back to back and
+  differences the answers. On a real V4 the probe (`tools/makcu_getpos_probe.py`) measured about 1,490 polls/s with a 0.65 ms
+  round trip and no failures, so each mouse report is usually seen by one poll.
+- It is an **estimate**: event times are the times the answers arrived (up to one poll late), the position may or may not be
+  raw counts (the probe cannot tell), and the position is clamped to the virtual screen. `km.screen` is set to 32767 x 32767
+  for the run and restored afterwards; the pointer is re-centred before it reaches an edge (the movement in that one poll is
+  lost and counted). The profile is marked `capture_mode = "makcu_getpos"` and `meta.remote.makcu` holds the poll rate,
+  round trip and re-centres.
+- Buttons come from the device's normal button stream (binary `53` frames) parsed in the same loop.
+- **Why the port is borrowed:** Axiom's stream reader treats `km.` plus a byte as a button frame, so a `km.getpos(...)`
+  reply would look like a button press (aim engaged). `ExclusiveSerialLink` pauses that reader for the capture (the same
+  mechanism `_query_info()` uses), the source parses the wire itself (`MixedParser`: binary frames + ASCII replies) and the
+  button frames it saw are handed back to the reader on the way out, so a button held across the capture ends up right.
+- The session clock is Axiom's (`perf_counter` since the join); the page only sends a heartbeat and draws the state it gets
+  back (every 10 ms in this mode), so the cursor on the page lags by about one round trip. The page still locks the pointer
+  so the real mouse cannot click other windows on that PC, but its events are not used.
+- Ends like the browser mode, plus `input_lost` when the MAKCU stops answering.
+
+Not verified on a device: the end-to-end capture inside Axiom with its stream reader running (only a fake device and the
+standalone probe), whether `km.getpos` is raw counts, and feel. Compare a MAKCU recording with a browser recording of the
+same mouse before trusting its scaling.
+
 Known limits: Pointer Lock with unadjusted movement is Chromium only (Firefox and Safari fall back to a plain lock and the
 profile is marked). Chromium may report movement in scaled pixels at a display scaling other than 100 %, so counts can
 differ from the mouse's real counts (the summary says so; use 100 % scaling and browser zoom for exact counts). Browsers

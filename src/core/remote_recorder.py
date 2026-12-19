@@ -56,6 +56,20 @@ def default_destination(config) -> str:
     return "local"
 
 
+def resolve_input(config, makcu_ready: bool) -> str:
+    """``"makcu"`` or ``"browser"``: where the mouse movement comes from on the web overlay path.
+
+    ``auto`` picks the MAKCU estimate when a V4 MAKCU is connected (the browser only sees a mouse plugged into its own PC,
+    which is the case that did not work for MAKCU setups), else the browser.
+    """
+    choice = str(getattr(config, "mouse_profile_input", "auto"))
+    if choice == "makcu":
+        return "makcu"
+    if choice == "browser":
+        return "browser"
+    return "makcu" if makcu_ready else "browser"
+
+
 def resolve_destination(config) -> str:
     choice = str(getattr(config, "mouse_profile_target", "auto"))
     return choice if choice in ("local", "web") else default_destination(config)
@@ -86,7 +100,9 @@ class RemoteRecorder:
 
     def __init__(self, *, theme: str, duration_s: float, px_per_count: float, countdown_s: float = COUNTDOWN_S,
                  wait_timeout_s: float = WAIT_TIMEOUT_S, silence_s: float = SILENCE_S,
-                 mono: Callable[[], float] = time.monotonic) -> None:
+                 mono: Callable[[], float] = time.monotonic, input_source: str = "browser",
+                 motion_factory: Optional[Callable[[Callable[[], int]], Any]] = None,
+                 perf: Callable[[], int] = time.perf_counter_ns) -> None:
         self.theme_key = theme_for(theme).key
         self.duration_s = float(duration_s)
         self.px_per_count = float(px_per_count)
@@ -94,6 +110,12 @@ class RemoteRecorder:
         self.wait_timeout_s = float(wait_timeout_s)
         self.silence_s = float(silence_s)
         self._mono = mono
+        self.input_source = "makcu" if input_source == "makcu" and motion_factory is not None else "browser"
+        self._motion_factory = motion_factory
+        self._motion = None                 # the MAKCU movement source while a makcu-input session runs
+        self._motion_stats: dict = {}
+        self._perf = perf
+        self._base_ns = 0
         self._lock = threading.RLock()
         self.state = WAITING
         self.session: Optional[RecorderSession] = None
@@ -111,6 +133,8 @@ class RemoteRecorder:
     # -- clock --------------------------------------------------------------------------------------------------
 
     def _clock_ns(self) -> int:
+        if self.input_source == "makcu":      # Axiom's own clock: the movement is read on this PC
+            return self._perf() - self._base_ns
         return self._now_us * 1000
 
     # -- join / events ------------------------------------------------------------------------------------------
@@ -126,15 +150,26 @@ class RemoteRecorder:
         with self._lock:
             if self.state != WAITING:
                 return {"ok": False, "reason": "busy" if self.state == ACTIVE else self.state}
+            makcu = self.input_source == "makcu"
+            self._base_ns = self._perf()
             try:
                 self.session = RecorderSession(
                     theme=self.theme_key, duration_s=self.duration_s, px_per_count=self.px_per_count, width=w, height=h,
-                    countdown_s=self.countdown_s, capture_mode=CAPTURE_MODE, clock=self._clock_ns, dpr=dpr,
-                    monitor=f"browser {w}x{h}", exact_start=True)
+                    countdown_s=self.countdown_s, capture_mode="makcu_getpos" if makcu else CAPTURE_MODE,
+                    clock=self._clock_ns, dpr=dpr, monitor=f"browser {w}x{h}", exact_start=True)
             except ValueError:
                 return {"ok": False, "reason": "canvas_too_small"}
             self._now_us = 0
             self._last_event_us = 0
+            if makcu:
+                src = self._motion_factory(self._clock_ns)   # events must be stamped on the session's own clock
+                if not src.start(self.session.buffer):
+                    detail = str(getattr(src, "error", "") or "")
+                    self.session = None
+                    self.error = detail or "The MAKCU could not be read."
+                    return {"ok": False, "reason": "input_failed", "detail": detail}
+                self._motion = src
+                self.error = ""
             self.session.start()
             self.state = ACTIVE
             self.client_ip = str(ip)
@@ -143,7 +178,8 @@ class RemoteRecorder:
             self._client = {"dpr": dpr, "raw_update": bool(body.get("raw")), "unadjusted": bool(body.get("unadjusted")),
                             "canvas": [w, h]}
             return {"ok": True, "k": self._key, "theme": _theme_payload(self.theme_key), "w": w, "h": h,
-                    "duration_s": self.duration_s, "countdown_s": self.countdown_s, "px_per_count": self.px_per_count}
+                    "duration_s": self.duration_s, "countdown_s": self.countdown_s, "px_per_count": self.px_per_count,
+                    "input": self.input_source}
 
     def post(self, ip: str, body: dict) -> dict:
         with self._lock:
@@ -156,9 +192,12 @@ class RemoteRecorder:
             now_us = _int(body.get("now"), 0, 10 ** 12)
             if now_us is None:
                 return {"ok": False, "reason": "bad_clock"}
-            now_us = min(max(now_us, self._now_us), self._now_us + MAX_CLOCK_JUMP_US)
-            self._append_events(sess, body.get("ev"), now_us)
-            self._now_us = max(now_us, self._last_event_us)
+            if self.input_source == "makcu":
+                self._now_us = self._clock_ns() // 1000      # the movement is read here; the page only draws
+            else:
+                now_us = min(max(now_us, self._now_us), self._now_us + MAX_CLOCK_JUMP_US)
+                self._append_events(sess, body.get("ev"), now_us)
+                self._now_us = max(now_us, self._last_event_us)
             rtt = body.get("rtt")
             if isinstance(rtt, (int, float)) and not isinstance(rtt, bool) and math.isfinite(rtt) and 0 <= rtt < 10_000:
                 self._rtts.append(float(rtt))
@@ -195,15 +234,32 @@ class RemoteRecorder:
         if st == FINISHED:
             self._finish()
 
+    def _release_input(self) -> None:
+        src, self._motion = self._motion, None
+        if src is not None:
+            try:
+                src.stop()
+            finally:
+                try:
+                    self._motion_stats = dict(src.stats())
+                except Exception:
+                    self._motion_stats = {}
+                if getattr(src, "error", ""):
+                    self.error = str(src.error)
+
     def _finish(self) -> None:
         sess = self.session
+        self._release_input()
         self.state = DONE
         if sess is not None:
             sess.extra_meta["remote"] = self._remote_meta()
 
     def _remote_meta(self) -> dict:
-        return {"rtt_ms_median": round(statistics.median(self._rtts), 2) if self._rtts else None,
-                "bad_events": int(self._bad), **self._client}
+        meta = {"rtt_ms_median": round(statistics.median(self._rtts), 2) if self._rtts else None,
+                "bad_events": int(self._bad), "input": self.input_source, **self._client}
+        if self._motion_stats:
+            meta["makcu"] = self._motion_stats
+        return meta
 
     # -- control ------------------------------------------------------------------------------------------------
 
@@ -237,6 +293,13 @@ class RemoteRecorder:
                 if now - self._last_post > self.silence_s:
                     self.session.stop("disconnected")
                     self._finish()
+                elif self._motion is not None:
+                    if not self._motion.alive():                 # the MAKCU stopped answering
+                        self.session.stop("input_lost")
+                        self._finish()
+                    else:
+                        self._now_us = self._clock_ns() // 1000
+                        self._advance()
             return self.state
 
     # -- views --------------------------------------------------------------------------------------------------
