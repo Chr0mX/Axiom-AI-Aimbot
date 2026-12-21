@@ -25,6 +25,7 @@ if _deps_dir not in sys.path:
 import serial
 import serial.tools.list_ports
 
+from . import makcu_discovery as md
 from . import makcu_protocol as mp
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,16 @@ class MakcuMouse:
         self._mak_api: bool = False
         self._transport: str = "serial"
         self._udp_target: Optional[tuple] = None
+        # Connection path (see makcu_discovery): Direct = the physical CH343 port, Forwarding = a software-created
+        # virtual COM port offered by the MAKCU Toolkit. last_connect_error is the sentence the GUI shows.
+        self._link_kind: str = ""
+        self._link_baud: Optional[int] = None
+        self._last_open_error: str = ""
+        self.last_connect_error: str = ""
+        self._reconnect_failures: int = 0
+        # What the firmware reports (km.api_version / CAPS 0x76); None on firmware that predates them.
+        self._api_version: Optional[int] = None
+        self._caps: Optional[bytes] = None
         self._firmware_version: Optional[int] = None
         self._device_kinds: Optional[int] = None
         self._km_device: dict = {}
@@ -193,12 +204,22 @@ class MakcuMouse:
     # Connection
     # ------------------------------------------------------------------
 
-    def connect(self, com_port: str, baud_rate: int = _OPERATING_BAUD) -> bool:
+    def connect(self, com_port: str, baud_rate: int = _OPERATING_BAUD, *,
+                link_kind: Optional[str] = None, baud_recovery: Optional[bool] = None) -> bool:
         """Connect to MAKCU device using the official 4 Mbaud sequence.
 
         Always targets 4 Mbaud regardless of baud_rate. Tries 4M first
         (warm start / same power cycle), then falls back to sending the
         DE AD baud-change frame at 115200 before reopening at 4M.
+
+        Two ways a port can fail, and they are told apart on purpose: a port that is
+        already open in another program (the MAKCU Toolkit holds the physical port in
+        Forwarding mode) or that no longer exists fails at once with a message saying so,
+        without the baud-change retry; and a software-created (virtual) port is never sent
+        the baud-change frame, since a baud rate means nothing there and the frame would
+        be forwarded to the real device. ``link_kind`` (makcu_discovery.KIND_*) is looked
+        up from the port list when not given; ``baud_recovery`` overrides the default.
+        ``last_connect_error`` holds the reason after a failure.
 
         The lock is only ever held around the actual state mutations
         (opening the port, writing bytes, flipping _connected/_com_port) —
@@ -210,6 +231,8 @@ class MakcuMouse:
         # mid-disconnect. If disconnect() sets it again while we're running,
         # that's a genuine cancel request for *this* attempt (checked below).
         self._write_stop.clear()
+        self.last_connect_error = ""
+        kind = link_kind if link_kind is not None else self._lookup_port_kind(com_port)
 
         with self._lock:
             self._close_locked()
@@ -218,15 +241,40 @@ class MakcuMouse:
             return False
 
         # Step 1: device may already be at 4M from a previous session
-        if self._try_open(com_port, _OPERATING_BAUD):
+        opened = _OPERATING_BAUD if self._try_open(com_port, _OPERATING_BAUD) else 0
+        if (not opened and kind == md.KIND_VIRTUAL and self._last_open_error == md.ERR_OTHER
+                and not self._write_stop.is_set()):
+            # A virtual COM port's driver may refuse a 4 Mbaud setting; the rate means nothing on a software
+            # port (the Toolkit carries the bytes), so probe again at a rate every driver accepts.
+            if self._try_open(com_port, 115200):
+                opened = 115200
+        if opened:
             with self._lock:
                 self._connected = True
                 self._com_port = com_port
                 self._transport = "serial"
+                self._link_kind = kind
+                self._link_baud = opened
             self._identify_device()
-            logger.info("[MAKCU] Connected to %s @ %d baud", com_port, _OPERATING_BAUD)
+            logger.info("[MAKCU] Connected: %s", md.describe_link("serial", com_port, kind, opened))
         else:
             if self._write_stop.is_set():
+                return False
+
+            # A locked or missing port gains nothing from a second attempt.
+            if self._last_open_error == md.ERR_DENIED:
+                self.last_connect_error = md.locked_port_message(com_port)
+                logger.warning("[MAKCU] %s", self.last_connect_error)
+                return False
+            if self._last_open_error == md.ERR_MISSING:
+                self.last_connect_error = (f"{com_port} does not exist (unplugged, or the MAKCU Toolkit is not "
+                                           "offering that virtual port right now).")
+                logger.warning("[MAKCU] %s", self.last_connect_error)
+                return False
+            recover = baud_recovery if baud_recovery is not None else (kind != md.KIND_VIRTUAL)
+            if not recover:
+                self.last_connect_error = md.no_answer_message(com_port, kind)
+                logger.warning("[MAKCU] %s", self.last_connect_error)
                 return False
 
             # Step 2: send DE AD baud-change at 115200 then reopen at 4M
@@ -238,6 +286,10 @@ class MakcuMouse:
                 time.sleep(0.1)
                 s.close()
             except serial.SerialException as exc:
+                self._last_open_error = md.classify_open_error(exc)
+                self.last_connect_error = (md.locked_port_message(com_port)
+                                           if self._last_open_error == md.ERR_DENIED
+                                           else md.no_answer_message(com_port, kind))
                 logger.error("[MAKCU] Baud-change frame failed: %s", exc)
                 return False
 
@@ -248,6 +300,7 @@ class MakcuMouse:
             if self._write_stop.is_set():
                 return False
             if not self._try_open(com_port, _OPERATING_BAUD):
+                self.last_connect_error = md.no_answer_message(com_port, kind)
                 logger.error("[MAKCU] Could not connect to %s after baud change", com_port)
                 return False
 
@@ -255,10 +308,57 @@ class MakcuMouse:
                 self._connected = True
                 self._com_port = com_port
                 self._transport = "serial"
+                self._link_kind = kind
+                self._link_baud = _OPERATING_BAUD
             self._identify_device()
-            logger.info("[MAKCU] Connected to %s @ %d baud", com_port, _OPERATING_BAUD)
+            logger.info("[MAKCU] Connected: %s", md.describe_link("serial", com_port, kind, _OPERATING_BAUD))
 
         return self._finish_connect()
+
+    @staticmethod
+    def _lookup_port_kind(com_port: str) -> str:
+        """makcu_discovery.KIND_* of ``com_port`` from the current port list (KIND_OTHER if unknown)."""
+        try:
+            for port in serial.tools.list_ports.comports():
+                if str(getattr(port, "device", "")).upper() == str(com_port).upper():
+                    return md.classify_port(port).kind
+        except Exception:      # noqa: BLE001 - port enumeration is best effort
+            pass
+        return md.KIND_OTHER
+
+    def connect_auto(self, preferred: str = "", ports=None) -> bool:
+        """Find and connect to a MAKCU on whatever path it is reachable by.
+
+        Candidates come from makcu_discovery.order_candidates(): the ``preferred`` port (the user's choice / the
+        last one that worked), then physical MAKCU ports, then software-created (virtual) ports. Each is
+        handshaked with ``km.version()``; the first that answers wins. A physical port that the MAKCU Toolkit
+        holds (Forwarding mode) fails at once and the virtual port is tried next; with the Toolkit closed or in
+        Direct mode the physical port simply opens. Nothing here depends on a port number, so COM10 and above
+        work. ``ports`` is injectable for tests.
+        """
+        self.last_connect_error = ""
+        if ports is None:
+            try:
+                ports = list(serial.tools.list_ports.comports())
+            except Exception as exc:      # noqa: BLE001
+                logger.warning("[MAKCU] Could not list serial ports: %s", exc)
+                ports = []
+        candidates = md.order_candidates(ports, preferred=preferred)
+        if not candidates:
+            self.last_connect_error = md.summarize_failures([], False)
+            logger.warning("[MAKCU] %s", self.last_connect_error)
+            return False
+        attempts = []
+        for info in candidates:
+            logger.info("[MAKCU] Trying %s (%s)", info.device, info.kind)
+            if self.connect(info.device, link_kind=info.kind):
+                return True
+            if self._write_stop.is_set():
+                break
+            attempts.append((info.device, info.kind, self._last_open_error or md.ERR_OTHER))
+        self.last_connect_error = md.summarize_failures(attempts, True)
+        logger.warning("[MAKCU] %s", self.last_connect_error)
+        return False
 
     def connect_udp(self, host: str, port: int = 8080) -> bool:
         """Connect over plaintext UDP (MAKXD Ethernet/Wi-Fi). MAK_API only —
@@ -287,6 +387,8 @@ class MakcuMouse:
             self._transport = "udp"
             self._udp_target = (host, int(port))
             self._com_port = f"udp://{host}:{port}"
+            self._link_kind = ""
+            self._link_baud = None
         self._version_string = "MAK_API (UDP)"
         self._load_mak_api_info(version)
         logger.info("[MAKCU] Connected over UDP to %s:%s", host, port)
@@ -371,7 +473,58 @@ class MakcuMouse:
         hz = mp.usb_period_to_hz(self._km_device.get("M", ""))
         if hz:
             info["MOUSE_POLL_HZ"] = f"{hz:.0f}"
+        self._query_capabilities()
+        if self._api_version is not None:
+            info["API_VERSION"] = str(self._api_version)
         self._device_info = info
+
+    def _query_capabilities(self) -> None:
+        """Ask the firmware what it supports: km.api_version (binary 0x70) and the CAPS bitmap (0x76). Both are
+        answered FF (or not at all) by firmware that predates them, which just leaves the values None; nothing
+        here is required, features that need the answer check ``supports_policy_events()`` and friends."""
+        self._api_version = None
+        self._caps = None
+        try:
+            self._api_version = mp.parse_api_version(self._mak_request(mp.CMD_API_VERSION))
+            self._caps = mp.parse_caps(self._mak_request(mp.CMD_CAPS))
+        except Exception:      # noqa: BLE001 - capability reporting is optional
+            logger.debug("[MAKCU] capability query failed", exc_info=True)
+        logger.info("[MAKCU] firmware %s, API version %s, capabilities: %s",
+                    self._firmware_version if self._firmware_version is not None else "unknown",
+                    self._api_version if self._api_version is not None else "not reported",
+                    mp.describe_caps(self._caps))
+
+    def supports_policy_events(self) -> bool:
+        """Does the firmware emit the policy-cleared stream event (V4.131+: API version 2 / CAPS bit 12)?"""
+        if self._caps is not None:
+            return mp.caps_has(self._caps, mp.CAPS_BIT_POLICY_EVENTS)
+        return self._api_version is not None and self._api_version >= mp.API_VERSION_LEASE_CLEARS_POLICY
+
+    def lease_expiry_clears_policies(self) -> bool:
+        """Does an expired km.autorelease lease also clear every client's masks and locks (V4.131+)?"""
+        if self._caps is not None:
+            return mp.caps_has(self._caps, mp.CAPS_BIT_LEASE_CLEARS_POLICY)
+        return self._api_version is not None and self._api_version >= mp.API_VERSION_LEASE_CLEARS_POLICY
+
+    @property
+    def api_version(self) -> Optional[int]:
+        return self._api_version
+
+    def connection_info(self) -> dict:
+        """The path the connection takes and what the firmware reports, for the GUI and the log."""
+        connected = self.is_connected()
+        return {
+            "connected": connected,
+            "transport": self._transport,
+            "port": self._com_port,
+            "kind": self._link_kind,
+            "baud": self._link_baud if self._transport == "serial" else None,
+            "firmware": self._firmware_version,
+            "api_version": self._api_version,
+            "summary": (md.describe_link(self._transport, self._com_port, self._link_kind,
+                                         self._link_baud if self._transport == "serial" else None)
+                        if connected else ""),
+        }
 
     def _ascii_query(self, command: str, wait_s: float = 0.15) -> str:
         """Pre-stream ASCII query; returns whatever text came back."""
@@ -494,6 +647,7 @@ class MakcuMouse:
         across a sleep — so it never blocks move()/click() for the duration
         of this handshake.
         """
+        self._last_open_error = ""
         try:
             with self._lock:
                 self._serial = serial.Serial(com_port, baud, timeout=0.3, write_timeout=0.1)
@@ -527,7 +681,8 @@ class MakcuMouse:
                 ser.reset_input_buffer()
             return True
         except serial.SerialException as exc:
-            logger.debug("[MAKCU] _try_open %s@%d failed: %s", com_port, baud, exc)
+            self._last_open_error = md.classify_open_error(exc)
+            logger.debug("[MAKCU] _try_open %s@%d failed (%s): %s", com_port, baud, self._last_open_error, exc)
             with self._lock:
                 self._close_locked()
             return False
@@ -716,6 +871,26 @@ class MakcuMouse:
             except Exception:
                 _log_unexpected_write_error()
 
+    def _reconnect_once(self) -> bool:
+        """One reconnect attempt after the link dropped. The same port is tried first (a plain USB glitch);
+        after two failures in a row every candidate is probed again with connect_auto(), because the MAKCU
+        Toolkit may have been started, closed or switched between Forwarding and Direct, which moves the
+        device to another port (or takes the old one away)."""
+        logger.info("[MAKCU] Connection lost — reconnecting on %s", self._com_port)
+        try:
+            if self._transport == "udp" and self._udp_target:
+                return bool(self.connect_udp(*self._udp_target))
+            if self.connect(self._com_port, link_kind=self._link_kind or None):
+                self._reconnect_failures = 0
+                return True
+            self._reconnect_failures += 1
+            if self._reconnect_failures >= 2 and self.connect_auto(preferred=self._com_port):
+                self._reconnect_failures = 0
+                return True
+        except Exception as exc:      # noqa: BLE001
+            logger.debug("[MAKCU] Reconnect failed: %s", exc)
+        return False
+
     def _reconnect_worker(self):
         """Watchdog: re-establish connection automatically after USB glitches,
         and (MAK_API) keep the input subscriptions alive."""
@@ -724,14 +899,7 @@ class MakcuMouse:
             if self._write_stop.is_set():
                 break
             if not self.is_connected() and self._com_port:
-                logger.info("[MAKCU] Connection lost — reconnecting on %s", self._com_port)
-                try:
-                    if self._transport == "udp" and self._udp_target:
-                        self.connect_udp(*self._udp_target)
-                    else:
-                        self.connect(self._com_port)
-                except Exception as exc:
-                    logger.debug("[MAKCU] Reconnect failed: %s", exc)
+                self._reconnect_once()
                 continue
             if self._autorelease_armed:
                 self._write_frame(mp.heartbeat_frame())
@@ -754,6 +922,10 @@ class MakcuMouse:
         if self._write_frame(mp.autorelease_frame(_AUTORELEASE_MS)):
             self._autorelease_armed = True
             logger.info("[MAKCU] Device autorelease armed (%d ms)", _AUTORELEASE_MS)
+            if self.lease_expiry_clears_policies():
+                # The lease is one timer for every program talking to this MAKCU, and since V4.131 its expiry
+                # also clears all of their masks and locks - not only Axiom's. The heartbeat below keeps it alive.
+                logger.info("[MAKCU] This firmware clears all masks/locks (every client's) when the lease expires")
 
     def check_stream_health(self) -> dict:
         """Query each subscription (MAK_API BUTTONS / KEY_KEYS GET) and
@@ -1600,6 +1772,28 @@ def connect_makcu(com_port: str, baud_rate: int = _OPERATING_BAUD) -> bool:
 
 def connect_makcu_udp(host: str, port: int = 8080) -> bool:
     return makcu_mouse.connect_udp(host, port)
+
+
+def connect_makcu_auto(preferred: str = "") -> bool:
+    """Find a MAKCU on the physical port or a Toolkit-offered virtual COM port (see MakcuMouse.connect_auto)."""
+    return makcu_mouse.connect_auto(preferred)
+
+
+def list_makcu_candidates(preferred: str = ""):
+    """The ports an automatic connect would try, in order (makcu_discovery.PortInfo list). Does no I/O on them."""
+    try:
+        return md.order_candidates(serial.tools.list_ports.comports(), preferred=preferred)
+    except Exception:      # noqa: BLE001
+        return []
+
+
+def makcu_last_error() -> str:
+    """Why the last connect attempt failed, as a sentence for the user ('' if it did not fail)."""
+    return makcu_mouse.last_connect_error
+
+
+def makcu_connection_info() -> dict:
+    return makcu_mouse.connection_info()
 
 
 def disconnect_makcu():

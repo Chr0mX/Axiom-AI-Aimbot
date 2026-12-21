@@ -103,3 +103,38 @@ def test_parse_policy_cleared_event():
     assert mp.parse_policy_cleared(bytes([1, 0xFF, 0xFF])) is None
     assert mp.parse_policy_cleared(b"\x01\xfe") is None
     assert mp.parse_policy_cleared(bytes([9, 0xFE, 1])) is None
+
+
+def test_api_version_reply():
+    assert mp.parse_api_version(bytes([2, 0, 0, 0])) == 2
+    assert mp.parse_api_version(bytes([1, 0, 0, 0])) == 1
+    assert mp.parse_api_version(b"\xff") is None          # older firmware rejects 0x70
+    assert mp.parse_api_version(None) is None and mp.parse_api_version(b"\x01") is None
+
+
+def _caps_reply(bits, length=16):
+    bitmap = bytearray(length)
+    for b in bits:
+        bitmap[b // 8] |= 1 << (b % 8)
+    return b"MAKCU" + bytes([1]) + length.to_bytes(2, "little") + bytes(bitmap)
+
+
+def test_caps_reply_and_bits():
+    caps = mp.parse_caps(_caps_reply([5, 11, 12]))
+    assert caps is not None and len(caps) == 16
+    assert mp.caps_has(caps, mp.CAPS_BIT_POLICY_EVENTS) and mp.caps_has(caps, mp.CAPS_BIT_LEASE_CLEARS_POLICY)
+    assert not mp.caps_has(caps, 0) and not mp.caps_has(caps, 200) and not mp.caps_has(None, 5)
+    assert "policy clears emit events" in mp.describe_caps(caps)
+
+
+def test_caps_accepts_longer_bitmaps_and_ignores_unknown_bits():
+    caps = mp.parse_caps(_caps_reply([40], length=24))     # a bit this reader doesn't know
+    assert len(caps) == 24 and mp.describe_caps(caps) == "no known bits set"
+
+
+def test_caps_rejects_other_formats():
+    assert mp.parse_caps(b"\xff") is None                     # FF = refused
+    assert mp.parse_caps(b"NOPE" + bytes(20)) is None         # not the documented magic
+    assert mp.parse_caps(b"MAKCU" + bytes([1]) + (8).to_bytes(2, "little") + bytes(8)) is None   # bitmap < 16 bytes
+    assert mp.parse_caps(b"MAKCU" + bytes([1]) + (16).to_bytes(2, "little") + bytes(4)) is None  # truncated
+    assert mp.describe_caps(None) == "none reported"

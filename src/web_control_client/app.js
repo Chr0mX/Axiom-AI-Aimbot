@@ -2834,6 +2834,8 @@
         // res.ok.
         if (data && data.ok === false) {
           makcuToggle.checked = false;
+          // Say why (a physical port the MAKCU Toolkit holds in Forwarding mode, no port found, ...).
+          if (connecting && data.detail) notify(String(data.detail), true);
         }
       })
       .catch(function () {
@@ -3193,7 +3195,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "55") return;
+    if (cssVer !== "56") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

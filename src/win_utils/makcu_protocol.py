@@ -43,6 +43,8 @@ CMD_CONNECTION = 0x3E
 CMD_INPUT_CHANGE = 0x53
 CMD_AUTORELEASE = 0x6E  # V4.103+: u32 LE ms set (silent), empty = query
 CMD_HEARTBEAT = 0x6F    # V4.103+: restarts the autorelease timer
+CMD_API_VERSION = 0x70  # V4.105+: empty payload, reply u32 LE (1 on V4.105, 2 from V4.131)
+CMD_CAPS = 0x76         # V4.152+: empty payload, reply b"MAKCU" + schema + u16 LE len + bitmap
 
 STREAM_KIND_MOUSE = 1
 STREAM_KIND_KEYBOARD = 2
@@ -124,6 +126,72 @@ def parse_policy_cleared(payload: bytes):
     if len(payload) >= 3 and payload[1] == POLICY_CLEARED_MARK and payload[0] in (1, 2, 3):
         return int(payload[0]), int(payload[2])
     return None
+
+
+# --- Capability reporting (MAKCU MCP: km.api_version / CAPS 0x76) -------------------------------
+# km.api_version(): 1 from V4.105; 2 from V4.131 (three key-name spellings, block clearing on
+# km.autorelease expiry, the policy-cleared stream event).
+API_VERSION_LEASE_CLEARS_POLICY = 2
+
+# CAPS bitmap, bits 0-14 as listed for V4.152. Readers must ignore bits and trailing bytes they do
+# not know, and accept bitmaps of 16-64 bytes.
+CAPS_BIT_NAMES = {
+    0: "mouse button OR",
+    1: "queries follow echo",
+    2: "km.version never echoed",
+    3: "factory mouse spread AUTO",
+    4: "0x1F accepts 255 = AUTO",
+    5: "km.buttons stream modes 1/2/3",
+    6: "stick masks accept modes 0/2/3/4",
+    7: "controller masks follow the HID axis profile",
+    8: "text button queries return 0-3",
+    9: "MOVE_NOW / zero interpolation uses the next report",
+    10: "configurable controller button OR",
+    11: "lease expiry clears mouse, keyboard and controller policies",
+    12: "subscribed policy clears emit events",
+    13: "queued full controller states may be merged",
+    14: "AUTO mouse pacing",
+}
+CAPS_BIT_LEASE_CLEARS_POLICY = 11
+CAPS_BIT_POLICY_EVENTS = 12
+_CAPS_MAGIC = b"MAKCU"
+
+
+def parse_api_version(payload) -> Optional[int]:
+    """Reply of 0x70 -> the API version, or None (older firmware answers FF / nothing)."""
+    if payload is None or is_rejection(payload) or len(payload) < 4:
+        return None
+    return int.from_bytes(bytes(payload[:4]), "little")
+
+
+def parse_caps(payload) -> Optional[bytes]:
+    """Reply of 0x76 -> the capability bitmap bytes, or None when it isn't the documented format
+    (older firmware does not answer 0x76 with it). Accepts bitmaps of 16-64 bytes."""
+    if not payload or is_rejection(payload):
+        return None
+    raw = bytes(payload)
+    head = len(_CAPS_MAGIC) + 1 + 2
+    if len(raw) < head or not raw.startswith(_CAPS_MAGIC):
+        return None
+    n = int.from_bytes(raw[len(_CAPS_MAGIC) + 1:head], "little")
+    if not 16 <= n <= 64 or len(raw) < head + n:
+        return None
+    return raw[head:head + n]
+
+
+def caps_has(bitmap: Optional[bytes], bit: int) -> bool:
+    """Whether CAPS bit ``bit`` is set; False for no bitmap or a bit beyond it."""
+    if not bitmap or bit < 0 or bit // 8 >= len(bitmap):
+        return False
+    return bool(bitmap[bit // 8] >> (bit % 8) & 1)
+
+
+def describe_caps(bitmap: Optional[bytes]) -> str:
+    """Short text for the log: the known capabilities that are set."""
+    if not bitmap:
+        return "none reported"
+    on = [CAPS_BIT_NAMES[b] for b in sorted(CAPS_BIT_NAMES) if caps_has(bitmap, b)]
+    return ", ".join(on) if on else "no known bits set"
 
 
 def button_frame(button: int, state: bool) -> bytes:

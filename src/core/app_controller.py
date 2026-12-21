@@ -463,18 +463,47 @@ def connect_makcu(config: "Config") -> bool:
             return bool(_connect_udp(host, port))
 
     com_port = str(getattr(config, "makcu_com_port", "") or "")
-    if not com_port:
-        logger.warning("[MAKCU] connect requested with no COM port configured")
-        return False
     baud = int(getattr(config, "makcu_baud_rate", 4_000_000) or 4_000_000)
 
     with _makcu_connect_lock:
+        if not com_port:
+            # No port chosen: probe the physical MAKCU and any virtual COM port the MAKCU Toolkit offers in
+            # Forwarding mode (any COM number), the same automatic connect the Keys & HW page runs.
+            try:
+                from win_utils.makcu_mouse import connect_makcu_auto as _connect_auto
+            except ImportError:
+                logger.error("[MAKCU] win_utils.makcu_mouse not importable")
+                return False
+            ok = bool(_connect_auto(""))
+            if ok:
+                _remember_connected_port(config)
+            return ok
         try:
             from win_utils.makcu_mouse import connect_makcu as _connect_makcu
         except ImportError:
             logger.error("[MAKCU] win_utils.makcu_mouse not importable")
             return False
         return bool(_connect_makcu(com_port, baud))
+
+
+def _remember_connected_port(config: "Config") -> None:
+    """After an automatic connect, keep the port that answered so the next start tries it first."""
+    try:
+        from win_utils.makcu_mouse import makcu_connection_info
+        info = makcu_connection_info()
+        if info.get("transport") == "serial" and info.get("port"):
+            config.makcu_com_port = str(info["port"])
+    except Exception:      # noqa: BLE001 - remembering the port is a convenience
+        logger.debug("[MAKCU] could not read the connected port", exc_info=True)
+
+
+def makcu_connect_error() -> str:
+    """Why the last MAKCU connect failed, as a sentence ('' when unknown or win_utils is unavailable)."""
+    try:
+        from win_utils.makcu_mouse import makcu_last_error
+        return str(makcu_last_error() or "")
+    except Exception:      # noqa: BLE001
+        return ""
 
 
 def disconnect_makcu(config: "Config") -> None:

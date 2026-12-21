@@ -456,16 +456,19 @@ def start(
 
     @app.post("/api/control/makcu_connect", dependencies=[Depends(_check_token)])
     def post_makcu_connect():
-        from .app_controller import connect_makcu
+        from .app_controller import connect_makcu, makcu_connect_error
 
-        com_port = str(getattr(config, "makcu_com_port", "") or "")
-        if not com_port:
-            return {"ok": False, "makcu_connected": False, "reason": "no_port_configured"}
-
+        # An empty COM port is no longer refused: connect_makcu() then probes the physical port and any virtual
+        # COM port the MAKCU Toolkit offers in Forwarding mode.
         ok = connect_makcu(config)
         if not ok:
-            return {"ok": False, "makcu_connected": False, "reason": "connect_failed"}
-        return {"ok": True, "makcu_connected": True, "com_port": com_port}
+            res = {"ok": False, "makcu_connected": False, "reason": "connect_failed"}
+            detail = makcu_connect_error()
+            if detail:
+                res["detail"] = detail      # e.g. "COM5 is already open in another program ... Forwarding mode"
+            return res
+        return {"ok": True, "makcu_connected": True,
+                "com_port": str(getattr(config, "makcu_com_port", "") or "")}
 
     @app.post("/api/control/makcu_disconnect", dependencies=[Depends(_check_token)])
     def post_makcu_disconnect():

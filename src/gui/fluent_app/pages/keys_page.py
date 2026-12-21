@@ -15,6 +15,7 @@ from ..components.slider_spin_card import SliderDoubleSpinCard, SliderSpinCard
 
 from ..base_page import BasePage
 from ..components.combo_utils import reset_items
+from ..components.notify import notify
 from ..language_manager import t
 from .mouse_profile_view import MouseProfileView
 from ..theme_colors import ThemeColors
@@ -240,25 +241,16 @@ class KeyBindButton(PushButton):
             self.keyBound.emit(gp_vk)
             self._stopListening()
 
-# Known USB identifiers for MAKCU devices
-_MAKCU_VID = 0x1A86
-_MAKCU_PID = 0x55D3
-_MAKCU_DESC_KEYWORDS = ("USB-Enhanced-SERIAL CH343", "USB Single Serial")
-
-
-def _find_makcu_port() -> str | None:
-    """Return the first serial port that matches the MAKCU USB VID/PID or description."""
+def _find_makcu_port(preferred: str = "") -> str | None:
+    """The first port an automatic connect would try: ``preferred`` (if it exists), then a physical MAKCU
+    (USB VID:PID / CH343), then a software-created virtual COM port such as the one the MAKCU Toolkit offers
+    in Forwarding mode. Any COM number works, COM10 and above included."""
     try:
-        import serial.tools.list_ports
-        for p in serial.tools.list_ports.comports():
-            if p.vid == _MAKCU_VID and p.pid == _MAKCU_PID:
-                return p.device
-            desc = f"{p.description or ''} {p.product or ''}"
-            if any(kw in desc for kw in _MAKCU_DESC_KEYWORDS):
-                return p.device
+        from win_utils.makcu_mouse import list_makcu_candidates
+        candidates = list_makcu_candidates(preferred)
+        return candidates[0].device if candidates else None
     except Exception:
-        pass
-    return None
+        return None
 
 
 def _note_makcu_port(config, port: str) -> None:
@@ -280,31 +272,35 @@ class _MakcuConnectWorker(QThread):
 
     finishedResult = pyqtSignal(bool)  # ok
     portFound = pyqtSignal(str)  # auto mode: the port it is about to try
-    scanned = pyqtSignal(str)    # auto mode: what the scan found ('' = nothing)
+    scanned = pyqtSignal(str)    # auto mode: the candidate ports found ('' = nothing), comma separated
 
-    def __init__(self, port: str | None, baud: int, parent=None, udp=None, skip_port: str = ""):
+    def __init__(self, port: str | None, baud: int, parent=None, udp=None, skip_ports: str = "",
+                 preferred: str = ""):
         super().__init__(parent)
-        self._port = port  # None = auto mode: scan for a MAKCU first
-        self._skip_port = skip_port  # auto mode: a port that already failed
+        self._port = port  # None = auto mode: probe the physical and the virtual (Forwarding) ports
+        self._skip_ports = skip_ports  # auto mode: the candidate set that already failed
+        self._preferred = preferred
         self._baud = baud
         self._udp = udp  # (host, port) for a UDP connection, else None
 
     def run(self) -> None:
         try:
-            from win_utils.makcu_mouse import connect_makcu, connect_makcu_udp
+            from win_utils.makcu_mouse import (
+                connect_makcu, connect_makcu_auto, connect_makcu_udp, list_makcu_candidates)
             if self._udp:
                 ok = connect_makcu_udp(*self._udp)
+            elif self._port is None:
+                # The port scan and every probe run here, not on the GUI thread.
+                candidates = [c.device for c in list_makcu_candidates(self._preferred)]
+                signature = ",".join(candidates)
+                self.scanned.emit(signature)
+                if not candidates or signature == self._skip_ports:
+                    self.finishedResult.emit(False)
+                    return
+                self.portFound.emit(candidates[0])
+                ok = connect_makcu_auto(self._preferred)
             else:
-                port = self._port
-                if port is None:
-                    # The port scan runs here, not on the GUI thread.
-                    port = _find_makcu_port()
-                    self.scanned.emit(port or "")
-                    if not port or port == self._skip_port:
-                        self.finishedResult.emit(False)
-                        return
-                    self.portFound.emit(port)
-                ok = connect_makcu(port, self._baud)
+                ok = connect_makcu(self._port, self._baud)
         except Exception:
             ok = False
         self.finishedResult.emit(ok)
@@ -318,9 +314,10 @@ class KeysPage(BasePage):
         self._config = None
         self._isMakcuConnected = False
         self._makcuConnectWorker: _MakcuConnectWorker | None = None
-        self._makcuAutoFailedPort = ""   # background retry: skip for 30 s / until replugged
-        self._makcuAutoTryingPort = ""
+        self._makcuAutoFailedSet = ""    # background retry: this candidate set failed; skip it for 30 s / until it changes
+        self._makcuAutoTryingSet = ""
         self._makcuAutoFailedAt = 0.0
+        self._makcuConnectManual = False  # the connect in flight was asked for by the user (report a failure)
         self._view = 'keys'                   # 'keys' | 'mouse' (segmented tab at the top of the page)
         self._wanted: dict = {}               # group -> visibility its own rules want (before the tab gate)
         self._initWidgets()
@@ -592,7 +589,7 @@ class KeysPage(BasePage):
         self.makcuConnectBtnCard = SettingCard(
             FluentIcon.LINK,
             t("makcu_connect", "Connect MAKCU"),
-            t("makcu_connect_desc", "Select COM port then click to connect"),
+            t("makcu_connect_desc", "Pick a COM port, or leave it on No COM Port to auto-detect (physical or Toolkit virtual port)"),
             self.makcuConnGroup
         )
         self.makcuConnectBtnCard.hBoxLayout.addWidget(self.makcuConnectBtn, 0, Qt.AlignmentFlag.AlignRight)
@@ -1179,10 +1176,10 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         if not self._config:
             return
 
-        # Auto-detect MAKCU port; fall back to saved port
-        auto_port = self._findMakcuPort()
+        # Auto-detect: the saved port first, then a physical MAKCU, then a virtual COM port the MAKCU Toolkit
+        # offers in Forwarding mode (the physical port is held by the Toolkit then).
         saved_port = getattr(self._config, 'makcu_com_port', '')
-        effective_port = auto_port or saved_port
+        auto_port = self._findMakcuPort()
         if auto_port:
             self._config.makcu_com_port = auto_port
 
@@ -1191,23 +1188,20 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         if getattr(self._config, 'makcu_user_disconnected', False):
             return
 
-        # Auto-connect if a MAKCU device is detected and not yet connected
         udp_host = getattr(self._config, 'makcu_udp_host', '')
-        if getattr(self._config, 'makcu_connection', 'serial') == 'udp' and udp_host:
-            try:
-                from win_utils.makcu_mouse import is_makcu_connected
-                if not is_makcu_connected():
+        try:
+            from win_utils.makcu_mouse import is_makcu_connected
+            if is_makcu_connected():
+                return
+            if getattr(self._config, 'makcu_connection', 'serial') == 'udp':
+                if udp_host:
                     self._startMakcuConnect(
                         "", 0, udp=(udp_host, int(getattr(self._config, 'makcu_udp_port', 8080))))
-            except Exception:
-                pass
-        elif effective_port:
-            try:
-                from win_utils.makcu_mouse import is_makcu_connected
-                if not is_makcu_connected():
-                    self._startMakcuConnect(effective_port, 4_000_000)
-            except Exception:
-                pass
+            elif auto_port or saved_port:
+                # Auto mode (port None): probes every candidate, never hangs on a port another program holds.
+                self._startMakcuConnect(None, 4_000_000)
+        except Exception:
+            pass
 
     def _showMakcuConnSettings(self):
         """Show the saved COM port and baud rate (widgets only)."""
@@ -1241,8 +1235,8 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
     # ──────────────────────────────────────────────
 
     def _findMakcuPort(self) -> str | None:
-        """Return the first serial port that matches the MAKCU USB VID/PID or description."""
-        return _find_makcu_port()
+        """The port an automatic connect would try first (see _find_makcu_port)."""
+        return _find_makcu_port(getattr(self._config, 'makcu_com_port', '') if self._config else "")
 
     def _refreshMakcuComPorts(self):
         """Refresh MAKCU COM port list and auto-select a detected MAKCU device."""
@@ -1303,18 +1297,21 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
             self._onMakcuUdpAddressChanged()
             host = getattr(self._config, 'makcu_udp_host', '')
             if host:
-                self._startMakcuConnect("", 0, udp=(host, int(getattr(self._config, 'makcu_udp_port', 8080))))
+                self._startMakcuConnect("", 0, udp=(host, int(getattr(self._config, 'makcu_udp_port', 8080))),
+                                        manual=True)
         else:
             port = self.makcuComPortCombo.currentText()
             if not port or port == t("no_com_port", "No COM Port"):
+                # Nothing chosen: find a MAKCU on the physical port or a Toolkit virtual COM port.
+                self._startMakcuConnect(None, 4_000_000, manual=True)
                 return
             try:
                 baud = int(self.makcuBaudCombo.currentText())
             except ValueError:
                 baud = 4_000_000
-            self._startMakcuConnect(port, baud)
+            self._startMakcuConnect(port, baud, manual=True)
 
-    def _startMakcuConnect(self, port: str, baud: int, udp=None) -> None:
+    def _startMakcuConnect(self, port: "str | None", baud: int, udp=None, manual: bool = False) -> None:
         """Run connect_makcu() on a background thread instead of blocking
         the GUI/main thread — connect_makcu() is already safe to call off
         the GUI thread (it never holds its own lock across a sleep), the
@@ -1322,9 +1319,12 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         synchronously."""
         if self._makcuConnectWorker is not None and self._makcuConnectWorker.isRunning():
             return  # a connect attempt is already in flight
+        self._makcuConnectManual = manual
         self.makcuConnectBtn.setEnabled(False)
         self.makcuConnectionLabel.setText(t("connecting", "Connecting..."))
-        self._makcuConnectWorker = _MakcuConnectWorker(port, baud, parent=self, udp=udp)
+        self._makcuConnectWorker = _MakcuConnectWorker(
+            port, baud, parent=self, udp=udp,
+            preferred=getattr(self._config, 'makcu_com_port', '') if self._config else "")
         self._makcuConnectWorker.finishedResult.connect(self._onMakcuConnectFinished)
         self._makcuConnectWorker.start()
 
@@ -1333,7 +1333,29 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         self.makcuConnectBtn.setEnabled(True)
         self._updateMakcuConnectionStatus()
         if ok:
+            # An automatic connect may have ended on another port than the saved one (a Toolkit virtual port).
+            try:
+                from win_utils.makcu_mouse import makcu_connection_info
+                info = makcu_connection_info()
+                if info.get("transport") == "serial" and info.get("port"):
+                    _note_makcu_port(self._config, info["port"])
+                    self._showMakcuConnSettings()
+            except Exception:
+                pass
             self._applyMakcuFeatures()
+        elif self._makcuConnectManual:
+            self._reportMakcuConnectFailure()
+        self._makcuConnectManual = False
+
+    def _reportMakcuConnectFailure(self) -> None:
+        """Tell the user why a connect they asked for failed (a port the Toolkit holds, nothing found ...)."""
+        try:
+            from win_utils.makcu_mouse import makcu_last_error
+            reason = makcu_last_error()
+        except Exception:
+            reason = ""
+        if reason:
+            notify(self, "error", t("makcu_connect_failed", "Could not connect to the MAKCU"), reason)
 
     def _onMakcuAutoRetryTick(self) -> None:
         """Background retry for a MAKCU that wasn't there at startup.
@@ -1347,10 +1369,10 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         cfg = self._config
         if cfg is None or getattr(cfg, 'makcu_user_disconnected', False):
             return
-        # A port that failed gets another try after 30 s (a MAKCU that was
-        # still booting), not every 3 s.
-        if self._makcuAutoFailedPort and time.monotonic() - self._makcuAutoFailedAt >= 30.0:
-            self._makcuAutoFailedPort = ""
+        # A candidate set that failed gets another try after 30 s (a MAKCU that was still booting, a Toolkit that
+        # was still starting), or at once when the set changes (a port appears or disappears) - not every 3 s.
+        if self._makcuAutoFailedSet and time.monotonic() - self._makcuAutoFailedAt >= 30.0:
+            self._makcuAutoFailedSet = ""
         if self._makcuConnectWorker is not None and self._makcuConnectWorker.isRunning():
             return
         try:
@@ -1366,33 +1388,34 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
                 return
             udp = (host, int(getattr(cfg, 'makcu_udp_port', 8080)))
         worker = _MakcuConnectWorker(None, 4_000_000, parent=self, udp=udp,
-                                     skip_port=self._makcuAutoFailedPort)
+                                     skip_ports=self._makcuAutoFailedSet,
+                                     preferred=getattr(cfg, 'makcu_com_port', ''))
         worker.scanned.connect(self._onMakcuAutoScanned)
         worker.portFound.connect(self._onMakcuAutoPortFound)
         worker.finishedResult.connect(self._onMakcuAutoConnectFinished)
         self._makcuConnectWorker = worker
         worker.start()
 
-    def _onMakcuAutoScanned(self, port: str) -> None:
-        # The port that failed is gone (unplugged): try it again next time.
-        if port != self._makcuAutoFailedPort:
-            self._makcuAutoFailedPort = ""
+    def _onMakcuAutoScanned(self, signature: str) -> None:
+        # The candidate set changed since the failure (a port came or went): try again right away.
+        if signature != self._makcuAutoFailedSet:
+            self._makcuAutoFailedSet = ""
+        self._makcuAutoTryingSet = signature
 
     def _onMakcuAutoPortFound(self, port: str) -> None:
-        self._makcuAutoTryingPort = port
-        _note_makcu_port(self._config, port)
-        self._showMakcuConnSettings()
         self.makcuConnectBtn.setEnabled(False)
         self.makcuConnectionLabel.setText(t("connecting", "Connecting..."))
 
     def _onMakcuAutoConnectFinished(self, ok: bool) -> None:
-        # A matching port that didn't answer as a MAKCU (e.g. another
-        # USB-serial device on the same chip) is retried after 30 s or once
-        # it is unplugged and plugged back in, not every 3 s.
-        if not ok and self._makcuAutoTryingPort:
-            self._makcuAutoFailedPort = self._makcuAutoTryingPort
+        if not ok and self._makcuAutoTryingSet:
+            self._makcuAutoFailedSet = self._makcuAutoTryingSet
             self._makcuAutoFailedAt = time.monotonic()
-        self._makcuAutoTryingPort = ""
+            try:
+                from win_utils.makcu_mouse import makcu_last_error
+                self.makcuConnectionLabel.setToolTip(makcu_last_error())
+            except Exception:
+                pass
+        self._makcuAutoTryingSet = ""
         # A scan that found nothing changed nothing on screen; don't redraw.
         if ok or not self.makcuConnectBtn.isEnabled():
             self._onMakcuConnectFinished(ok)
@@ -1462,13 +1485,37 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
 
         self._isMakcuConnected = connected
         if connected:
-            self.makcuConnectionLabel.setText(t("connected", "Connected"))
+            text, tip = t("connected", "Connected"), ""
+            try:
+                from win_utils.makcu_mouse import makcu_connection_info
+                info = makcu_connection_info()
+                mode = self._makcuModeName(info)
+                if mode:
+                    text = f"{text} ({mode})"
+                tip = info.get("summary", "")
+            except Exception:
+                pass
+            self.makcuConnectionLabel.setText(text)
+            self.makcuConnectionLabel.setToolTip(tip)
             self.makcuConnectionLabel.setStyleSheet(f"color: {ThemeColors.SUCCESS.get()}; font-weight: bold;")
             self.makcuConnectBtn.setText(t("makcu_disconnect", "Disconnect MAKCU"))
         else:
             self.makcuConnectionLabel.setText(t("disconnected", "Disconnected"))
             self.makcuConnectionLabel.setStyleSheet(f"color: {ThemeColors.ERROR.get()}; font-weight: bold;")
             self.makcuConnectBtn.setText(t("makcu_connect", "Connect MAKCU"))
+
+    @staticmethod
+    def _makcuModeName(info: dict) -> str:
+        """Short name of the connection path for the status label: Direct (physical port), Forwarding (the
+        MAKCU Toolkit's virtual COM port) or UDP."""
+        if info.get("transport") == "udp":
+            return t("makcu_mode_udp", "UDP")
+        kind = info.get("kind")
+        if kind == "virtual":
+            return t("makcu_mode_forwarding", "Forwarding")
+        if kind == "physical":
+            return t("makcu_mode_direct", "Direct")
+        return ""
 
     def _updateMakcuAimStatus(self):
         """Poll aim status (50 ms timer).
@@ -1528,7 +1575,7 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         self.makcuBaudCard.titleLabel.setText(t("arduino_baud_rate", "Baud Rate"))
         self.makcuConnectionCard.titleLabel.setText(t("connected", "Connected") + " / " + t("disconnected", "Disconnected"))
         self.makcuConnectBtnCard.titleLabel.setText(t("makcu_connect", "Connect MAKCU"))
-        self.makcuConnectBtnCard.contentLabel.setText(t("makcu_connect_desc", "Select COM port then click to connect"))
+        self.makcuConnectBtnCard.contentLabel.setText(t("makcu_connect_desc", "Pick a COM port, or leave it on No COM Port to auto-detect (physical or Toolkit virtual port)"))
         self.makcuAimStatusCard.titleLabel.setText(t("aim_status", "Aim Status"))
         self._updateMakcuConnectionStatus()
 

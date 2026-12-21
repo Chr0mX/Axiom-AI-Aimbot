@@ -109,17 +109,42 @@ class TestConnectMakcu:
     transitively imports win32api, unavailable in this sandbox.
     """
 
-    def test_empty_port_returns_false_without_importing_win_utils(self):
-        """The empty-port guard must run before the deferred import at all.
-
-        Proven, not assumed: this sandbox genuinely has no `win_utils`
-        importable (confirmed elsewhere in this file), so if the guard
-        clause didn't short-circuit before the import, this call would
-        raise instead of returning False.
-        """
+    def test_empty_port_means_auto_detect_and_needs_win_utils(self):
+        """An empty COM port is no longer refused up front: it asks win_utils to probe the physical MAKCU and the
+        MAKCU Toolkit's virtual COM ports. Here win_utils is genuinely unimportable (no win32api), so the deferred
+        import fails and the call returns False instead of raising."""
         config = _FakeConfig()
         config.makcu_com_port = ""
         assert app_controller.connect_makcu(config) is False
+
+    def test_empty_port_auto_connects_and_remembers_the_port_that_answered(self, monkeypatch):
+        calls = []
+        fake_pkg = types.ModuleType("win_utils")
+        fake_submodule = types.ModuleType("win_utils.makcu_mouse")
+        fake_submodule.connect_makcu_auto = lambda preferred="": calls.append(preferred) or True
+        fake_submodule.connect_makcu = lambda *a: pytest.fail("an empty port must not use the fixed-port connect")
+        fake_submodule.makcu_connection_info = lambda: {"transport": "serial", "port": "COM12", "kind": "virtual"}
+        monkeypatch.setitem(sys.modules, "win_utils", fake_pkg)
+        monkeypatch.setitem(sys.modules, "win_utils.makcu_mouse", fake_submodule)
+
+        config = _FakeConfig()
+        config.makcu_com_port = ""
+        assert app_controller.connect_makcu(config) is True
+        assert calls == [""] and config.makcu_com_port == "COM12"
+
+    def test_empty_port_auto_failure_leaves_the_port_alone(self, monkeypatch):
+        fake_pkg = types.ModuleType("win_utils")
+        fake_submodule = types.ModuleType("win_utils.makcu_mouse")
+        fake_submodule.connect_makcu_auto = lambda preferred="": False
+        fake_submodule.makcu_last_error = lambda: "COM5 is already open in another program."
+        monkeypatch.setitem(sys.modules, "win_utils", fake_pkg)
+        monkeypatch.setitem(sys.modules, "win_utils.makcu_mouse", fake_submodule)
+
+        config = _FakeConfig()
+        config.makcu_com_port = ""
+        assert app_controller.connect_makcu(config) is False
+        assert config.makcu_com_port == ""
+        assert "already open" in app_controller.makcu_connect_error()
 
     def test_missing_win_utils_returns_false(self):
         """Real sandbox condition, not a simulated one: win_utils.makcu_mouse
