@@ -10,7 +10,7 @@
  */
 "use strict";
 
-var SHELL_VERSION = "58";
+var SHELL_VERSION = "59";
 var CACHE = "axiom-shell-v" + SHELL_VERSION;
 var SHELL = [
   "./",

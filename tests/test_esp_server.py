@@ -296,6 +296,153 @@ def test_start_cleans_up_orphaned_threads_when_http_thread_already_dead(monkeypa
         orphan_stop.set()
 
 
+def _hold_port(port=0):
+    """A listener standing in for "another program already uses this port"."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", port))
+    sock.listen(1)
+    return sock
+
+
+def _hold_consecutive_ports(count):
+    """``count`` neighbouring ports all taken (the accept loop tries ten in a row before giving up)."""
+    import random
+    for _ in range(50):
+        base = random.randint(20000, 50000)
+        held = []
+        try:
+            for i in range(count):
+                held.append(_hold_port(base + i))
+            return base, held
+        except OSError:
+            for h in held:
+                h.close()
+    raise RuntimeError("could not reserve consecutive test ports")
+
+
+def _esp_threads():
+    import threading as th
+    return [t for t in th.enumerate() if t.name.startswith("webesp-") and t.is_alive()]
+
+
+class TestStartReportsFailureHonestly:
+    """start() used to return True the moment its threads were launched, even when the HTTP thread was about to die
+    on a taken port: the log then said "started — open <url>", the Qt switch stayed on and nothing listened."""
+
+    def test_http_port_already_taken(self):
+        blocker = _hold_port()
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = blocker.getsockname()[1]
+        cfg.web_esp_ws_port = _free_tcp_port()
+        try:
+            assert esp_server.start(cfg) is False
+            assert esp_server.is_running() is False
+            assert str(cfg.web_esp_http_port) in esp_server.last_error()
+            assert "already in use" in esp_server.last_error()
+            assert _esp_threads() == []                 # nothing half-started is left behind
+        finally:
+            esp_server.stop()
+            blocker.close()
+
+    def test_no_free_websocket_port(self):
+        base, held = _hold_consecutive_ports(10)
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = base
+        try:
+            assert esp_server.start(cfg) is False
+            assert "WebSocket" in esp_server.last_error()
+            assert esp_server.is_running() is False
+            assert _esp_threads() == []
+        finally:
+            esp_server.stop()
+            for h in held:
+                h.close()
+
+    def test_websocket_port_taken_falls_back_to_the_next_one(self):
+        blocker = _hold_port()
+        taken = blocker.getsockname()[1]
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = taken
+        try:
+            assert esp_server.start(cfg) is True
+            assert esp_server.last_error() == ""
+            assert esp_server._actual_ws_port == taken + 1
+            assert f"ws={taken + 1}" in esp_server.connect_url()
+        finally:
+            esp_server.stop()
+            blocker.close()
+
+    def test_a_good_start_clears_the_previous_error(self):
+        blocker = _hold_port()
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = blocker.getsockname()[1]
+        cfg.web_esp_ws_port = _free_tcp_port()
+        try:
+            assert esp_server.start(cfg) is False and esp_server.last_error()
+            blocker.close()
+            assert esp_server.start(cfg) is True
+            assert esp_server.last_error() == ""
+        finally:
+            esp_server.stop()
+            blocker.close()
+
+    def test_stop_really_frees_both_ports_so_a_restart_works(self):
+        from core.port_probe import port_in_use
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = _free_tcp_port()
+        assert esp_server.start(cfg) is True
+        assert port_in_use(cfg.web_esp_http_port) and port_in_use(esp_server._actual_ws_port)
+        esp_server.stop()
+        # shutdown() alone left the HTTP listening socket open until the object was garbage-collected.
+        assert not port_in_use(cfg.web_esp_http_port)
+        assert not port_in_use(cfg.web_esp_ws_port)
+        assert esp_server.start(cfg) is True            # the restart flow: stop() then start() on the same ports
+        esp_server.stop()
+
+    def test_stop_does_not_hang_when_serve_forever_never_started(self):
+        """BaseServer.shutdown() blocks forever on a server whose serve_forever() loop never began (a start() that
+        failed halfway), so stop() must not depend on it."""
+        import threading as th
+        server = esp_server._HttpServer(("127.0.0.1", 0), esp_server._Handler)
+        esp_server._http_server = server
+        worker = th.Thread(target=esp_server.stop, daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        assert not worker.is_alive(), "stop() blocked on a server that never served"
+        assert esp_server._http_server is None
+
+    def test_stop_right_after_start_leaves_no_serving_thread_behind(self):
+        """stop() racing the very first serve-loop iteration used to close the socket and leave serve_forever()
+        spinning on it (a leaked, never-ending thread)."""
+        cfg = _FakeConfig()
+        for _ in range(5):
+            cfg.web_esp_http_port = _free_tcp_port()
+            cfg.web_esp_ws_port = _free_tcp_port()
+            assert esp_server.start(cfg) is True
+            esp_server.stop()
+            assert _esp_threads() == []
+
+    def test_overlapping_starts_build_one_server(self):
+        import threading as th
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = _free_tcp_port()
+        results = []
+        try:
+            threads = [th.Thread(target=lambda: results.append(esp_server.start(cfg))) for _ in range(3)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+            assert results == [True, True, True]
+            assert len([t for t in _esp_threads() if t.name == "webesp-http"]) == 1
+        finally:
+            esp_server.stop()
+
+
 class TestRetentionSnapshot:
     """Web ESP exposes the retention FOV boundary and the track-only lock state."""
 

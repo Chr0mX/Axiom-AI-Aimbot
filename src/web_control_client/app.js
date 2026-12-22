@@ -163,7 +163,8 @@
     return api(method, path, body)
       .then(function (data) {
         if (data && data.ok === false) {
-          notify(label + ": " + String(data.reason || "refused").replace(/_/g, " "), true);
+          // "detail" is the server's own sentence (a taken port, a missing driver...); the reason code is the fallback.
+          notify(label + ": " + (data.detail ? String(data.detail) : String(data.reason || "refused").replace(/_/g, " ")), true);
           return null;
         }
         if (okMessage) notify(okMessage);
@@ -888,52 +889,63 @@
     return el.value;
   }
 
+  // Writes a settings response into the tab's fields and refreshes whatever depends on them. The response is a GET
+  // /api/settings/<tab> body, or the "applied" echo of a POST (the same shape). `forceEl` is the control the user just
+  // edited: it is rewritten even while it still has focus (Enter keeps the focus there), because the server may have
+  // clamped or rounded what was typed; every other focused / mid-drag control is left alone so an edit in progress is
+  // never overwritten.
+  function applyTabData(tab, data, forceEl) {
+    lastSettings[tab] = data;
+    if (tab === "capture") applyCaptureExtras(data);
+    Array.prototype.forEach.call(fieldElsFor(tab), function (el) {
+      if (el !== forceEl) {
+        if (el === document.activeElement) return; // don't clobber an in-progress edit
+        // ...nor while the user is mid-drag on its paired range slider —
+        // dragging focuses the range element, not this number input, so
+        // the check above alone wouldn't catch it.
+        if (el._pairedRange && el._pairedRange === document.activeElement) return;
+      }
+      var key = el.getAttribute("data-key");
+      var type = el.getAttribute("data-type");
+      if (!(key in data)) return;
+      applyGenericValue(el, type, data[key]);
+    });
+    if (tab === "capture") updateCaptureVisibility(data.screenshot_method);
+    if (tab === "capture" || tab === "model") noteWeaponMode(data.second_inference_mode);
+    if (tab === "inference") {
+      updateFovReduceVisibility();
+      updateAnchorVisibility();
+      updateDetectModeVisibility();
+      updateWeaponDetectVisibility(data.second_inference_mode);
+      updateInferenceProviderVisibility(data);
+    }
+    if (tab === "aim") {
+      updateHumanizationVisibility();
+      updateAimTuningVisibility();
+      if (typeof data.pid_unsafe_mode === "boolean") applyPidUnsafeSliderLimits(!!data.pid_unsafe_mode);
+    }
+    if (tab === "keys") {
+      ensureOption(document.getElementById("keys-makcu_com_port"), data.makcu_com_port);
+      if (data.makcu_com_port && document.activeElement !== document.getElementById("keys-makcu_com_port")) {
+        document.getElementById("keys-makcu_com_port").value = data.makcu_com_port;
+      }
+      var vigemTok = document.getElementById("keys-vigem_net_token");
+      if (vigemTok) vigemTok.placeholder = data.vigem_net_token_set ? "saved — type to replace" : "token";
+      if (!serialPortsLoaded) refreshSerialPorts(false);
+      updateKeysVisibility(data);
+    }
+    if (tab === "visuals") { applyVisualsExtras(data); updateBoxStyleVisibility(); updateVisualsContextVisibility(data); updateGpuMonitorVisibility(); }
+    if (tab === "convert" && typeof convertPrecisionSelect !== "undefined" && convertPrecisionSelect
+        && document.activeElement !== convertPrecisionSelect && typeof data.trt_fp16_enabled === "boolean") {
+      convertPrecisionSelect.value = data.trt_fp16_enabled ? "fp16" : "fp32";
+    }
+  }
+
   function loadTabSettings(tab, silent) {
     api("GET", "/api/settings/" + tab)
       .then(function (data) {
         if (!data) return;
-        lastSettings[tab] = data;
-        if (tab === "capture") applyCaptureExtras(data);
-        Array.prototype.forEach.call(fieldElsFor(tab), function (el) {
-          if (el === document.activeElement) return; // don't clobber an in-progress edit
-          // ...nor while the user is mid-drag on its paired range slider —
-          // dragging focuses the range element, not this number input, so
-          // the check above alone wouldn't catch it.
-          if (el._pairedRange && el._pairedRange === document.activeElement) return;
-          var key = el.getAttribute("data-key");
-          var type = el.getAttribute("data-type");
-          if (!(key in data)) return;
-          applyGenericValue(el, type, data[key]);
-        });
-        if (tab === "capture") updateCaptureVisibility(data.screenshot_method);
-        if (tab === "capture" || tab === "model") noteWeaponMode(data.second_inference_mode);
-        if (tab === "inference") {
-          updateFovReduceVisibility();
-          updateAnchorVisibility();
-          updateDetectModeVisibility();
-          updateWeaponDetectVisibility(data.second_inference_mode);
-          updateInferenceProviderVisibility(data);
-        }
-        if (tab === "aim") {
-          updateHumanizationVisibility();
-          updateAimTuningVisibility();
-          if (typeof data.pid_unsafe_mode === "boolean") applyPidUnsafeSliderLimits(!!data.pid_unsafe_mode);
-        }
-        if (tab === "keys") {
-          ensureOption(document.getElementById("keys-makcu_com_port"), data.makcu_com_port);
-          if (data.makcu_com_port && document.activeElement !== document.getElementById("keys-makcu_com_port")) {
-            document.getElementById("keys-makcu_com_port").value = data.makcu_com_port;
-          }
-          var vigemTok = document.getElementById("keys-vigem_net_token");
-          if (vigemTok) vigemTok.placeholder = data.vigem_net_token_set ? "saved — type to replace" : "token";
-          if (!serialPortsLoaded) refreshSerialPorts(false);
-          updateKeysVisibility(data);
-        }
-        if (tab === "visuals") { applyVisualsExtras(data); updateBoxStyleVisibility(); updateVisualsContextVisibility(data); updateGpuMonitorVisibility(); }
-        if (tab === "convert" && typeof convertPrecisionSelect !== "undefined" && convertPrecisionSelect
-            && document.activeElement !== convertPrecisionSelect && typeof data.trt_fp16_enabled === "boolean") {
-          convertPrecisionSelect.value = data.trt_fp16_enabled ? "fp16" : "fp32";
-        }
+        applyTabData(tab, data, null);
       })
       .catch(function (err) {
         // Background syncs stay quiet (the status badge already shows the
@@ -951,9 +963,32 @@
     loadModelList();
   }
 
+  // The newest request per field: a reply to an older one must not overwrite what the user has typed since.
+  var pushSeq = {};
+
+  function fieldElFor(tab, key) {
+    var found = null;
+    Array.prototype.forEach.call(fieldElsFor(tab), function (el) {
+      if (!found && el.getAttribute("data-key") === key) found = el;
+    });
+    return found;
+  }
+
+  function fieldTitleFor(el, key) {
+    var card = el && el.closest ? el.closest(".field-card") : null;
+    var title = card ? card.querySelector(".field-title") : null;
+    return title && title.textContent.trim() ? title.textContent.trim() : key;
+  }
+
+  function sameNumber(a, b) {
+    return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+  }
+
   function pushTabSetting(tab, key, value) {
     var body = {};
     body[key] = value;
+    var seqKey = tab + "|" + key;
+    var seq = (pushSeq[seqKey] = (pushSeq[seqKey] || 0) + 1);
     api("POST", "/api/settings/" + tab, body)
       .then(function (data) {
         if (!data || data.ok === false) {
@@ -962,9 +997,22 @@
           var why = data && data.reason ? String(data.reason).replace(/_/g, " ") : "rejected";
           notify("Could not save " + key + ": " + why, true);
           loadTabSettings(tab, true);
-        } else {
-          notify("Saved");
+          return;
         }
+        if (pushSeq[seqKey] !== seq) return;          // a newer edit of this field is in flight: its reply decides
+        // The server answers with every field of the tab as it now stands. Show it, including in the control just
+        // edited even though it still has focus: the server clamps to the allowed range and rounds integers, and
+        // a number typed as 99999 used to stay on screen next to a stored 500, under a "Saved" toast.
+        var el = fieldElFor(tab, key);
+        var applied = data.applied || null;
+        var adjusted = false;
+        var shown = applied ? applied[key] : undefined;
+        if (applied) {
+          if (typeof value === "number" && typeof shown === "number") adjusted = !sameNumber(shown, value);
+          applyTabData(tab, applied, el);
+        }
+        // Held in memory until Axiom saves (at exit, a restart, a finished build, or a saved preset) — not "Saved".
+        notify(adjusted ? fieldTitleFor(el, key) + " adjusted to " + shown : "Applied");
       })
       .catch(function (err) {
         notify("Could not save " + key + ": " + (err && err.message ? err.message : "request failed"), true);
@@ -2063,6 +2111,11 @@
     };
   }
 
+  // Largest preset / config file the page sends. The server refuses a request body over core/request_limits.py's
+  // IMPORT_LIMIT_BYTES (5 MiB) — and the file travels as a JSON string (quotes and newlines get escaped, which makes
+  // it larger), so the page stops at 4 MiB. tests/test_request_limits.py keeps the two numbers in step.
+  var IMPORT_MAX_BYTES = 4 * 1024 * 1024;
+
   function wireConfigCrudPanel(cfg) {
     var selectEl = document.getElementById(cfg.selectId);
     var reasonEl = document.getElementById(cfg.reasonId);
@@ -2095,6 +2148,11 @@
     document.getElementById(cfg.createBtnId).addEventListener("click", function () {
       var name = window.prompt("New " + cfg.noun + " name:");
       if (!name) return;
+      // The save route overwrites by design (Save asks first). Create used to overwrite an existing name without a
+      // word; the Qt page asks (configs_page.py _onCreateConfig), so ask here too.
+      var wanted = name.trim().toLowerCase();
+      var exists = Array.prototype.some.call(selectEl.options, function (o) { return o.value.trim().toLowerCase() === wanted; });
+      if (exists && !window.confirm('A ' + cfg.noun + ' named "' + name.trim() + '" already exists. Overwrite it with the current live settings?')) return;
       fetch(cfg.apiBase + "/save", {
         method: "POST",
         headers: authHeaders(),
@@ -2251,6 +2309,11 @@
       var file = importFileEl.files && importFileEl.files[0];
       importFileEl.value = ""; // allow re-selecting the same file later
       if (!file) return;
+      if (file.size > IMPORT_MAX_BYTES) {
+        reasonEl.textContent = "file is larger than " + (IMPORT_MAX_BYTES / 1048576) + " MB";
+        notify("That file is too large to be a " + cfg.noun + " (limit " + (IMPORT_MAX_BYTES / 1048576) + " MB)", true);
+        return;
+      }
       var reader = new FileReader();
       reader.onload = function () {
         fetch(cfg.apiBase + "/import", {
@@ -2416,9 +2479,15 @@
             presetSlotAssigned[i] = name || "";
             presetSlotLoadBtns[i].disabled = !name;
             setLocalJSON(PRESET_SLOTS_CACHE_KEY, currentPresetSlotValues());
-            notify(name ? "Slot " + (i + 1) + " → " + name : "Slot " + (i + 1) + " cleared");
+            var slotText = name ? "Slot " + (i + 1) + " → " + name : "Slot " + (i + 1) + " cleared";
+            if (data.persisted === false) {
+              // Works for now, but config.json could not be written: it would be gone after a restart.
+              notify(slotText + " — could not be saved to disk, so it is lost when Axiom restarts", true);
+            } else {
+              notify(slotText);
+            }
           } else {
-            notify("Could not assign slot " + (i + 1), true);
+            notify("Could not assign slot " + (i + 1) + (data && data.reason ? " (" + String(data.reason).replace(/_/g, " ") + ")" : ""), true);
             // Refused (e.g. the picked name no longer exists) — resync
             // this row from the server's actual current assignment rather
             // than trusting the now-stale local selection.
@@ -3317,7 +3386,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "58") return;
+    if (cssVer !== "59") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

@@ -1,6 +1,7 @@
 # other_page.py
 """其他設定頁面 - 關於資訊"""
 
+import logging
 import os
 import sys
 from PyQt6.QtCore import Qt, QUrl, QTimer
@@ -20,6 +21,8 @@ from ..theme_colors import ThemeColors
 from ..components.no_wheel_widgets import NoWheelSpinBox
 from win_utils.makcu_mouse import makcu_mouse as _makcu_mouse, is_makcu_connected
 from version import __version__
+
+logger = logging.getLogger(__name__)
 
 _RECOIL_IMPORT_DESC = ("Imports per-weapon recoil patterns (auto and burst weapons) from a trajectory JSON file into "
                        "user/weapon_profiles.json. Then set Recoil Scale on the Aim page.")
@@ -595,16 +598,31 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         try:
             from core import web_control_server
             if checked:
-                web_control_server.start(self._config)
+                started = web_control_server.start(self._config)
                 # start() auto-generates a token the first time it's empty —
                 # reflect whatever it actually ended up with.
                 self.webControlTokenCard.contentLabel.setText(
                     getattr(self._config, 'web_control_token', '') or "—")
+                if not started:
+                    self._webControlStartFailed(web_control_server.last_error())
             else:
                 web_control_server.stop()
-        except Exception as e:
-            print(f"[WebControl] failed to start/stop: {e}")
+        except Exception:
+            logger.warning("[WebControl] failed to start/stop", exc_info=True)
         self._refreshWebControlConnect()
+
+    def _webControlStartFailed(self, reason: str) -> None:
+        """The server did not come up (port taken, fastapi missing, ...): say why, and put the switch back to off so
+        the page matches reality (a saved "on" would retry and fail again at every launch)."""
+        from ..components.notify import notify
+        notify(self, "error", t("web_control_start_failed", "Web Control could not start"),
+               reason or t("start_failed_see_log", "See the log for details."))
+        if self._config:
+            self._config.web_control_enabled = False
+        self.webControlEnableCard.blockSignals(True)          # not a user toggle: do not run the handler again
+        self.webControlEnableCard.setChecked(False)
+        self.webControlEnableCard.blockSignals(False)
+        self._updateWebControlVisibility(False)
 
     def _onWebControlPortChanged(self, value):
         if self._config:
@@ -620,9 +638,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             from core import web_control_server
             if web_control_server.is_running():
                 web_control_server.stop()
-                web_control_server.start(self._config)
-        except Exception as e:
-            print(f"[WebControl] failed to restart: {e}")
+                if not web_control_server.start(self._config):
+                    self._webControlStartFailed(web_control_server.last_error())
+        except Exception:
+            logger.warning("[WebControl] failed to restart", exc_info=True)
         self._refreshWebControlConnect()
 
     def _onWebControlRegenerateToken(self):
@@ -635,9 +654,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             from core import web_control_server
             if web_control_server.is_running():
                 web_control_server.stop()
-                web_control_server.start(self._config)
-        except Exception as e:
-            print(f"[WebControl] failed to apply new token: {e}")
+                if not web_control_server.start(self._config):
+                    self._webControlStartFailed(web_control_server.last_error())
+        except Exception:
+            logger.warning("[WebControl] failed to apply the new token", exc_info=True)
 
     def _onWebControlCopyToken(self):
         if not self._config:

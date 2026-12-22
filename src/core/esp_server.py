@@ -16,6 +16,8 @@ Access is LAN-wide (binds 0.0.0.0); no authentication required.
 from __future__ import annotations
 
 import base64
+import errno
+import functools
 import hashlib
 import json
 import logging
@@ -39,6 +41,7 @@ from .capture_geometry import screen_and_offset
 from .anchor_prediction import anchor_active
 from . import remote_recorder
 from .box_style import aim_marker_thickness, detect_range_thickness, fov_thickness, tracer_thickness
+from .port_probe import describe_port_conflict, port_in_use
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +78,30 @@ _BROADCAST_SEND_TIMEOUT = 2.0
 
 _actual_ws_port: int = 0
 
+# Start-up handshake between start() and the threads it launches. start() used to return True the moment the threads
+# were created, so a port that was already taken surfaced only as a log line from the HTTP thread (after start() had
+# logged "started — open <url>"): the Qt switch stayed on, config.web_esp_enabled stayed True and nothing listened.
+# The threads now report whether their socket really opened, and start() answers accordingly.
+_http_ready = threading.Event()      # the HTTP listener is bound (and listening: connections already queue)
+_ws_ready = threading.Event()        # the WebSocket listener is bound
+_http_error = ""
+_http_in_use = False                 # the HTTP bind failed because the port is taken
+_ws_error = ""
+_last_error = ""
+_START_TIMEOUT_S = 2.0
+
+# One start()/stop() at a time (they are called from main.py, the Qt toggles and the Web Control routes, and start()
+# calls stop() itself): two overlapping start()s would build two thread sets on the same ports.
+_lifecycle_lock = threading.RLock()
+
+
+def _serialized(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _lifecycle_lock:
+            return fn(*args, **kwargs)
+    return wrapper
+
 _capture_fps: float = 0.0
 _inference_fps: float = 0.0
 _prev_capture_count: int = 0
@@ -109,6 +136,11 @@ def connect_url() -> str:
 
 def is_running() -> bool:
     return _http_thread is not None and _http_thread.is_alive()
+
+
+def last_error() -> str:
+    """Why the most recent start() returned False, as a sentence ('' when it did not fail)."""
+    return _last_error
 
 
 # ---------------------------------------------------------------------------
@@ -457,13 +489,34 @@ class _Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
 
+class _StopServing(Exception):
+    """Raised inside serve_forever() to leave its loop when stop() asked (see _HttpServer.service_actions)."""
+
+
+class _HttpServer(ThreadingHTTPServer):
+    def service_actions(self):
+        # Runs once per serve_forever() iteration (every poll_interval). BaseServer.shutdown() is deliberately not
+        # used to stop this server: it waits for serve_forever() to acknowledge and waits forever if that loop never
+        # started (a start() that failed halfway), and skipping it instead left the loop spinning on a closed socket.
+        # stop() sets _stop and closes the socket; the loop notices here and ends itself within one poll interval.
+        if _stop.is_set():
+            raise _StopServing()
+
+
 def _serve_http(port: int):
-    global _http_server
+    global _http_server, _http_error, _http_in_use
     try:
-        _http_server = ThreadingHTTPServer(("0.0.0.0", port), _Handler)
-        _http_server.serve_forever(poll_interval=0.5)
+        _http_server = _HttpServer(("0.0.0.0", port), _Handler)
+        _http_ready.set()
+        # A short poll interval lets stop() take effect quickly: the loop checks _stop on every iteration.
+        _http_server.serve_forever(poll_interval=0.05)
+    except _StopServing:
+        pass
     except Exception as exc:
-        logger.error("[WebESP] HTTP server stopped: %s", exc)
+        _http_error = str(exc)
+        _http_in_use = isinstance(exc, OSError) and getattr(exc, "errno", None) == errno.EADDRINUSE
+        if not _stop.is_set():                       # stop() closing the socket under us is not an error
+            logger.error("[WebESP] HTTP server stopped: %s", exc)
 
 
 # ---------------------------------------------------------------------------
@@ -528,9 +581,12 @@ def _ws_handshake(conn: socket.socket) -> bool:
 
 
 def _accept_loop(port: int):
-    global _ws_listener, _actual_ws_port
+    global _ws_listener, _actual_ws_port, _ws_error
     for attempt in range(10):
         try:
+            if port_in_use(port + attempt):
+                # SO_REUSEADDR (below) would let the bind succeed on Windows even with a listener on the port.
+                raise OSError(f"port {port + attempt} already has a listener")
             _ws_listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             _ws_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             _ws_listener.bind(("0.0.0.0", port + attempt))
@@ -539,6 +595,7 @@ def _accept_loop(port: int):
             _actual_ws_port = port + attempt
             if attempt:
                 logger.warning("[WebESP] WS port %d in use, using %d instead", port, _actual_ws_port)
+            _ws_ready.set()
             break
         except Exception as exc:
             try:
@@ -547,6 +604,7 @@ def _accept_loop(port: int):
                 pass
             _ws_listener = None
             if attempt == 9:
+                _ws_error = str(exc)
                 logger.error("[WebESP] WS listener failed after 10 attempts: %s", exc)
                 return
     while not _stop.is_set():
@@ -788,9 +846,15 @@ def _broadcast_loop():
 # Public API
 # ---------------------------------------------------------------------------
 
+@_serialized
 def start(config) -> bool:
-    """Start the Web ESP server (idempotent). Returns True if running afterwards."""
+    """Start the Web ESP server (idempotent). Returns True only when both listeners really opened.
+
+    On failure (a port is taken, or the sockets did not open within a couple of seconds) nothing is left running,
+    False is returned and :func:`last_error` holds a sentence the GUI can show.
+    """
     global _config, _actual_ws_port, _http_thread, _ws_accept_thread, _broadcast_thread
+    global _last_error, _http_error, _http_in_use, _ws_error
     if is_running():
         return True
     if _http_thread is not None or _ws_accept_thread is not None or _broadcast_thread is not None:
@@ -800,11 +864,21 @@ def start(config) -> bool:
         # listener socket kept running, they'd otherwise leak: a retried
         # start() would spawn a brand new thread set on top of the orphans.
         stop()
+    _last_error = _http_error = _ws_error = ""
+    _http_in_use = False
     _config = config
     _stop.clear()
+    _http_ready.clear()
+    _ws_ready.clear()
 
     http_port = int(getattr(config, "web_esp_http_port", 8080))
     ws_port = int(getattr(config, "web_esp_ws_port", 8765))
+
+    if port_in_use(http_port):
+        # A bind would fail on POSIX; on Windows (SO_REUSEADDR) it could succeed and share the port.
+        _last_error = describe_port_conflict(http_port, "Web ESP")
+        logger.error("[WebESP] could not start: %s", _last_error)
+        return False
 
     _http_thread = threading.Thread(target=_serve_http, args=(http_port,), name="webesp-http", daemon=True)
     _http_thread.start()
@@ -813,10 +887,32 @@ def start(config) -> bool:
     _broadcast_thread = threading.Thread(target=_broadcast_loop, name="webesp-cast", daemon=True)
     _broadcast_thread.start()
 
+    # Wait for both sockets: the threads report in as soon as they are listening (a few milliseconds), or die.
+    deadline = time.monotonic() + _START_TIMEOUT_S
+    while time.monotonic() < deadline:
+        if _http_ready.is_set() and _ws_ready.is_set():
+            break
+        if not _http_thread.is_alive() or not _ws_accept_thread.is_alive():
+            break
+        time.sleep(0.01)
+    if not (_http_ready.is_set() and _ws_ready.is_set()):
+        if not _http_ready.is_set():
+            if _http_in_use:
+                _last_error = describe_port_conflict(http_port, "Web ESP")
+            else:
+                _last_error = f"Web ESP could not open HTTP port {http_port} ({_http_error or 'no answer in time'})."
+        else:
+            _last_error = (f"Web ESP found no free WebSocket port from {ws_port} up ({_ws_error or 'no answer in time'}). "
+                           f"Choose a different WebSocket port.")
+        logger.error("[WebESP] could not start: %s", _last_error)
+        stop()
+        return False
+
     logger.info("[WebESP] started — open %s", connect_url())
     return True
 
 
+@_serialized
 def stop():
     """Stop the server and close all client connections."""
     global _http_server, _ws_listener, _actual_ws_port
@@ -827,9 +923,10 @@ def stop():
     _prev_capture_count = _prev_inference_count = 0
     _fps_last_t = 0.0
     _stop.set()
-    if _http_server is not None:
+    server = _http_server
+    if server is not None:
         try:
-            _http_server.shutdown()
+            server.server_close()       # frees the port; the serve loop sees _stop on its next tick and ends itself
         except Exception:
             pass
         _http_server = None
@@ -851,4 +948,6 @@ def stop():
         if thread is not None:
             thread.join(timeout=2.0)
     _http_thread = _ws_accept_thread = _broadcast_thread = None
+    _http_ready.clear()
+    _ws_ready.clear()
     logger.info("[WebESP] stopped")

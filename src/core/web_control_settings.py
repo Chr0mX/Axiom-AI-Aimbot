@@ -46,9 +46,12 @@ it in app_controller.py.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import socket
+
+logger = logging.getLogger(__name__)
 
 # .../src/core/web_control_settings.py -> .../src/core -> .../src -> repo root.
 # Same derivation as app_controller.py's project_root.
@@ -1263,7 +1266,8 @@ def set_preset_slot(config, index: int, name: str) -> dict:
     that would fail confusingly later when the operator actually clicks
     Load. Persists via core.config.save_config() (deferred import, this
     module's usual convention) since preset_slots is Web-Control UI state
-    on the real Config, not preset data itself.
+    on the real Config, not preset data itself. A save that fails keeps the
+    assignment for this session and says so: ``{"ok": True, "persisted": False}``.
     """
     if not isinstance(index, int) or not (0 <= index < _PRESET_SLOT_COUNT):
         return {"ok": False, "reason": "invalid_index"}
@@ -1275,11 +1279,18 @@ def set_preset_slot(config, index: int, name: str) -> dict:
     slots[index] = name
     config.preset_slots = slots
 
+    # The assignment works for this session either way, but one that never reached disk vanishes at the next
+    # restart while the page keeps showing it. The failure used to be swallowed and the reply said plain ok, so
+    # say it (log + "persisted": false) and let the client warn.
     try:
         from core.config import save_config
-        save_config(config)
+        persisted = save_config(config) is not False
     except Exception:
-        pass
+        logger.warning("[WebControl] saving config.json after assigning a preset slot failed", exc_info=True)
+        persisted = False
+    if not persisted:
+        logger.warning("[WebControl] preset slot %d -> %r is active but is not saved to config.json", index, name)
+        return {"ok": True, "persisted": False}
     return {"ok": True}
 
 

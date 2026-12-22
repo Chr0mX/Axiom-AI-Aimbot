@@ -55,6 +55,7 @@ with a bare `typing.get_type_hints()` call on a nested function with a
 locally-scoped annotation, no fastapi/pydantic needed to see it).
 """
 
+import functools
 import hmac
 import logging
 import os
@@ -65,6 +66,8 @@ import time
 from typing import Literal, Optional
 
 from . import speedtest as _speedtest
+from .port_probe import describe_port_conflict, port_in_use
+from .request_limits import BodyLimitMiddleware
 
 # Fixed short log name ("core.web_control: [WebControl] ..."), not the module name.
 logger = logging.getLogger("core.web_control")
@@ -79,6 +82,21 @@ _config = None
 _server = None            # uvicorn.Server instance, once start() succeeds
 _thread: Optional[threading.Thread] = None
 _actual_port: int = 0
+_last_error: str = ""        # why the most recent start() returned False ('' otherwise) — shown by the GUI / web client
+
+# start()/stop() are reached from main.py's start-up thread, from the Qt toggles on the GUI thread (the Other page
+# also switches the server on when it loads a saved "enabled"), and from restart flows. Two overlapping start()s used
+# to build two servers: on POSIX the second failed to bind and then reset the globals under the first one, on Windows
+# (SO_REUSEADDR) both bound. One at a time makes the second simply see the first one running.
+_lifecycle_lock = threading.RLock()
+
+
+def _serialized(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _lifecycle_lock:
+            return fn(*args, **kwargs)
+    return wrapper
 
 # Passed in from main.py's start() call so /api/control/ai_start can call
 # app_controller.start_ai_threads() with the *same* queue objects
@@ -144,6 +162,11 @@ def connect_url() -> str:
 
 def is_running() -> bool:
     return _thread is not None and _thread.is_alive()
+
+
+def last_error() -> str:
+    """Why the most recent start() returned False, as a sentence ('' when it did not fail)."""
+    return _last_error
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +300,7 @@ def _set_timer_resolution(enable: bool) -> None:
         pass
 
 
+@_serialized
 def start(
     config,
     overlay_boxes_queue=None,
@@ -294,11 +318,12 @@ def start(
     ai_start responds with {"ok": false, "reason": "queues_not_configured"}
     rather than silently creating disconnected ones.
     """
-    global _config, _server, _thread, _actual_port
+    global _config, _server, _thread, _actual_port, _last_error
     global _overlay_boxes_queue, _overlay_confidences_queue, _auto_fire_boxes_queue
 
     if is_running():
         return True
+    _last_error = ""
     if _thread is not None:
         # Mirrors esp_server.start()'s own orphan self-healing: a previous
         # start() whose thread died without going through stop() shouldn't
@@ -308,10 +333,10 @@ def start(
     try:
         import uvicorn
         from fastapi import Depends, FastAPI, Header, HTTPException, Request
-        from fastapi.middleware.cors import CORSMiddleware
         from fastapi.staticfiles import StaticFiles
         from pydantic import BaseModel
     except ImportError as exc:
+        _last_error = "Web Control needs fastapi and uvicorn, which were not found in src\\python\\dependencies."
         logger.error(
             "[WebControl] fastapi/uvicorn not installed — Web Control server "
             "not started. Vendor them into src\\python\\dependencies\\ (e.g. "
@@ -398,12 +423,11 @@ def start(
             pass
 
     app = FastAPI(title="Axiom Web Control")
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    # No CORS middleware on purpose: the only client is the page this server hands out (same origin), so no
+    # cross-origin access is needed. The old allow_origins=["*"] answered a preflight from *any* website with
+    # "allowed", which only left the (token-protected) API reachable from pages it was never meant for.
+    # The body-size limit keeps one request from carrying tens of MB into memory and onto disk.
+    app.add_middleware(BodyLimitMiddleware)
 
     @app.get("/api/ping")
     async def ping():
@@ -621,14 +645,21 @@ def start(
 
     @app.post("/api/control/web_esp_enabled", dependencies=[Depends(_check_token)])
     def post_web_esp_enabled_route(body: WebEspEnabledBody):
-        from .app_controller import set_web_esp_enabled
+        from .app_controller import set_web_esp_enabled, web_esp_last_error
         running = set_web_esp_enabled(config, body.enabled)
+        if body.enabled and not running:
+            # Refused like every other runtime outcome here: HTTP 200 {"ok": false, ...}; "detail" says why.
+            return {"ok": False, "running": False, "reason": "start_failed", "detail": web_esp_last_error()}
         return {"ok": True, "running": running}
 
     @app.post("/api/control/web_esp_restart", dependencies=[Depends(_check_token)])
     def post_web_esp_restart_route():
-        from .app_controller import restart_web_esp_if_running
+        from .app_controller import restart_web_esp_if_running, web_esp_last_error
+        from core import esp_server
+        was_running = esp_server.is_running()
         running = restart_web_esp_if_running(config)
+        if was_running and not running:
+            return {"ok": False, "running": False, "reason": "start_failed", "detail": web_esp_last_error()}
         return {"ok": True, "running": running}
 
     @app.post("/api/control/debug_snapshot", dependencies=[Depends(_check_token)])
@@ -935,6 +966,13 @@ def start(
         logger.warning("[WebControl] client directory not found: %s", _WEB_DIR)
 
     port = int(getattr(config, "web_control_port", 8090))
+    if port_in_use(port):
+        # uvicorn sets SO_REUSEADDR, so on Windows a bind can "succeed" on a port someone else is listening on
+        # (a second Axiom, another service) and the two then share it with undefined routing. Refuse up front.
+        _last_error = describe_port_conflict(port, "Web Control")
+        logger.error("[WebControl] not started: %s", _last_error)
+        _actual_port = 0
+        return False
     uv_config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning")
     _server = _ThreadServer(uv_config)
     _actual_port = port
@@ -952,6 +990,8 @@ def start(
         time.sleep(0.05)
 
     if not _thread.is_alive():
+        _last_error = (f"Web Control could not open port {port}. It may be in use, or the server failed to "
+                       f"start (see the log).")
         logger.error("[WebControl] server thread exited immediately — port %d may be in use", port)
         _set_timer_resolution(False)
         _server = None
@@ -963,6 +1003,7 @@ def start(
     return True
 
 
+@_serialized
 def stop() -> None:
     """Stop the server."""
     global _server, _thread, _actual_port

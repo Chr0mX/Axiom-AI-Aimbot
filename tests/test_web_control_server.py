@@ -302,6 +302,120 @@ class TestPresetSlotRoutes:
         assert calls == [(3, "my_preset")]
 
 
+class TestStartFailureReporting:
+    """start() says *why* it did not start (a taken port, a missing fastapi), so the Qt switch and the web client can
+    tell the user instead of showing "on" with nothing listening."""
+
+    @staticmethod
+    def _fresh_module(monkeypatch):
+        _install_fake_fastapi_stack(monkeypatch)
+        import importlib
+        import core.web_control_server as wcserver
+        importlib.reload(wcserver)
+        return wcserver
+
+    @staticmethod
+    def _config(port):
+        return types.SimpleNamespace(web_control_token="t" * 24, web_control_port=port, model_path="",
+                                     inference_backend="auto")
+
+    def test_a_taken_port_is_refused_with_a_reason_and_nothing_is_started(self, monkeypatch):
+        import socket
+        wc = self._fresh_module(monkeypatch)
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        port = blocker.getsockname()[1]
+        try:
+            assert wc.start(self._config(port)) is False
+            assert wc.is_running() is False
+            assert str(port) in wc.last_error() and "already in use" in wc.last_error()
+            assert wc._server is None and wc._thread is None
+        finally:
+            blocker.close()
+            wc.stop()
+
+    def test_missing_fastapi_is_reported(self, monkeypatch):
+        wc = self._fresh_module(monkeypatch)
+        monkeypatch.setitem(sys.modules, "uvicorn", None)         # makes `import uvicorn` raise ImportError
+        assert wc.start(self._config(0)) is False
+        assert "fastapi" in wc.last_error()
+
+    def test_a_later_good_start_clears_the_error(self, monkeypatch):
+        import socket
+        wc = self._fresh_module(monkeypatch)
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        port = blocker.getsockname()[1]
+        try:
+            assert wc.start(self._config(port)) is False and wc.last_error()
+            blocker.close()
+            assert wc.start(self._config(port)) is True
+            assert wc.last_error() == ""
+        finally:
+            blocker.close()
+            wc.stop()
+
+    def test_overlapping_starts_build_one_server(self, monkeypatch):
+        """main.py's start-up thread and the Other page's switch (which turns the server on when it loads a saved
+        "enabled") can both call start(); two servers on one port must never be built."""
+        import threading as th
+        wc = self._fresh_module(monkeypatch)
+        config = self._config(0)
+        results = []
+        threads = [th.Thread(target=lambda: results.append(wc.start(config))) for _ in range(3)]
+        try:
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+            assert results == [True, True, True]
+            assert len(_RecordingFastAPI.instances) == 1
+        finally:
+            wc.stop()
+
+
+class TestWebEspRoutesReportAFailedStart:
+    def test_enable_refused_with_the_reason_when_the_server_did_not_come_up(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        monkeypatch.setattr("core.app_controller.set_web_esp_enabled", lambda config, enabled: False)
+        monkeypatch.setattr("core.app_controller.web_esp_last_error", lambda: "Port 8080 is already in use")
+        handler = _routes_by_path(app)["/api/control/web_esp_enabled"]
+        body_cls = inspect.signature(handler).parameters["body"].annotation
+        assert handler(body_cls(enabled=True)) == {
+            "ok": False, "running": False, "reason": "start_failed", "detail": "Port 8080 is already in use"}
+
+    def test_enable_and_disable_still_answer_ok(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        monkeypatch.setattr("core.app_controller.set_web_esp_enabled", lambda config, enabled: bool(enabled))
+        handler = _routes_by_path(app)["/api/control/web_esp_enabled"]
+        body_cls = inspect.signature(handler).parameters["body"].annotation
+        assert handler(body_cls(enabled=True)) == {"ok": True, "running": True}
+        assert handler(body_cls(enabled=False)) == {"ok": True, "running": False}
+
+    def test_restart_that_cannot_rebind_is_refused_with_the_reason(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        state = {"running": True}
+        monkeypatch.setattr("core.esp_server.is_running", lambda: state["running"])
+
+        def _restart(config):
+            state["running"] = False                      # stop() worked, start() on the new port did not
+            return False
+
+        monkeypatch.setattr("core.app_controller.restart_web_esp_if_running", _restart)
+        monkeypatch.setattr("core.app_controller.web_esp_last_error", lambda: "no free WebSocket port")
+        handler = _routes_by_path(app)["/api/control/web_esp_restart"]
+        assert handler() == {"ok": False, "running": False, "reason": "start_failed", "detail": "no free WebSocket port"}
+
+    def test_restart_when_nothing_was_running_stays_ok(self, started_server, monkeypatch):
+        _wcserver, app = started_server
+        monkeypatch.setattr("core.esp_server.is_running", lambda: False)
+        monkeypatch.setattr("core.app_controller.restart_web_esp_if_running", lambda config: False)
+        handler = _routes_by_path(app)["/api/control/web_esp_restart"]
+        assert handler() == {"ok": True, "running": False}
+
+
 class TestFullConfigRoutes:
     """GET/POST /api/full_configs/* — the full-config-snapshot counterpart
     to /api/configs/* (see CLAUDE.md's Web Control API section and

@@ -675,6 +675,12 @@ def request_model_change(
 
 _RESTART_DELAY_SECONDS = 5.0
 
+# Single-flight guard for restart_axiom(): the monotonic time the scheduled restart fires, None while nothing is
+# scheduled. Without it a double click, or two browser tabs answering the confirm dialog, spawned one new Axiom
+# process per request (measured: 2 requests -> 2 new processes and 2 hard exits).
+_restart_lock = threading.Lock()
+_restart_due: float | None = None
+
 
 def _exit_process() -> None:  # pragma: no cover - a real process exit isn't meaningfully testable
     """The actual hard-exit call, split into its own function purely so
@@ -706,18 +712,45 @@ def restart_axiom(config: "Config", delay_seconds: float = _RESTART_DELAY_SECOND
     can actually reach the client over the socket) before the process
     exits; an immediate exit would instead look like a connection reset,
     indistinguishable from a real failure.
+
+    Single-flight: while a restart is already scheduled, further calls change
+    nothing and answer ``{"ok": True, "restarting_in": <seconds left>,
+    "already_scheduled": True}`` — the restart they asked for is coming, and a
+    second one would start a second Axiom process.
     """
+    global _restart_due
+    with _restart_lock:
+        if _restart_due is not None:
+            left = max(0.0, _restart_due - time.monotonic())
+            return {"ok": True, "restarting_in": round(left, 2), "already_scheduled": True}
+        _restart_due = time.monotonic() + float(delay_seconds)
+
     def _do_restart():
+        global _restart_due
         time.sleep(delay_seconds)
         try:
             from core.config import save_config
-            save_config(config)
+            if save_config(config) is False:
+                logger.warning("[Restart] config.json could not be saved; the new process starts from the "
+                               "last saved settings")
         except Exception:
-            pass
-        subprocess.Popen([sys.executable] + sys.argv)
+            logger.warning("[Restart] saving config.json before the restart failed", exc_info=True)
+        try:
+            subprocess.Popen([sys.executable] + sys.argv)
+        except Exception:
+            # No new process: stay up (exiting now would leave nothing running) and allow another attempt.
+            logger.error("[Restart] could not start the new Axiom process; staying up", exc_info=True)
+            with _restart_lock:
+                _restart_due = None
+            return
         _exit_process()
 
-    threading.Thread(target=_do_restart, daemon=True, name="webcontrol-restart").start()
+    try:
+        threading.Thread(target=_do_restart, daemon=True, name="webcontrol-restart").start()
+    except BaseException:
+        with _restart_lock:
+            _restart_due = None
+        raise
     return {"ok": True, "restarting_in": delay_seconds}
 
 
@@ -777,9 +810,22 @@ def set_web_esp_enabled(config: "Config", enabled: bool) -> bool:
     config.web_esp_enabled = bool(enabled)
     if enabled:
         esp_server.start(config)
+        if not esp_server.is_running():
+            # It did not come up (port taken, ...). The switch must not stay on over a server that is not there:
+            # the saved flag would also retry (and fail) at every launch. web_esp_last_error() says why.
+            config.web_esp_enabled = False
     else:
         esp_server.stop()
     return esp_server.is_running()
+
+
+def web_esp_last_error() -> str:
+    """Why the last Web ESP start failed, as a sentence ('' when it did not)."""
+    try:
+        from core import esp_server
+        return str(getattr(esp_server, "last_error", lambda: "")() or "")
+    except Exception:      # noqa: BLE001 - a diagnostic string must never raise
+        return ""
 
 
 def restart_web_esp_if_running(config: "Config") -> bool:
@@ -795,6 +841,8 @@ def restart_web_esp_if_running(config: "Config") -> bool:
     if esp_server.is_running():
         esp_server.stop()
         esp_server.start(config)
+        if not esp_server.is_running():
+            config.web_esp_enabled = False      # the new port could not be opened: same rule as set_web_esp_enabled()
     return esp_server.is_running()
 
 
@@ -817,7 +865,7 @@ def start_conversion(config: "Config", model_path: str, fp16: bool = True, works
     in progress, or the same not_found/invalid_model_path/no_model_path
     reasons resolve_model_path() would give for a bad model_path.
     """
-    with _convert_lock:
+    with _convert_lock:       # cheap early answer, before any validation work (also re-checked when claiming below)
         if _convert_state["running"]:
             return {"ok": False, "reason": "already_running"}
 
@@ -839,7 +887,13 @@ def start_conversion(config: "Config", model_path: str, fp16: bool = True, works
     cache_dir = os.path.join(project_root, "trt_cache")
     os.makedirs(cache_dir, exist_ok=True)
 
+    # Claim the single build slot. The check at the top and this claim used to be two separate lock
+    # blocks, so two requests arriving together both passed the check and both started a TensorRT
+    # build (202 of 300 simultaneous pairs in a test); testing and setting `running` in one block
+    # makes exactly one of them win and the other answer already_running.
     with _convert_lock:
+        if _convert_state["running"]:
+            return {"ok": False, "reason": "already_running"}
         _convert_state.update(
             running=True, log=[], done=False, success=None, message="",
             model_path=resolved_path,
@@ -857,7 +911,15 @@ def start_conversion(config: "Config", model_path: str, fp16: bool = True, works
         daemon=True,
         name="webcontrol-convert",
     )
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        # The worker never ran, so nothing would ever clear the claim or un-pause inference.
+        config.inference_paused = False
+        with _convert_lock:
+            _convert_state.update(running=False, done=True, success=False,
+                                  message="could not start the build thread")
+        raise
     return {"ok": True}
 
 
@@ -918,9 +980,11 @@ def _run_conversion_worker(config: "Config", onnx_path: str, cache_dir: str, fp1
             config.model_path = converted
             try:
                 from core.config import save_config
-                save_config(config)
+                if save_config(config) is False:
+                    logger.warning("[Convert] the engine was built, but config.json could not be saved; the model "
+                                   "selection may not survive a restart")
             except Exception:
-                pass
+                logger.warning("[Convert] saving config.json after the build failed", exc_info=True)
         else:
             # Same as ConvertPage._onConvertFinished()'s failure branch: the
             # selection was already written to config.model_path, so roll it

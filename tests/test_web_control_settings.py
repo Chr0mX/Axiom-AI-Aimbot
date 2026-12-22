@@ -1191,8 +1191,9 @@ class TestPresetSlots:
     def test_set_survives_save_config_raising(self, monkeypatch):
         """A persistence failure must not surface as a route-level error —
         the in-memory assignment (and the eventual real config.json write on
-        some later successful save) is what matters, matching this module's
-        existing best-effort save pattern elsewhere."""
+        some later successful save) is what matters. It is no longer silent,
+        though: the reply says "persisted": false so the page can warn that
+        the assignment will not survive a restart."""
         config = self._real_config()
         wcs.save_config_preset(config, "my_aim_preset")
         monkeypatch.setattr(
@@ -1200,8 +1201,27 @@ class TestPresetSlots:
             lambda cfg: (_ for _ in ()).throw(RuntimeError("disk full")),
         )
         result = wcs.set_preset_slot(config, 0, "my_aim_preset")
-        assert result == {"ok": True}
+        assert result == {"ok": True, "persisted": False}
         assert config.preset_slots[0] == "my_aim_preset"
+
+    def test_set_reports_not_persisted_when_save_config_returns_false(self, monkeypatch, caplog):
+        """save_config() reports an I/O failure by returning False (it logs and
+        swallows the exception itself) — that is the signal that used to be ignored."""
+        import logging
+        config = self._real_config()
+        wcs.save_config_preset(config, "my_aim_preset")
+        monkeypatch.setattr("core.config.save_config", lambda cfg: False)
+        with caplog.at_level(logging.WARNING):
+            result = wcs.set_preset_slot(config, 3, "my_aim_preset")
+        assert result == {"ok": True, "persisted": False}
+        assert config.preset_slots[3] == "my_aim_preset"
+        assert "not saved to config.json" in caplog.text
+
+    def test_a_save_that_works_adds_no_extra_key(self, monkeypatch):
+        config = self._real_config()
+        wcs.save_config_preset(config, "my_aim_preset")
+        monkeypatch.setattr("core.config.save_config", lambda cfg: True)
+        assert wcs.set_preset_slot(config, 0, "my_aim_preset") == {"ok": True}
 
 
 class TestTriggerSchema:

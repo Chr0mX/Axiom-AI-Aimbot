@@ -20,6 +20,21 @@ import pytest
 from core import app_controller
 
 
+@pytest.fixture(autouse=True)
+def _reset_restart_guard(monkeypatch):
+    """restart_axiom() is single-flight through a module-level marker; a test that schedules a restart (with
+    _exit_process patched, so nothing really exits) must not make the next test's restart look like a duplicate.
+
+    It also makes a stray restart harmless: a scheduled restart that fires after its test has ended would call the
+    real os._exit() (killing the whole pytest run mid-way) and spawn ``[sys.executable] + sys.argv`` (a new pytest).
+    Every test gets safe defaults; the ones that check the restart override them."""
+    monkeypatch.setattr(app_controller, "_exit_process", lambda: None)
+    monkeypatch.setattr(app_controller.subprocess, "Popen", lambda cmd, **k: None)
+    app_controller._restart_due = None
+    yield
+    app_controller._restart_due = None
+
+
 class _FakeConfig:
     """Minimal stand-in carrying just the fields these functions touch."""
     always_aim = False
@@ -658,6 +673,20 @@ class TestSetWebEspEnabled:
         app_controller.set_web_esp_enabled(config, 1)
         assert config.web_esp_enabled is True
 
+    def test_a_server_that_did_not_come_up_turns_the_flag_back_off(self, monkeypatch):
+        """Port taken: leaving web_esp_enabled on would show "on" over nothing and retry (and fail) at every launch."""
+        _install_fake_esp_server(monkeypatch)
+        sys.modules["core.esp_server"].start = lambda config: False        # nothing starts, is_running() stays False
+        config = _FakeConfig()
+        assert app_controller.set_web_esp_enabled(config, True) is False
+        assert config.web_esp_enabled is False
+
+    def test_last_error_comes_from_the_server_and_is_safe_without_one(self, monkeypatch):
+        _install_fake_esp_server(monkeypatch)
+        assert app_controller.web_esp_last_error() == ""                  # the fake has no last_error()
+        sys.modules["core.esp_server"].last_error = lambda: "Port 8080 is already in use"
+        assert app_controller.web_esp_last_error() == "Port 8080 is already in use"
+
 
 class TestRestartWebEspIfRunning:
     def test_noop_when_not_running(self, monkeypatch):
@@ -677,6 +706,15 @@ class TestRestartWebEspIfRunning:
         assert result is True
         assert fake.stop_calls == 1
         assert fake.start_calls == [config]
+
+    def test_a_restart_that_cannot_rebind_turns_the_flag_off(self, monkeypatch):
+        fake = _install_fake_esp_server(monkeypatch)
+        fake.running = True
+        sys.modules["core.esp_server"].start = lambda config: False        # the new port is taken
+        config = _FakeConfig()
+        config.web_esp_enabled = True
+        assert app_controller.restart_web_esp_if_running(config) is False
+        assert config.web_esp_enabled is False
 
 
 class _FakePopen:
@@ -760,6 +798,62 @@ class TestStartConversion:
         app_controller.start_conversion(config, model_file, workspace_mb=9999)
         assert started.wait(timeout=2)
         assert calls == [2048]
+
+    def test_two_simultaneous_requests_start_exactly_one_build(self, tmp_path, monkeypatch, _reset_convert_state):
+        """Both requests pass the cheap "is one running?" check before either claims the slot (forced here by
+        making them meet inside the path validation). In production this was a coin flip: 202 of 300 simultaneous
+        pairs started two TensorRT builds and both callers were told ok."""
+        model_file = self._model_file(tmp_path)
+        meet = threading.Barrier(2, timeout=5)
+        real_resolve = app_controller.resolve_model_path
+
+        def _both_past_the_first_check(path):
+            meet.wait()
+            return real_resolve(path)
+
+        started = []
+        release = threading.Event()
+
+        def _fake_worker(config, onnx_path, cache_dir, fp16, workspace_mb):
+            started.append(onnx_path)
+            release.wait(timeout=5)
+
+        monkeypatch.setattr(app_controller, "resolve_model_path", _both_past_the_first_check)
+        monkeypatch.setattr(app_controller, "_run_conversion_worker", _fake_worker)
+
+        results = []
+
+        def _request():
+            results.append(app_controller.start_conversion(_FakeConfig(), model_file))
+
+        threads = [threading.Thread(target=_request) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        release.set()
+
+        assert sorted(r["ok"] for r in results) == [False, True]
+        assert {"ok": False, "reason": "already_running"} in results
+        assert len(started) == 1
+
+    def test_a_build_thread_that_cannot_start_releases_the_claim(self, tmp_path, monkeypatch, _reset_convert_state):
+        model_file = self._model_file(tmp_path)
+
+        class _NoThread:
+            def __init__(self, *a, **k):
+                pass
+
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(app_controller.threading, "Thread", _NoThread)
+        config = _FakeConfig()
+        with pytest.raises(RuntimeError):
+            app_controller.start_conversion(config, model_file)
+
+        assert app_controller._convert_state["running"] is False
+        assert config.inference_paused is False
 
 
 class TestRunConversionWorker:
@@ -880,6 +974,38 @@ class TestRunConversionWorker:
 
         assert app_controller._convert_state["success"] is True
 
+    @pytest.mark.parametrize("save_result", [False, OSError("disk full")])
+    def test_a_failed_save_after_a_good_build_is_logged(self, tmp_path, monkeypatch, _reset_convert_state,
+                                                        caplog, save_result):
+        """save_config() returns False (it swallows I/O errors itself) or raises — either way the user
+        selected a model that may not survive a restart, and the log used to say nothing."""
+        import logging
+        model_dir = tmp_path / "Model"
+        model_dir.mkdir()
+        onnx_path = str(model_dir / "real.onnx")
+        (model_dir / "real.onnx").write_bytes(b"")
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+        monkeypatch.setattr(
+            app_controller.subprocess, "Popen",
+            lambda cmd, **k: _FakePopen(cmd, lines=[], returncode=0),
+        )
+        fake_config_module = types.ModuleType("core.config")
+
+        def _save(cfg):
+            if isinstance(save_result, Exception):
+                raise save_result
+            return save_result
+
+        fake_config_module.save_config = _save
+        monkeypatch.setitem(sys.modules, "core.config", fake_config_module)
+
+        with caplog.at_level(logging.WARNING):
+            app_controller._run_conversion_worker(
+                _FakeConfig(), onnx_path, str(tmp_path / "trt_cache"), True, 2048)
+
+        assert app_controller._convert_state["success"] is True
+        assert "config.json" in caplog.text
+
 
 class TestGetConversionStatus:
     def test_reports_current_state(self, _reset_convert_state):
@@ -974,6 +1100,75 @@ class TestRestartAxiom:
 
         assert exited.wait(timeout=2)
         assert len(popen_calls) == 1
+
+    def test_a_second_request_while_one_is_scheduled_starts_no_second_process(self, monkeypatch):
+        """A double click, or two browser tabs answering the confirm dialog, used to schedule two restarts:
+        two new Axiom processes and two hard exits."""
+        popen_calls = []
+        exits = []
+        exited = threading.Event()
+        monkeypatch.setattr(app_controller.subprocess, "Popen", lambda cmd, **k: popen_calls.append(cmd))
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: (exits.append(1), exited.set()))
+        fake_config_module = types.ModuleType("core.config")
+        fake_config_module.save_config = lambda cfg: True
+        monkeypatch.setitem(sys.modules, "core.config", fake_config_module)
+
+        config = _FakeConfig()
+        first = app_controller.restart_axiom(config, delay_seconds=0.15)
+        second = app_controller.restart_axiom(config, delay_seconds=0.15)
+
+        assert first == {"ok": True, "restarting_in": 0.15}
+        assert second["ok"] is True and second["already_scheduled"] is True
+        assert 0.0 <= second["restarting_in"] <= 0.15
+        assert exited.wait(timeout=2)
+        threading.Event().wait(0.3)               # a duplicate would have fired by now
+        assert len(popen_calls) == 1
+        assert len(exits) == 1
+
+    def test_a_failed_spawn_keeps_the_app_running_and_allows_another_attempt(self, monkeypatch):
+        """If the new process cannot start, exiting would leave nothing running — stay up, and do not leave
+        the single-flight marker set, or the restart could never be retried."""
+        attempts = []
+        exited = threading.Event()
+
+        def _spawn(cmd, **k):
+            attempts.append(cmd)
+            if len(attempts) == 1:
+                raise OSError("no such executable")
+
+        monkeypatch.setattr(app_controller.subprocess, "Popen", _spawn)
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: exited.set())
+        fake_config_module = types.ModuleType("core.config")
+        fake_config_module.save_config = lambda cfg: True
+        monkeypatch.setitem(sys.modules, "core.config", fake_config_module)
+
+        config = _FakeConfig()
+        assert app_controller.restart_axiom(config, delay_seconds=0.01) == {"ok": True, "restarting_in": 0.01}
+        for _ in range(200):                      # the worker clears the marker right after the failed spawn
+            if len(attempts) == 1 and app_controller._restart_due is None:
+                break
+            threading.Event().wait(0.01)
+
+        assert len(attempts) == 1 and app_controller._restart_due is None
+        assert not exited.is_set()                # the failed spawn did not take the running app down
+        again = app_controller.restart_axiom(config, delay_seconds=0.01)
+        assert "already_scheduled" not in again   # a retry is accepted ...
+        assert exited.wait(timeout=2)             # ... and goes through
+        assert len(attempts) == 2
+
+    def test_save_failures_before_the_restart_are_logged_not_swallowed(self, monkeypatch, caplog):
+        import logging
+        exited = threading.Event()
+        monkeypatch.setattr(app_controller.subprocess, "Popen", lambda cmd, **k: None)
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: exited.set())
+        fake_config_module = types.ModuleType("core.config")
+        fake_config_module.save_config = lambda cfg: False            # save_config's own failure signal
+        monkeypatch.setitem(sys.modules, "core.config", fake_config_module)
+
+        with caplog.at_level(logging.WARNING):
+            app_controller.restart_axiom(_FakeConfig(), delay_seconds=0.01)
+            assert exited.wait(timeout=2)
+        assert "could not be saved" in caplog.text
 
 
 class TestConfirmModelChangeWithRestart:

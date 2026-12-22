@@ -1,6 +1,7 @@
 # visuals_page.py
 """Visual Settings Page - Display Toggles, Detection Range"""
 
+import logging
 import webbrowser
 
 from PyQt6.QtCore import Qt, QTimer
@@ -16,6 +17,8 @@ from ..components.no_wheel_widgets import NoWheelSpinBox
 
 from ..base_page import BasePage
 from ..language_manager import t
+
+logger = logging.getLogger(__name__)
 
 
 class VisualsPage(BasePage):
@@ -828,17 +831,30 @@ visualDebugGroup fovThicknessCard detectRangeThicknessCard tracerThicknessCard a
         try:
             from core import esp_server
             if checked:
-                esp_server.start(self._config)
-                # _actual_ws_port is set asynchronously inside the accept-loop's
-                # bind-with-fallback, which may still be settling when start()
-                # returns — re-check shortly after so the URL/QR reflect the
-                # real bound port instead of a stale/guessed one.
-                QTimer.singleShot(400, self._refreshWebEspConnect)
+                if esp_server.start(self._config):
+                    # start() now returns once both sockets are open, so the URL/QR are right straight away; the
+                    # short re-check is kept for the QR image, which is drawn from the URL.
+                    QTimer.singleShot(400, self._refreshWebEspConnect)
+                else:
+                    self._webEspStartFailed(esp_server.last_error())
             else:
                 esp_server.stop()
         except Exception:
-            pass
+            logger.warning("[WebESP] failed to start/stop", exc_info=True)
         self._refreshWebEspConnect()
+
+    def _webEspStartFailed(self, reason: str) -> None:
+        """The server did not come up (port taken, ...): say why and put the switch back to off, so the page matches
+        reality instead of showing "on" with nothing listening."""
+        from ..components.notify import notify
+        notify(self, "error", t("web_esp_start_failed", "Web ESP could not start"),
+               reason or t("start_failed_see_log", "See the log for details."))
+        if self._config:
+            self._config.web_esp_enabled = False
+        self.webEspEnableCard.blockSignals(True)               # not a user toggle: do not run the handler again
+        self.webEspEnableCard.setChecked(False)
+        self.webEspEnableCard.blockSignals(False)
+        self._updateContextVisibility()
 
     def _onWebEspHttpPortChanged(self, value):
         if self._config:
@@ -866,13 +882,12 @@ visualDebugGroup fovThicknessCard detectRangeThicknessCard tracerThicknessCard a
             from core import esp_server
             if esp_server.is_running():
                 esp_server.stop()
-                esp_server.start(self._config)
-                # _actual_ws_port settles asynchronously inside the accept
-                # loop's bind-with-fallback — same re-check pattern as
-                # _onWebEspEnableChanged.
-                QTimer.singleShot(400, self._refreshWebEspConnect)
+                if esp_server.start(self._config):
+                    QTimer.singleShot(400, self._refreshWebEspConnect)
+                else:
+                    self._webEspStartFailed(esp_server.last_error())
         except Exception:
-            pass
+            logger.warning("[WebESP] failed to restart", exc_info=True)
         self._refreshWebEspConnect()
 
     def _onWebEspOpen(self):
