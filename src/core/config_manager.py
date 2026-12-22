@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import json
 import logging
@@ -13,7 +12,7 @@ import shutil
 from datetime import datetime
 from typing import List, Optional, Dict, Any, TYPE_CHECKING
 
-from .config import (_FIELD_MAP, STATE_FIELDS, validate_config, _MISSING, _V2_PATHS,
+from .config import (_FIELD_MAP, STATE_FIELDS, validate_config, _MISSING, _V2_PATHS, snapshot_copy,
                      _atomic_write_text, _get_path, _set_path)
 from .paths import project_root, user_path
 
@@ -535,7 +534,7 @@ class ConfigManager:
             logger.error("Failed to read preset '%s' for preview: %s", config_name, e)
             return None
 
-        simulated = copy.deepcopy(config_instance)
+        simulated = snapshot_copy(config_instance)
         if self.aim_only:
             preset_data = _filter_to_aim_preset_fields(preset_data)
         _apply_snapshot_data(simulated, preset_data)

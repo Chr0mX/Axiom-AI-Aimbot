@@ -172,3 +172,106 @@ class TestUnreadableConfigIsPreserved:
         save_config(cfg, path)
         assert load_config(cfg, path) is True
         assert glob.glob(str(tmp_path / "*.corrupt-*")) == []
+
+
+class TestTypedRepairOnLoad:
+    """Hand-edited / imported values of the wrong type must not survive into the running config."""
+
+    @pytest.fixture
+    def cfg(self):
+        from unittest.mock import patch
+        from core.config import Config
+        with patch("core.config._get_screen_size", return_value=(1920, 1080)):
+            return Config()
+
+    def test_humanization_values_are_coerced_and_clamped(self, cfg):
+        cfg.from_dict({"humanization": {
+            "intensity": "loud", "enabled": "maybe", "micro_jitter_base": 1e9, "micro_jitter_scale": float("nan"),
+            "motion_variation_enabled": "false", "speed_shaping_low_factor": "0.5", "speed_shaping_high": -5}})
+        h = cfg.humanization
+        assert h.intensity == 0.5                       # not a number: the dataclass default
+        assert h.enabled is False                       # not a boolean: the default
+        assert h.micro_jitter_base == 2.0               # clamped to what the UI offers
+        assert h.micro_jitter_scale == 0.025            # NaN -> default
+        assert h.motion_variation_enabled is False      # "false" parsed
+        assert h.speed_shaping_low_factor == 0.5        # numeric string accepted
+        assert h.speed_shaping_high == 0.0              # clamped from below
+
+    def test_a_bool_is_not_a_number(self, cfg):
+        cfg.from_dict({"humanization": {"intensity": True}})
+        assert cfg.humanization.intensity == 0.5
+
+    def test_valid_values_are_untouched(self, cfg):
+        cfg.from_dict({"humanization": {"enabled": True, "intensity": 0.8, "speed_shaping_high": 30}})
+        h = cfg.humanization
+        assert (h.enabled, h.intensity, h.speed_shaping_high) == (True, 0.8, 30.0)
+
+    @pytest.mark.parametrize("bad", [None, "oops", 7, {"a": 1}, [None, "x", 3.5]])
+    def test_aim_keys_always_three_ints(self, cfg, bad):
+        cfg.from_dict({"keys": {"aim_keys": bad}})
+        from core.config import validate_config
+        validate_config(cfg)
+        assert isinstance(cfg.AimKeys, list) and len(cfg.AimKeys) == 3
+        assert all(isinstance(k, int) and 0 <= k <= 255 for k in cfg.AimKeys)
+
+    def test_aim_keys_keep_valid_slots_and_repair_the_rest(self, cfg):
+        from core.config import validate_config
+        cfg.AimKeys = [0x05, "x"]
+        validate_config(cfg)
+        assert cfg.AimKeys == [0x05, 0x06, 0x02]
+
+    @pytest.mark.parametrize("bad,expected", [
+        (None, []), ("1,2", []), ([1, "2", 2.0, True, -4, 99999, None, "x"], [1, 2])])
+    def test_target_classes_are_a_clean_list_of_ids(self, cfg, bad, expected):
+        from core.config import validate_config
+        cfg.aim_target_class_ids = bad
+        validate_config(cfg)
+        assert cfg.aim_target_class_ids == expected
+
+    def test_round_trip_through_a_saved_file_is_unchanged(self, cfg, tmp_path):
+        from core.config import load_config, save_config
+        cfg.AimKeys = [1, 5, 6]
+        cfg.aim_target_class_ids = [0, 2]
+        cfg.humanization.enabled = True
+        cfg.humanization.intensity = 0.25
+        path = str(tmp_path / "rt.json")
+        assert save_config(cfg, path)
+        from unittest.mock import patch
+        from core.config import Config
+        with patch("core.config._get_screen_size", return_value=(1920, 1080)):
+            fresh = Config()
+        load_config(fresh, path)
+        assert fresh.AimKeys == [1, 5, 6] and fresh.aim_target_class_ids == [0, 2]
+        assert fresh.humanization.enabled is True and fresh.humanization.intensity == 0.25
+
+
+class TestSnapshotCopy:
+    def test_retries_a_dictionary_changed_during_the_copy(self, monkeypatch):
+        import copy
+        from core.config import snapshot_copy
+        calls = []
+        real = copy.deepcopy
+
+        def flaky(obj):
+            calls.append(1)
+            if len(calls) < 3:
+                raise RuntimeError("dictionary changed size during iteration")
+            return real(obj)
+        monkeypatch.setattr(copy, "deepcopy", flaky)
+        assert snapshot_copy({"a": 1}) == {"a": 1} and len(calls) == 3
+
+    def test_gives_up_after_the_attempts_and_raises(self, monkeypatch):
+        import copy
+        from core.config import snapshot_copy
+        monkeypatch.setattr(copy, "deepcopy", lambda obj: (_ for _ in ()).throw(RuntimeError("still changing")))
+        with pytest.raises(RuntimeError):
+            snapshot_copy({}, attempts=3)
+
+    def test_other_errors_are_not_retried(self, monkeypatch):
+        import copy
+        from core.config import snapshot_copy
+        calls = []
+        monkeypatch.setattr(copy, "deepcopy", lambda obj: calls.append(1) or (_ for _ in ()).throw(TypeError("no lock")))
+        with pytest.raises(TypeError):
+            snapshot_copy({})
+        assert len(calls) == 1

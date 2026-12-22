@@ -621,6 +621,8 @@ def main():
 
         threading.Thread(target=_start_ai_in_background, name="ai-start", daemon=True).start()
 
+    _autosave_threads: list = []                 # the autosave thread (started below), stopped first in _shutdown
+
     def _shutdown() -> None:
         """Release everything the OS won't clean up for us, before exit.
 
@@ -639,6 +641,11 @@ def main():
         rest from trying.
         """
         logger.info("Shutting down…")
+        for _t in _autosave_threads:             # the final save below is the authority; no autosave write may race it
+            try:
+                _t.stop()
+            except Exception:
+                logger.debug("autosave thread did not stop cleanly", exc_info=True)
         try:
             stop_ai_threads(config)
         except Exception:
@@ -670,6 +677,16 @@ def main():
     # are still usable here — unlike code after app.exec() returns, which
     # would run too late to stop anything cleanly.
     app.aboutToQuit.connect(_shutdown)
+    # Debounced autosave (core/autosave.py): settings used to reach disk only at a clean exit, so a native crash or
+    # End Task lost the whole session's changes (and everything changed from the web client). A change is written a
+    # few seconds after it settled; nothing is written while nothing changes.
+    try:
+        from core.autosave import AutoSaver, AutoSaveThread
+        _autosave_thread = AutoSaveThread(AutoSaver(config))
+        _autosave_thread.start()
+        _autosave_threads.append(_autosave_thread)
+    except Exception:
+        logger.exception("Autosave could not start; settings are still saved at exit")
     # 'qt_lag': how late an 8 ms timer fires on the Qt main thread (GUI/GIL busy-ness), shown in Pipeline Timing.
     from PyQt6.QtCore import QTimer as _QtLagTimer, Qt as _QtLagQt
     _qt_lag_state = [0.0]

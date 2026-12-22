@@ -48,7 +48,6 @@ without that landmine.
 """
 from __future__ import annotations
 
-import copy
 import logging
 import os
 import queue
@@ -644,6 +643,7 @@ def request_model_change(
         return {"ok": False, "reason": "needs_restart"}
 
     from .session_utils import needs_trt_build  # deferred — same reason as every other heavy import in this module
+    from .config import snapshot_copy
 
     with _multi_field_lock:
         # Simulate the requested backend against a throwaway copy rather
@@ -652,8 +652,8 @@ def request_model_change(
         # — same technique ConfigManager.preview_config_changes() already
         # uses on this exact Config class (see that method's own docstring
         # for why copy.deepcopy(config) is safe here: no lock lives on
-        # Config itself).
-        preview = copy.deepcopy(config)
+        # Config itself; snapshot_copy() retries the rare "dictionary changed size" of a live instance).
+        preview = snapshot_copy(config)
         preview.inference_backend = requested_backend
         if fp16 is not None:
             preview.trt_fp16_enabled = bool(fp16)

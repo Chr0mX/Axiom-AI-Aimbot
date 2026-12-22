@@ -1290,6 +1290,7 @@ class Config:
             for hk, hv in hud.items():
                 if hasattr(self.humanization, hk):
                     setattr(self.humanization, hk, hv)
+            _sanitize_humanization(self.humanization)     # a hand-edited / imported value of the wrong type or range
 
         # Legacy state fields (back-compat; canonical source is state.json):
         # flat keys, and the grouped spots config.json used before.
@@ -1300,6 +1301,26 @@ class Config:
             val = _get_path(data, path)
             if val is not _MISSING:
                 setattr(self, f, val)
+
+
+def snapshot_copy(config_instance, attempts: int = 6):
+    """A deep copy of a live Config, for "what would happen if" questions (preset diffs, TensorRT-build checks).
+
+    Other threads keep setting attributes on the shared instance, and the first assignment to a not-yet-existing
+    runtime attribute changes the size of its ``__dict__`` while ``copy.deepcopy`` iterates it: a rare
+    ``RuntimeError: dictionary changed size during iteration`` that surfaced as an intermittent HTTP 500 from the
+    web model switch. The copy is simply retried (it takes well under a millisecond).
+    """
+    import copy
+    last: Optional[BaseException] = None
+    for _ in range(max(1, attempts)):
+        try:
+            return copy.deepcopy(config_instance)
+        except RuntimeError as exc:
+            last = exc
+            time.sleep(0.002)
+    assert last is not None
+    raise last
 
 
 def _state_path_for(config_path: str) -> str:
@@ -1399,13 +1420,14 @@ def load_state(config_instance: Config, filepath: Optional[str] = None) -> bool:
         return False
 
 
-def save_config(config_instance: Config, filepath: Optional[str] = None) -> bool:
+def save_config(config_instance: Config, filepath: Optional[str] = None, quiet: bool = False) -> bool:
     """
     將配置儲存到 JSON 檔案 (default: user/config.json — see core/paths.py)
 
     Writes the grouped (v2) schema via to_dict() — no stale keys survive. One-time
     app state goes to state.json, and language preference to language.json, so
-    config.json holds only user settings.
+    config.json holds only user settings. ``quiet`` logs the success at DEBUG (the autosave thread calls
+    this every few seconds while settings are being changed).
     """
     filepath = filepath or user_path('config.json')
     try:
@@ -1416,7 +1438,7 @@ def save_config(config_instance: Config, filepath: Optional[str] = None) -> bool
             json.dumps(config_instance.to_dict(), ensure_ascii=False, indent=2),
         )
         save_state(config_instance, _state_path_for(filepath))
-        logger.info("Config saved")
+        logger.log(logging.DEBUG if quiet else logging.INFO, "Config saved")
         return True
     except OSError as e:
         logger.error("Config save failed (IO): %s", e)
@@ -1468,6 +1490,8 @@ def validate_config(config_instance: Config) -> None:
     _validate_mouse_profile(config_instance)
     _validate_ui_look(config_instance)
     _validate_debug_visuals(config_instance)
+    _sanitize_humanization(config_instance.humanization)
+    _validate_list_fields(config_instance)
 
     # 向後兼容：修正推理後端選擇
     _validate_inference_backend(config_instance)
@@ -1534,6 +1558,99 @@ def load_config(config_instance: Config, filepath: Optional[str] = None) -> bool
     except OSError as e:
         logger.error("Config load failed (IO): %s", e)
         return False
+
+
+# ── typed repair of the fields that don't go through the scalar coercion in from_dict() ──────────────────────────
+# Scalars (int / float / bool / str attributes) are coerced to their declared type when loaded. Two things were not:
+# the humanization dataclass (``intensity: "loud"`` and ``enabled: "maybe"`` both loaded) and the list fields
+# (``null`` or a string left AimKeys / aim_target_class_ids as something the rest of the code cannot index).
+
+_HUMANIZATION_RANGES = {
+    "intensity": (0.0, 1.0),
+    "micro_jitter_base": (0.0, 2.0),
+    "micro_jitter_scale": (0.0, 0.2),
+    "motion_variation_range": (0.0, 0.2),
+    "speed_shaping_low": (0.0, 20.0),
+    "speed_shaping_high": (0.0, 50.0),
+    "speed_shaping_low_factor": (0.0, 1.0),
+}
+
+
+def _number_or_none(value) -> Optional[float]:
+    """A finite float from an int / float / numeric string; None for anything else (bool, NaN, text, None)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _bool_or_default(value, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in _TRUE_STRINGS:
+            return True
+        if low in _FALSE_STRINGS:
+            return False
+    return default
+
+
+def _as_int(value) -> Optional[int]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    number = _number_or_none(value)
+    return int(number) if number is not None and number == int(number) else None
+
+
+def _sanitize_humanization(h) -> None:
+    """Every field of the humanization block back to its declared type; junk becomes the default, numbers are
+    clamped to what the UI offers (a NaN or 1e9 here would otherwise reach the mouse deltas)."""
+    defaults = HumanizationConfig()
+    for f in dataclasses.fields(HumanizationConfig):
+        default = getattr(defaults, f.name)
+        value = getattr(h, f.name, default)
+        if isinstance(default, bool):
+            value = _bool_or_default(value, default)
+        elif isinstance(default, (int, float)):
+            number = _number_or_none(value)
+            if number is None:
+                value = default
+            else:
+                lo, hi = _HUMANIZATION_RANGES.get(f.name, (-math.inf, math.inf))
+                value = type(default)(min(hi, max(lo, number)))
+        elif isinstance(default, str) and not isinstance(value, str):
+            value = default
+        setattr(h, f.name, value)
+
+
+_DEFAULT_AIM_KEYS = (0x01, 0x06, 0x02)
+
+
+def _validate_list_fields(config: Config) -> None:
+    """AimKeys is exactly three virtual-key codes (0 = unbound); aim_target_class_ids a list of class ids ([] = all)."""
+    keys = getattr(config, 'AimKeys', None)
+    cleaned = []
+    for i, default in enumerate(_DEFAULT_AIM_KEYS):
+        value = _as_int(keys[i]) if isinstance(keys, (list, tuple)) and i < len(keys) else None
+        cleaned.append(value if value is not None and 0 <= value <= 255 else default)
+    config.AimKeys = cleaned
+
+    ids = getattr(config, 'aim_target_class_ids', None)
+    result: list = []
+    if isinstance(ids, (list, tuple)):
+        for raw in ids:
+            value = _as_int(raw)
+            if value is not None and 0 <= value < 10000 and value not in result:
+                result.append(value)
+    config.aim_target_class_ids = result
 
 
 def _validate_detect_interval(config: Config) -> None:
