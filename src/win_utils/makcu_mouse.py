@@ -473,6 +473,10 @@ class MakcuMouse:
         hz = mp.usb_period_to_hz(self._km_device.get("M", ""))
         if hz:
             info["MOUSE_POLL_HZ"] = f"{hz:.0f}"
+        for key, field in (("K", "KEYBOARD_POLL_HZ"), ("C", "CONTROLLER_POLL_HZ")):
+            rate = mp.usb_period_to_hz(self._km_device.get(key, ""))
+            if rate:
+                info[field] = f"{rate:.0f}"
         self._query_capabilities()
         if self._api_version is not None:
             info["API_VERSION"] = str(self._api_version)
@@ -525,6 +529,50 @@ class MakcuMouse:
                                          self._link_baud if self._transport == "serial" else None)
                         if connected else ""),
         }
+
+    def diagnostics(self) -> dict:
+        """Everything the link already knows about itself, for the status surfaces and the support report:
+        connection_info() plus the identity, firmware, capabilities and attached devices. Cached values only - no
+        device I/O, so it is as cheap to call from a GUI timer as connection_info()."""
+        info = self.connection_info()
+        device_info = dict(self._device_info)
+        report_hz = {}
+        for kind, key in (("mouse", "MOUSE_POLL_HZ"), ("keyboard", "KEYBOARD_POLL_HZ"),
+                          ("controller", "CONTROLLER_POLL_HZ")):
+            try:
+                rate = float(device_info.get(key, ""))
+            except (TypeError, ValueError):
+                continue
+            if rate > 0:
+                report_hz[kind] = rate
+        kinds = self._device_kinds
+        info.update({
+            "identity": self._version_string,
+            "mak_api": self._mak_api,
+            "device_kinds": kinds,
+            "device_kinds_text": mp.describe_device_kinds(kinds) if kinds is not None else "",
+            "routes": self._km_device.get("R", ""),
+            "report_hz": report_hz,
+            "has_caps": self._caps is not None,
+            "capabilities": mp.caps_names(self._caps),
+            "autorelease_armed": self._autorelease_armed,
+            "autorelease_ms": _AUTORELEASE_MS if self._autorelease_armed else None,
+            "last_error": self.last_connect_error,
+        })
+        return info
+
+    def refresh_device_kinds(self) -> bool:
+        """Ask the device again which kinds it routes (mouse, keyboard, controller, ...): the answer changes when
+        something is plugged into USB3 after the connection came up. MAK_API only. The request goes through the
+        reply demultiplexer, so the button stream is undisturbed. True when the stored answer was updated."""
+        if not self._mak_api or not self.is_connected():
+            return False
+        kinds = self._mak_request(mp.CMD_DEVICE)
+        if not kinds or mp.is_rejection(kinds):
+            return False
+        self._device_kinds = kinds[0]
+        self._device_info["MODEL"] = mp.describe_device_kinds(self._device_kinds)
+        return True
 
     def _ascii_query(self, command: str, wait_s: float = 0.15) -> str:
         """Pre-stream ASCII query; returns whatever text came back."""
@@ -672,7 +720,10 @@ class MakcuMouse:
                 with self._lock:
                     self._close_locked()
                 return False
-            self._version_string = raw.decode('ascii', errors='ignore').replace('>>>', '').strip()
+            reply = raw.decode('ascii', errors='ignore')
+            # Keep the identity line only: V27/V29 firmware echoes the queried line in front of it, and the vendor's
+            # guidance is to parse the identity, not the whole response.
+            self._version_string = mp.parse_identity(reply) or reply.replace('>>>', '').strip()
             with self._lock:
                 ser.write(self.CMD_ECHO_OFF.encode('ascii'))
                 ser.flush()
@@ -1794,6 +1845,30 @@ def makcu_last_error() -> str:
 
 def makcu_connection_info() -> dict:
     return makcu_mouse.connection_info()
+
+
+def makcu_diagnostics() -> dict:
+    """Cached link facts for the GUI and the support report (see MakcuMouse.diagnostics); no device I/O."""
+    return makcu_mouse.diagnostics()
+
+
+def makcu_refresh_device_kinds() -> bool:
+    return makcu_mouse.refresh_device_kinds()
+
+
+def makcu_list_ports() -> list:
+    """Every serial port with how Axiom classifies it (physical / virtual / other), for the support report. Reads the
+    system's port list only; nothing is opened."""
+    try:
+        ports = list(serial.tools.list_ports.comports())
+    except Exception:      # noqa: BLE001 - enumeration is best effort
+        return []
+    out = []
+    for port in sorted(ports, key=lambda p: md.natural_key(str(getattr(p, "device", "")))):
+        info = md.classify_port(port)
+        vid_pid = f"{info.vid:04X}:{info.pid:04X}" if info.vid is not None and info.pid is not None else ""
+        out.append({"device": info.device, "kind": info.kind, "description": info.description, "vid_pid": vid_pid})
+    return out
 
 
 def disconnect_makcu():

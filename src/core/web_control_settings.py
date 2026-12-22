@@ -301,7 +301,6 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "auto_fire_key": {"type": "int"},
         "auto_fire_key2": {"type": "int"},
         "makcu_com_port": {"type": "str"},
-        "makcu_baud_rate": {"type": "choice", "choices": [115200, 460800, 1000000, 2000000, 4000000]},
         "makcu_aim_button": {"type": "choice", "choices": ["lmb", "rmb", "mmb", "off"]},
         "makcu_aim_mode": {"type": "choice", "choices": ["hold", "toggle"]},
         "makcu_disengage_delay": {"type": "float", "min": 0.0, "max": 20.0},
@@ -768,7 +767,7 @@ def apply_tab_settings(config, tab: str, updates: dict) -> dict:
         elif ftype == "choice":
             # Choices are usually strings (e.g. "mss"), matched case-
             # insensitively — but a few fields (cam_motion_comp_size,
-            # makcu_baud_rate) have int-valued choices instead, matched by
+            # preview_fps_cap) have int-valued choices instead, matched by
             # string comparison then stored back as the matched choice's
             # own type, so an int-valued choice list round-trips as int
             # rather than being coerced into a string.

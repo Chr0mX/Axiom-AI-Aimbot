@@ -4,6 +4,7 @@
 import logging
 import os
 import sys
+import time
 from PyQt6.QtCore import Qt, QUrl, QTimer
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QApplication, QFileDialog, QMessageBox
 from PyQt6.QtGui import QDesktopServices, QIcon
@@ -20,7 +21,8 @@ from core.paths import src_dir
 from ..language_manager import t
 from ..theme_colors import ThemeColors
 from ..components.no_wheel_widgets import NoWheelSpinBox
-from win_utils.makcu_mouse import makcu_mouse as _makcu_mouse, is_makcu_connected
+from core import makcu_status as _ms
+from win_utils.makcu_mouse import makcu_diagnostics, makcu_list_ports, makcu_refresh_device_kinds
 from version import __version__
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,29 @@ _RECOIL_IMPORT_DESC = ("Imports per-weapon recoil patterns (auto and burst weapo
 _ATTACH_DESC = ("Names the attachments in the weapon HUD boxes (OCR) from your own icon pack. "
                 "Built once on this PC from the pack's .zip; nothing is uploaded.")
 
+# MAKCU Help (Advanced). From MAKCU's own pages (makcu.com/en/information, /setup and /troubleshooting, read 2026-12-22).
+_MAKCU_WIRING = ("USB1 goes to your game PC or console. USB2 (the middle port) goes to the PC that runs Axiom and MAKCU "
+                 "Toolkit, and only one program can use it at a time. USB3 takes your mouse or controller. With two PCs, "
+                 "USB2, Toolkit and Axiom must all be on the same PC. Use short data cables in rear motherboard ports, "
+                 "without hubs or extension cables.")
+_MAKCU_BAUD = ("MAKCU V4 runs at 4,000,000 baud by default and remembers it; Axiom connects at that rate by itself, so "
+               "there is nothing to set here. Only the old AIO tool needs 115,200: hold the button on the USB1 side for "
+               "about 1 second, then release. The USB1 LED flashes once when it switches to 115,200 and 4 times when it "
+               "switches back to 4,000,000 (it does not show the current rate at start-up). In MAKCU Toolkit's "
+               "Forwarding mode no baud change is needed, and the baud rate in Windows Device Manager has no effect.")
+_MAKCU_LEDS = ("USB1 chip LED / USB3 chip LED. Solid ON: working (device connected / host connected). Solid OFF: no "
+               "device - connect one. Slow blink: warning or adjusting - wait, or reconnect all cables. If it keeps "
+               "blinking: wait 10 seconds, unplug all cables for 10 seconds and reconnect, check Device Manager for "
+               "errors, then update the firmware with MAKCU Toolkit.")
+_MAKCU_COM = ("MAKCU advises a COM number below 10 for USB2 (Axiom can open COM10 and above, but a lower number is the "
+              "first thing to try when connecting fails). 'Access denied' or error 5: another program is using USB2 - "
+              "MAKCU Toolkit, the AIO tool or an app.makcu.com browser tab - close it. Error 21: Toolkit is closed or not "
+              "in Forwarding mode. With Toolkit's Forwarding mode (recommended), enter the virtual port Toolkit shows, "
+              "not MAKCU's own port. The CH343 USB-serial driver must be installed; the Setup guide has the download.")
+_MAKCU_LINKS = ("Pages on makcu.com: setup, troubleshooting, hardware and baud rates, downloads, Toolkit, the API "
+                "reference, verified mice and Discord. They open in your browser.")
+_MAKCU_API_TIP = "1 = V4.105 and later. 2 = V4.131 and later (test builds so far)."
+
 
 class OtherPage(BasePage):
     """其他設定頁面"""
@@ -37,7 +62,9 @@ class OtherPage(BasePage):
     def __init__(self, parent=None):
         super().__init__("tab_program_control", parent)
         self._config = None
-        self._makcuInfoBusy = False
+        self._makcuRefreshBusy = False
+        self._makcuReportBusy = False
+        self._makcuShown = {}          # what the last refresh drew: an unchanged row is not touched every 3 s
         # Debounces a Web Control server restart after a port-field edit —
         # same reasoning as visuals_page.py's Web ESP restart timer: a
         # restart is a real socket rebind, not a cheap config write.
@@ -307,22 +334,70 @@ class OtherPage(BasePage):
         )
 
         # === MAKCU Hardware ===
+        # Read from what the link already knows (MakcuMouse.diagnostics(): cached values, no device traffic), so the
+        # group refreshes on a timer without touching the wire. The official firmware line is V4: a V3 device gets one
+        # pointer in the Firmware row instead of rows built on km.info().
         self.makcuHwGroup = SettingCardGroup(t("makcu_hw_info", "MAKCU Hardware"), self.scrollWidget)
 
         self.makcuHwStatusCard = SettingCard(
             FluentIcon.IOT, t("makcu_hw_status", "Status"), "—", self.makcuHwGroup)
+        self.makcuHwLinkCard = SettingCard(
+            FluentIcon.WIFI, t("makcu_hw_link", "Link"), "—", self.makcuHwGroup)
+        self.makcuHwProblemCard = SettingCard(
+            FluentIcon.INFO, t("makcu_hw_problem", "Last Problem"), "—", self.makcuHwGroup)
+        self.makcuHwFirmwareCard = SettingCard(
+            FluentIcon.TAG, t("makcu_hw_firmware", "Firmware"), "—", self.makcuHwGroup)
+        self.makcuHwApiCard = SettingCard(
+            FluentIcon.CODE, t("makcu_hw_api", "API Version"), "—", self.makcuHwGroup)
+        self.makcuHwDeviceCard = SettingCard(
+            FluentIcon.ROBOT, t("makcu_hw_device", "Device"), "—", self.makcuHwGroup)
+        self.makcuHwCapsCard = SettingCard(
+            FluentIcon.SETTING, t("makcu_hw_caps", "Capabilities"), "—", self.makcuHwGroup)
+        self.makcuHwKindsCard = SettingCard(
+            FluentIcon.CONNECT, t("makcu_hw_kinds", "Connected Devices"), "—", self.makcuHwGroup)
+        self.makcuHwRateCard = SettingCard(
+            FluentIcon.SPEED_HIGH, t("makcu_hw_rate", "USB Report Rate"), "—", self.makcuHwGroup)
+        self.makcuHwLeaseCard = SettingCard(
+            FluentIcon.HISTORY, t("makcu_hw_lease", "Auto-Release"), "—", self.makcuHwGroup)
 
-        self.makcuHwPortCard   = SettingCard(FluentIcon.WIFI,            t("makcu_hw_port",   "COM Port"),     "—", self.makcuHwGroup)
-        self.makcuHwBaudCard   = SettingCard(FluentIcon.SPEED_HIGH,      t("makcu_hw_baud",   "Baud Rate"),    "—", self.makcuHwGroup)
-        self.makcuHwVerCard    = SettingCard(FluentIcon.TAG,             t("makcu_hw_ver",    "Version"),      "—", self.makcuHwGroup)
-        self.makcuHwModelCard  = SettingCard(FluentIcon.DEVELOPER_TOOLS, t("makcu_hw_model",  "Model"),        "—", self.makcuHwGroup)
-        self.makcuHwVendorCard = SettingCard(FluentIcon.GLOBE,           t("makcu_hw_vendor", "Vendor"),       "—", self.makcuHwGroup)
-        self.makcuHwTempCard   = SettingCard(FluentIcon.CALORIES,        t("makcu_hw_temp",   "Temperature"),  "—", self.makcuHwGroup)
-        _grey = f"color: {ThemeColors.TEXT_TERTIARY.get()};"
-        for _card in (self.makcuHwVerCard, self.makcuHwModelCard,
-                      self.makcuHwVendorCard, self.makcuHwTempCard):
-            _card.contentLabel.setStyleSheet(_grey)
-            _card.titleLabel.setStyleSheet(_grey)
+        self.makcuHwActionsCard = SettingCard(
+            FluentIcon.SYNC,
+            t("makcu_hw_tools", "Tools"),
+            t("makcu_hw_tools_desc", "Re-read the attached devices, or copy a report to attach to a support request."),
+            self.makcuHwGroup)
+        self.makcuRefreshBtn = PushButton(t("makcu_hw_refresh", "Refresh"))
+        self.makcuCopyBtn = PushButton(t("makcu_hw_copy", "Copy diagnostics"))
+        self.makcuSetupBtn = PushButton(t("makcu_hw_setup", "Setup guide"))
+        for _i, _btn in enumerate((self.makcuRefreshBtn, self.makcuCopyBtn, self.makcuSetupBtn)):
+            self.makcuHwActionsCard.hBoxLayout.addWidget(_btn, 0, Qt.AlignmentFlag.AlignRight)
+            self.makcuHwActionsCard.hBoxLayout.addSpacing(16 if _i == 2 else 8)
+
+        # === MAKCU Help (Advanced) ===
+        self.makcuHelpGroup = SettingCardGroup(t("makcu_help_group", "MAKCU Help"), self.scrollWidget)
+        self.makcuHelpWiringCard = SettingCard(
+            FluentIcon.CONNECT, t("makcu_help_wiring", "Wiring"), t("makcu_help_wiring_desc", _MAKCU_WIRING),
+            self.makcuHelpGroup)
+        self.makcuHelpBaudCard = SettingCard(
+            FluentIcon.SPEED_HIGH, t("makcu_help_baud", "Baud Rate"), t("makcu_help_baud_desc", _MAKCU_BAUD),
+            self.makcuHelpGroup)
+        self.makcuHelpLedCard = SettingCard(
+            FluentIcon.HELP, t("makcu_help_leds", "LED States"), t("makcu_help_leds_desc", _MAKCU_LEDS),
+            self.makcuHelpGroup)
+        self.makcuHelpComCard = SettingCard(
+            FluentIcon.WIFI, t("makcu_help_com", "COM Port Tips"), t("makcu_help_com_desc", _MAKCU_COM),
+            self.makcuHelpGroup)
+        self.makcuHelpLinksCard = SettingCard(
+            FluentIcon.LINK, t("makcu_help_links", "Official Links"), t("makcu_help_links_desc", _MAKCU_LINKS),
+            self.makcuHelpGroup)
+        self.makcuHelpLinkCombo = ComboBox()
+        for _key, _label, _url in _ms.HELP_LINKS:
+            self.makcuHelpLinkCombo.addItem(_label, userData=_url)
+        self.makcuHelpLinkCombo.setMinimumWidth(200)
+        self.makcuHelpOpenBtn = PushButton(t("makcu_help_open", "Open"))
+        self.makcuHelpLinksCard.hBoxLayout.addWidget(self.makcuHelpLinkCombo, 0, Qt.AlignmentFlag.AlignRight)
+        self.makcuHelpLinksCard.hBoxLayout.addSpacing(8)
+        self.makcuHelpLinksCard.hBoxLayout.addWidget(self.makcuHelpOpenBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.makcuHelpLinksCard.hBoxLayout.addSpacing(16)
 
         # === Environment — Python Path ===
         self.pyGroup = SettingCardGroup(t("env_python", "Python Path"), self.scrollWidget)
@@ -417,14 +492,17 @@ class OtherPage(BasePage):
         self.addContent(self.pyGroup)
 
         # MAKCU Hardware
-        self.makcuHwGroup.addSettingCard(self.makcuHwStatusCard)
-        self.makcuHwGroup.addSettingCard(self.makcuHwPortCard)
-        self.makcuHwGroup.addSettingCard(self.makcuHwBaudCard)
-        self.makcuHwGroup.addSettingCard(self.makcuHwVerCard)
-        self.makcuHwGroup.addSettingCard(self.makcuHwModelCard)
-        self.makcuHwGroup.addSettingCard(self.makcuHwVendorCard)
-        self.makcuHwGroup.addSettingCard(self.makcuHwTempCard)
+        for card in (self.makcuHwStatusCard, self.makcuHwLinkCard, self.makcuHwProblemCard, self.makcuHwFirmwareCard,
+                     self.makcuHwApiCard, self.makcuHwDeviceCard, self.makcuHwCapsCard, self.makcuHwKindsCard,
+                     self.makcuHwRateCard, self.makcuHwLeaseCard, self.makcuHwActionsCard):
+            self.makcuHwGroup.addSettingCard(card)
         self.addContent(self.makcuHwGroup)
+
+        # MAKCU Help
+        for card in (self.makcuHelpWiringCard, self.makcuHelpBaudCard, self.makcuHelpLedCard, self.makcuHelpComCard,
+                     self.makcuHelpLinksCard):
+            self.makcuHelpGroup.addSettingCard(card)
+        self.addContent(self.makcuHelpGroup)
 
         # 關於區塊的內容（無群組標題）
         aboutWidget = QWidget()
@@ -457,6 +535,7 @@ class OtherPage(BasePage):
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
 pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPortCard windowAlphaCard
+makcuHwApiCard makcuHwDeviceCard makcuHwCapsCard makcuHwLeaseCard makcuHelpGroup
             """.split())
 
     def _connectSignals(self):
@@ -492,11 +571,15 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         from PyQt6.QtCore import QTimer as _TrtTimer
         _TrtTimer.singleShot(1500, self._checkTensorRT)
 
-        # MAKCU Hardware — auto-refresh every 3 s
+        # MAKCU Hardware: the group reads cached link facts (no device traffic), so a 3 s redraw is cheap
         from PyQt6.QtCore import QTimer as _QTimer
         self._makcuHwTimer = _QTimer(self)
         self._makcuHwTimer.timeout.connect(self._refreshMakcuHwInfo)
         self._makcuHwTimer.start(3000)
+        self.makcuRefreshBtn.clicked.connect(self._onMakcuRefresh)
+        self.makcuCopyBtn.clicked.connect(self._onMakcuCopyDiagnostics)
+        self.makcuSetupBtn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(_ms.SETUP_URL)))
+        self.makcuHelpOpenBtn.clicked.connect(self._onMakcuOpenLink)
 
         # 社群按鈕
         self.discordBtn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://discord.gg/DpcqaQEj5b")))
@@ -538,9 +621,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self._updateWebControlVisibility(web_control_on)
         self._refreshWebControlConnect()
 
-        # Labels only: the device query (150 ms wait) runs from the 3 s
-        # timer while this page is visible, not on every 1 s refresh.
-        self._refreshMakcuHwInfo(query=False)
+        self._refreshMakcuHwInfo()
     
     # === 回調函數 ===
     def _onChangeLanguage(self):
@@ -711,65 +792,122 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self._refreshMakcuHwInfo()
         self._refreshAttachmentIconsText()      # also picks up a library built with the command line tool
 
-    def _onMakcuInfoReady(self, _result=None) -> None:
-        self._makcuInfoBusy = False
-        self._refreshMakcuHwInfo(query=False)
+    def _showMakcu(self, card, text: str, tip: str = "") -> None:
+        """Set one MAKCU row. An unchanged row is left alone: the 3 s timer must not re-lay-out the page."""
+        text = text or "—"
+        if self._makcuShown.get(card) == (text, tip):
+            return
+        self._makcuShown[card] = (text, tip)
+        card.contentLabel.setText(text)
+        card.setToolTip(tip)
 
-    def _refreshMakcuHwInfo(self, query: bool = True):
-        """Update the MAKCU Hardware labels. query=True also asks the device
-        for its info (version, temperature, ...) — only while this page is
-        on screen, since that query blocks the UI for ~150 ms."""
-        dash = "—"
+    def _refreshMakcuHwInfo(self):
+        """Redraw the MAKCU Hardware group from the link's cached facts (no device traffic, so safe on a timer)."""
         try:
-            connected = is_makcu_connected()
-        except Exception:
-            connected = False
+            snap = makcu_diagnostics()
+        except Exception:      # noqa: BLE001 - a status readout must never raise into a timer slot
+            logger.debug("MAKCU status read failed", exc_info=True)
+            snap = {"connected": False}
+        connected = bool(snap.get("connected"))
 
-        # Hardware details only make sense while a MAKCU is in use (selected as the mouse method) or
-        # connected; with another mouse method and no device the whole group is just noise.
+        # Hardware details only make sense while a MAKCU is in use (selected as the mouse method) or connected; with
+        # another mouse method and no device the whole group is just noise.
         move_method = str(getattr(self._config, 'mouse_move_method', '')) if self._config else ''
-        self.makcuHwGroup.setVisible(bool(connected or move_method == 'makcu'))
+        in_use = connected or move_method == 'makcu'
+        self.makcuHwGroup.setVisible(in_use)
+        self.makcuHelpGroup.setVisible(in_use)
+        if not in_use:
+            return
 
-        if connected:
-            self.makcuHwStatusCard.contentLabel.setText(t("connected", "Connected"))
-            self.makcuHwStatusCard.contentLabel.setStyleSheet(f"color: {ThemeColors.SUCCESS.get()};")
+        status_key = (connected, isDarkTheme())
+        if self._makcuShown.get("status") != status_key:
+            self._makcuShown["status"] = status_key
+            self.makcuHwStatusCard.contentLabel.setText(
+                t("connected", "Connected") if connected else t("disconnected", "Disconnected"))
+            color = ThemeColors.SUCCESS.get() if connected else ThemeColors.ERROR.get()
+            self.makcuHwStatusCard.contentLabel.setStyleSheet(f"color: {color};")
+
+        saved_port = str(getattr(self._config, 'makcu_com_port', '')) if self._config else ''
+        problem = _ms.last_problem_text(snap, saved_port)
+        self._showMakcu(self.makcuHwLinkCard, str(snap.get("summary") or "") if connected else "")
+        self._showMakcu(self.makcuHwProblemCard, problem)
+        self.makcuHwProblemCard.setVisible(bool(problem))
+
+        firmware_tip = _ms.describe_firmware(snap.get("firmware")).tooltip if snap.get("mak_api") else ""
+        self._showMakcu(self.makcuHwFirmwareCard, _ms.firmware_text(snap), firmware_tip)
+        self._showMakcu(self.makcuHwApiCard, _ms.api_text(snap), _MAKCU_API_TIP if snap.get("mak_api") else "")
+        self._showMakcu(self.makcuHwDeviceCard, _ms.identity_name(snap))
+        caps, caps_tip = _ms.capabilities_summary(snap)
+        self._showMakcu(self.makcuHwCapsCard, caps, caps_tip)
+        self._showMakcu(self.makcuHwKindsCard, _ms.kinds_text(snap))
+        self._showMakcu(self.makcuHwRateCard, _ms.rates_text(snap))
+        self._showMakcu(self.makcuHwLeaseCard, _ms.lease_text(snap))
+        # Hidden, not greyed out, while there is nothing to report: a disconnected group is Status, the last problem
+        # and the tools.
+        for card in (self.makcuHwLinkCard, self.makcuHwFirmwareCard, self.makcuHwApiCard, self.makcuHwDeviceCard,
+                     self.makcuHwKindsCard, self.makcuHwRateCard, self.makcuHwLeaseCard):
+            card.setVisible(connected)
+        self.makcuHwCapsCard.setVisible(connected and bool(caps))
+        self.makcuRefreshBtn.setEnabled(connected and bool(snap.get("mak_api")) and not self._makcuRefreshBusy)
+
+    def _onMakcuRefresh(self):
+        """Ask the device again which kinds it routes (something plugged into USB3 after connecting)."""
+        if self._makcuRefreshBusy:
+            return
+        self._makcuRefreshBusy = True
+        self.makcuRefreshBtn.setEnabled(False)
+        run_in_worker(makcu_refresh_device_kinds, on_done=self._onMakcuRefreshed, on_error=self._onMakcuRefreshed,
+                      name="makcu-refresh")
+
+    def _onMakcuRefreshed(self, result=None):
+        """``result`` is True when the device answered; anything else (False, or the exception from the worker) means
+        nothing was updated and the page says so instead of reporting success."""
+        self._makcuRefreshBusy = False
+        self._refreshMakcuHwInfo()
+        from ..components.notify import notify
+        if result is True:
+            notify(self, "success", t("makcu_hw_info", "MAKCU Hardware"),
+                   t("makcu_hw_refreshed", "Attached devices re-read"))
         else:
-            self.makcuHwStatusCard.contentLabel.setText(t("disconnected", "Disconnected"))
-            self.makcuHwStatusCard.contentLabel.setStyleSheet(f"color: {ThemeColors.ERROR.get()};")
+            notify(self, "warning", t("makcu_hw_info", "MAKCU Hardware"),
+                   t("makcu_hw_refresh_failed", "The device did not answer, so nothing was updated"))
 
-        port = getattr(_makcu_mouse, '_com_port', '') or (
-            getattr(self._config, 'makcu_com_port', '') if self._config else '')
-        self.makcuHwPortCard.contentLabel.setText(port or dash)
+    def _onMakcuCopyDiagnostics(self):
+        """Copy a support report (link, firmware, capabilities, the serial ports Windows lists). The port list is read
+        on a worker: enumerating serial ports can take a moment."""
+        if self._makcuReportBusy:
+            return
+        self._makcuReportBusy = True
+        self.makcuCopyBtn.setEnabled(False)
+        saved = {"mouse_move_method": str(getattr(self._config, 'mouse_move_method', '')) if self._config else '',
+                 "makcu_com_port": str(getattr(self._config, 'makcu_com_port', '')) if self._config else '',
+                 "makcu_connection": str(getattr(self._config, 'makcu_connection', '')) if self._config else ''}
 
-        baud = getattr(_makcu_mouse, '_baud_rate', None)
-        if not baud:
-            baud = getattr(self._config, 'makcu_baud_rate', 115200) if self._config else 115200
-        self.makcuHwBaudCard.contentLabel.setText(f"{int(baud):,}")
+        def build():
+            return _ms.build_report(__version__, makcu_diagnostics(), makcu_list_ports(), saved,
+                                    generated=time.strftime("%Y-%m-%d %H:%M:%S"))
+        run_in_worker(build, on_done=self._onMakcuReportReady, on_error=self._onMakcuReportFailed, name="makcu-report")
 
-        if connected and query and self.isVisible() and not self._makcuInfoBusy:
-            # The device query waits for the reply (~150 ms on V3 firmware): ask on a worker and redraw when it is
-            # back, instead of freezing the window (and the overlay that shares this thread) every 3 s.
-            self._makcuInfoBusy = True
-            run_in_worker(_makcu_mouse.query_info, on_done=self._onMakcuInfoReady,
-                          on_error=self._onMakcuInfoReady, name="makcu-info")
+    def _onMakcuReportReady(self, report):
+        self._makcuReportBusy = False
+        self.makcuCopyBtn.setEnabled(True)
+        QApplication.clipboard().setText(str(report))
+        from ..components.notify import notify
+        notify(self, "success", t("makcu_hw_info", "MAKCU Hardware"),
+               t("makcu_hw_copied", "Diagnostics copied to the clipboard"))
 
-        ver  = getattr(_makcu_mouse, 'version_string', '')
-        info = getattr(_makcu_mouse, 'device_info', {})
-        if not ver:
-            ver = info.get('VERSION', dash)
-        if info.get('FIRMWARE'):
-            ver = f"{ver or 'MAK_API'} · fw {info['FIRMWARE']}"
-        self.makcuHwVerCard.contentLabel.setText(ver or dash)
-        self.makcuHwModelCard.contentLabel.setText(info.get('MODEL', dash))
-        # V4/MAKXD reports no vendor; show its active routes + mouse polling instead.
-        vendor = info.get('VENDOR')
-        if not vendor and info.get('ROUTES'):
-            vendor = f"routes {info['ROUTES']}"
-            if info.get('MOUSE_POLL_HZ'):
-                vendor += f" · mouse {info['MOUSE_POLL_HZ']} Hz"
-        self.makcuHwVendorCard.contentLabel.setText(vendor or dash)
-        temp = info.get('TEMP', '')
-        self.makcuHwTempCard.contentLabel.setText(f"{temp} °C" if temp else dash)
+    def _onMakcuReportFailed(self, exc=None):
+        self._makcuReportBusy = False
+        self.makcuCopyBtn.setEnabled(True)
+        logger.warning("MAKCU diagnostics could not be built: %s", exc)
+        from ..components.notify import notify
+        notify(self, "error", t("makcu_hw_info", "MAKCU Hardware"),
+               t("makcu_hw_copy_failed", "Could not build the diagnostics report"))
+
+    def _onMakcuOpenLink(self):
+        url = self.makcuHelpLinkCombo.currentData()
+        if url:
+            QDesktopServices.openUrl(QUrl(str(url)))
 
     def _findTrtDllPath(self):
         """Locate the TensorRT inference DLL (nvinfer*) from pip-wheel installs."""
@@ -1201,15 +1339,35 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.discordOriginalBtn.setText(t("discord_original", "Discord (Original)"))
         self.githubOriginalBtn.setText(t("github_original", "Github (Original)"))
 
-        # MAKCU Hardware
+        # MAKCU Hardware / Help
         self.makcuHwGroup.titleLabel.setText(t("makcu_hw_info", "MAKCU Hardware"))
-        self.makcuHwStatusCard.titleLabel.setText(t("makcu_hw_status", "Status"))
-        self.makcuHwPortCard.titleLabel.setText(t("makcu_hw_port", "COM Port"))
-        self.makcuHwBaudCard.titleLabel.setText(t("makcu_hw_baud", "Baud Rate"))
-        self.makcuHwVerCard.titleLabel.setText(t("makcu_hw_ver", "Version"))
-        self.makcuHwModelCard.titleLabel.setText(t("makcu_hw_model", "Model"))
-        self.makcuHwVendorCard.titleLabel.setText(t("makcu_hw_vendor", "Vendor"))
-        self.makcuHwTempCard.titleLabel.setText(t("makcu_hw_temp", "Temperature"))
+        for card, key, default in (
+                (self.makcuHwStatusCard, "makcu_hw_status", "Status"), (self.makcuHwLinkCard, "makcu_hw_link", "Link"),
+                (self.makcuHwProblemCard, "makcu_hw_problem", "Last Problem"),
+                (self.makcuHwFirmwareCard, "makcu_hw_firmware", "Firmware"),
+                (self.makcuHwApiCard, "makcu_hw_api", "API Version"), (self.makcuHwDeviceCard, "makcu_hw_device", "Device"),
+                (self.makcuHwCapsCard, "makcu_hw_caps", "Capabilities"),
+                (self.makcuHwKindsCard, "makcu_hw_kinds", "Connected Devices"),
+                (self.makcuHwRateCard, "makcu_hw_rate", "USB Report Rate"),
+                (self.makcuHwLeaseCard, "makcu_hw_lease", "Auto-Release"), (self.makcuHwActionsCard, "makcu_hw_tools", "Tools")):
+            card.titleLabel.setText(t(key, default))
+        self.makcuHwActionsCard.contentLabel.setText(
+            t("makcu_hw_tools_desc", "Re-read the attached devices, or copy a report to attach to a support request."))
+        self.makcuRefreshBtn.setText(t("makcu_hw_refresh", "Refresh"))
+        self.makcuCopyBtn.setText(t("makcu_hw_copy", "Copy diagnostics"))
+        self.makcuSetupBtn.setText(t("makcu_hw_setup", "Setup guide"))
+        self.makcuHelpGroup.titleLabel.setText(t("makcu_help_group", "MAKCU Help"))
+        for card, key, title, default in (
+                (self.makcuHelpWiringCard, "makcu_help_wiring", "Wiring", _MAKCU_WIRING),
+                (self.makcuHelpBaudCard, "makcu_help_baud", "Baud Rate", _MAKCU_BAUD),
+                (self.makcuHelpLedCard, "makcu_help_leds", "LED States", _MAKCU_LEDS),
+                (self.makcuHelpComCard, "makcu_help_com", "COM Port Tips", _MAKCU_COM),
+                (self.makcuHelpLinksCard, "makcu_help_links", "Official Links", _MAKCU_LINKS)):
+            card.titleLabel.setText(t(key, title))
+            card.contentLabel.setText(t(key + "_desc", default))
+        self.makcuHelpOpenBtn.setText(t("makcu_help_open", "Open"))
+        self._makcuShown.clear()           # the status words are translated: draw the rows again
+        self._refreshMakcuHwInfo()
 
         # 更新 Discord 圖標
         self._updateDiscordIcon()

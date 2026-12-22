@@ -1469,7 +1469,6 @@
     });
     document.getElementById("keys-makcu-udp-card").classList.toggle("hidden", !udp);
     document.getElementById("keys-makcu-com-card").classList.toggle("hidden", udp);
-    document.getElementById("keys-makcu-baud-card").classList.toggle("hidden", udp);
     document.getElementById("keys-makcu-spread-card").classList.toggle("hidden", !spreadOn);
     document.getElementById("keys-makcu-inference-card").classList.toggle("hidden", !!data.keep_detecting);
     // always_aim-gated cards are also kept live-synced from every status
@@ -2876,6 +2875,8 @@
     if (idleReason) idleReason.textContent = s.running ? "" : (s.ai_idle_reason || "");   // why the AI is off, as the desktop banner says
     document.getElementById("s-active").textContent = s.active ? "ON" : "OFF";
     document.getElementById("s-firing").textContent = s.aim_firing ? "Aiming" : "Idle";
+    var makcuLink = document.getElementById("keys-makcu-link");
+    if (makcuLink) makcuLink.textContent = s.makcu_connected ? (s.makcu_link || "connected") : "—";
     document.getElementById("s-model").textContent = s.model || "—";
     _presetPanel.setActive(s.active_preset_name);
     _fullConfigPanel.setActive(s.active_config_name);
@@ -3442,7 +3443,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "64") return;
+    if (cssVer !== "65") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

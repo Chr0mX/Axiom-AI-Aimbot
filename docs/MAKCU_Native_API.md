@@ -1,4 +1,4 @@
-# MAKCU Native API — Quick Reference (V3.x ASCII + V4 MAK_API; current official firmware V4.108)
+# MAKCU Native API — Quick Reference (V3.x ASCII + V4 MAK_API; current official firmware V4.122, as of 2026-12-22)
 
 MAKCU is a USB HID interceptor device controlled over UART serial. Two APIs exist:
 - **Legacy API (ASCII)** — human-readable text commands
@@ -206,7 +206,13 @@ All streaming requires baud ≥ 1M. Streams only emit on new frames.
 
 ## Connection Notes
 
-- Default baud: **115200**
+- Default baud: **4,000,000** on MAKCU V4. It remembers the setting; holding the button on the USB1 side for about
+  1 second switches 4M <-> 115200 (the USB1 LED flashes once for 115200 and 4 times for 4M, and does not show the current
+  rate at start-up). **115200** is the V3.x / AIO-era default and what the old AIO tool expects. Axiom opens the port at
+  4,000,000 itself, so there is nothing to set. Windows Device Manager's baud setting has no effect.
+- Only one program can use the USB2 COM port at a time. MAKCU Toolkit's *Forwarding mode* (recommended) offers a
+  virtual COM port, or KMBox Net for mouse and keyboard; in *Direct mode* only one program can use MAKCU. MAKCU's
+  guidance is a COM number below 10 for USB2.
 - Connect via USB serial (COM port / `/dev/tty*`)
 - After `baud()` change: host must re-open serial at new speed
 - Streaming requires **baud ≥ 1,000,000**

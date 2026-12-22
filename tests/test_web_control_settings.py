@@ -512,16 +512,32 @@ class TestNestedFieldPaths:
 
 
 class TestIntValuedChoices:
-    """"choice" fields whose choices list holds ints (makcu_baud_rate)
-    instead of the usual strings — must round-trip as int,
-    not get coerced into a string."""
+    """"choice" fields whose choices list holds ints (preview_fps_cap) instead of the usual strings — must
+    round-trip as int, not get coerced into a string."""
 
-    def test_makcu_baud_rate_round_trips_as_int(self):
+    def test_preview_fps_cap_round_trips_as_int(self):
+        config = _config(preview_fps_cap=0)
+        result = wcs.apply_tab_settings(config, "capture", {"preview_fps_cap": 30})
+        assert result["ok"] is True
+        assert config.preview_fps_cap == 30
+        assert isinstance(config.preview_fps_cap, int)
+        # a page posts a <select>'s value as text
+        assert wcs.apply_tab_settings(config, "capture", {"preview_fps_cap": "60"})["ok"] is True
+        assert config.preview_fps_cap == 60 and isinstance(config.preview_fps_cap, int)
+
+    def test_a_value_outside_the_choices_is_refused(self):
+        config = _config(preview_fps_cap=30)
+        result = wcs.apply_tab_settings(config, "capture", {"preview_fps_cap": 45})
+        assert result["ok"] is False and result["reason"] == "invalid_choice"
+        assert config.preview_fps_cap == 30
+
+    def test_the_baud_rate_is_no_longer_a_web_setting(self):
+        """connect() always opens the port at 4 Mbaud, so the old picker never reached the wire (the saved value
+        still loads from older config files, it is just not offered or written here)."""
         config = _config(makcu_baud_rate=4_000_000)
         result = wcs.apply_tab_settings(config, "keys", {"makcu_baud_rate": 115200})
-        assert result["ok"] is True
-        assert config.makcu_baud_rate == 115200
-        assert isinstance(config.makcu_baud_rate, int)
+        assert result["ok"] is False and result["reason"] == "unknown_field"
+        assert config.makcu_baud_rate == 4_000_000
 
 
 class TestListVkOptions:

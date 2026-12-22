@@ -208,6 +208,15 @@ def _build_status(config) -> dict:
         makcu_connected = bool(is_makcu_connected())
     except Exception:
         makcu_connected = False
+    makcu_link = ""
+    if makcu_connected:
+        # "Direct - COM3 @ 4,000,000 baud" / "Forwarding - virtual COM7 ..." / "UDP host:port": cached link facts
+        # only, no device traffic. The Keys & HW tab shows it as a read-only line.
+        try:
+            from win_utils.makcu_mouse import makcu_connection_info
+            makcu_link = str(makcu_connection_info().get("summary") or "")
+        except Exception:
+            makcu_link = ""
 
     def _vigem_net_connected():
         try:
@@ -245,6 +254,7 @@ def _build_status(config) -> dict:
         "ai_idle_reason": "" if getattr(config, "Running", False) else str(getattr(config, "ai_idle_reason", "") or ""),
         "mouse_move_method": str(getattr(config, "mouse_move_method", "")),
         "makcu_connected": makcu_connected,
+        "makcu_link": makcu_link,
         "vigem_network_connected": _vigem_net_connected(),
         # Last loaded/saved preset and config — the Configs tab marks them "Loaded".
         "active_preset_name": str(getattr(config, "active_preset_name", "") or ""),

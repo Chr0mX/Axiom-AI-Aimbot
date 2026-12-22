@@ -561,18 +561,9 @@ class KeysPage(BasePage):
         self.makcuComPortCard.hBoxLayout.addWidget(self.makcuComRefreshBtn, 0, Qt.AlignmentFlag.AlignRight)
         self.makcuComPortCard.hBoxLayout.addSpacing(16)
 
-        # Baud rate
-        self.makcuBaudCombo = ComboBox()
-        self.makcuBaudCombo.addItems(["115200", "460800", "1000000", "2000000", "4000000"])
-        self.makcuBaudCombo.setMinimumWidth(120)
-        self.makcuBaudCard = SettingCard(
-            FluentIcon.SPEED_HIGH,
-            t("arduino_baud_rate", "Baud Rate"),
-            "",
-            self.makcuConnGroup
-        )
-        self.makcuBaudCard.hBoxLayout.addWidget(self.makcuBaudCombo, 0, Qt.AlignmentFlag.AlignRight)
-        self.makcuBaudCard.hBoxLayout.addSpacing(16)
+        # No baud-rate picker: connect() always opens the port at 4 Mbaud (what MAKCU V4 runs at by default) and the
+        # vendor's own tools detect the rate, so a choice here never reached the wire. The link's real rate is on
+        # the Other page (MAKCU Hardware > Link).
 
         # Connection status label
         self.makcuConnectionLabel = BodyLabel(t("disconnected", "Disconnected"))
@@ -770,7 +761,6 @@ class KeysPage(BasePage):
         self.makcuConnGroup.addSettingCard(self.makcuTransportCard)
         self.makcuConnGroup.addSettingCard(self.makcuUdpCard)
         self.makcuConnGroup.addSettingCard(self.makcuComPortCard)
-        self.makcuConnGroup.addSettingCard(self.makcuBaudCard)
         self.makcuConnGroup.addSettingCard(self.makcuConnectionCard)
         self.makcuConnGroup.addSettingCard(self.makcuConnectBtnCard)
         self.makcuConnGroup.addSettingCard(self.makcuAimStatusCard)
@@ -833,7 +823,7 @@ class KeysPage(BasePage):
         (components/advanced.py). Their values are never touched; the page's own visibility
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
-makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard makcuSpreadCard
+makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard makcuSpreadCard
             """.split())
 
     def _connectSignals(self):
@@ -849,7 +839,6 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
 
         self.makcuComPortCombo.currentTextChanged.connect(self._onMakcuComPortChanged)
         self.makcuComRefreshBtn.clicked.connect(self._refreshMakcuComPorts)
-        self.makcuBaudCombo.currentTextChanged.connect(self._onMakcuBaudChanged)
         self.makcuConnectBtn.clicked.connect(self._onMakcuConnectToggle)
 
         self.makcuInferenceCombo.currentIndexChanged.connect(self._onMakcuInferenceKeyChanged)
@@ -1005,7 +994,6 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         is_udp = getattr(self._config, 'makcu_connection', 'serial') == 'udp'
         self.makcuUdpCard.setVisible(is_udp)
         self.makcuComPortCard.setVisible(not is_udp)
-        self.makcuBaudCard.setVisible(not is_udp)
         self.makcuSpreadCard.setVisible(bool(getattr(self._config, 'makcu_mouse_spread_enabled', False)))
         # always_aim/keep_detecting change which MAKCU slots are relevant —
         # re-run the conflict scan against the newly-active set.
@@ -1207,7 +1195,7 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
             pass
 
     def _showMakcuConnSettings(self):
-        """Show the saved COM port and baud rate (widgets only)."""
+        """Show the saved COM port (widgets only)."""
         if not self._config:
             return
         saved_port = getattr(self._config, 'makcu_com_port', '')
@@ -1217,19 +1205,6 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
                 self.makcuComPortCombo.blockSignals(True)
                 self.makcuComPortCombo.setCurrentIndex(idx)
                 self.makcuComPortCombo.blockSignals(False)
-
-        saved_baud = str(getattr(self._config, 'makcu_baud_rate', 4000000))
-        baud_idx = self.makcuBaudCombo.findText(saved_baud)
-        if baud_idx >= 0:
-            self.makcuBaudCombo.blockSignals(True)
-            self.makcuBaudCombo.setCurrentIndex(baud_idx)
-            self.makcuBaudCombo.blockSignals(False)
-        else:
-            four_m_idx = self.makcuBaudCombo.findText("4000000")
-            if four_m_idx >= 0:
-                self.makcuBaudCombo.blockSignals(True)
-                self.makcuBaudCombo.setCurrentIndex(four_m_idx)
-                self.makcuBaudCombo.blockSignals(False)
 
         self._updateMakcuConnectionStatus()
 
@@ -1271,13 +1246,6 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         if self._config:
             self._config.makcu_com_port = text
 
-    def _onMakcuBaudChanged(self, text: str):
-        if self._config:
-            try:
-                self._config.makcu_baud_rate = int(text)
-            except ValueError:
-                pass
-
     def _onMakcuConnectToggle(self):
         """Connect or disconnect MAKCU."""
         try:
@@ -1308,11 +1276,7 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
                 # Nothing chosen: find a MAKCU on the physical port or a Toolkit virtual COM port.
                 self._startMakcuConnect(None, 4_000_000, manual=True)
                 return
-            try:
-                baud = int(self.makcuBaudCombo.currentText())
-            except ValueError:
-                baud = 4_000_000
-            self._startMakcuConnect(port, baud, manual=True)
+            self._startMakcuConnect(port, 4_000_000, manual=True)
 
     def _startMakcuConnect(self, port: "str | None", baud: int, udp=None, manual: bool = False) -> None:
         """Run connect_makcu() on a background thread instead of blocking
@@ -1624,7 +1588,6 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         # MAKCU Connection cards
         self.makcuComPortCard.titleLabel.setText(t("makcu_com_port", "COM Port"))
         self.makcuComRefreshBtn.setText(t("refresh", "Refresh"))
-        self.makcuBaudCard.titleLabel.setText(t("arduino_baud_rate", "Baud Rate"))
         self.makcuConnectionCard.titleLabel.setText(t("connected", "Connected") + " / " + t("disconnected", "Disconnected"))
         self.makcuConnectBtnCard.titleLabel.setText(t("makcu_connect", "Connect MAKCU"))
         self.makcuConnectBtnCard.contentLabel.setText(t("makcu_connect_desc", "Pick a COM port, or leave it on No COM Port to auto-detect (physical or Toolkit virtual port)"))

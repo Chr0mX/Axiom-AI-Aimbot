@@ -11,6 +11,7 @@ Accepted SETs send no reply; a rejected GET/SET replies DE AD 01 00 CMD FF.
 
 from __future__ import annotations
 
+import re
 import socket
 import struct
 import threading
@@ -186,11 +187,18 @@ def caps_has(bitmap: Optional[bytes], bit: int) -> bool:
     return bool(bitmap[bit // 8] >> (bit % 8) & 1)
 
 
+def caps_names(bitmap: Optional[bytes]) -> list:
+    """The known capabilities that are set, in bit order (empty when there is no bitmap)."""
+    if not bitmap:
+        return []
+    return [CAPS_BIT_NAMES[b] for b in sorted(CAPS_BIT_NAMES) if caps_has(bitmap, b)]
+
+
 def describe_caps(bitmap: Optional[bytes]) -> str:
     """Short text for the log: the known capabilities that are set."""
     if not bitmap:
         return "none reported"
-    on = [CAPS_BIT_NAMES[b] for b in sorted(CAPS_BIT_NAMES) if caps_has(bitmap, b)]
+    on = caps_names(bitmap)
     return ", ".join(on) if on else "no known bits set"
 
 
@@ -252,6 +260,20 @@ def parse_km_device(text: str) -> Optional[Dict[str, str]]:
         if "R" in out and "M" in out:
             return out
     return None
+
+
+_IDENTITY = re.compile(r"\bkm\.(MAKCU|MAKXD)\b")
+
+
+def parse_identity(text: str) -> str:
+    """The device identity out of a ``km.version()`` reply: ``km.MAKCU`` or ``km.MAKXD`` ("" when neither is there).
+
+    Current V4 answers ``km.MAKCU`` and a prompt and never echoes the query (V4.039+); V27/V29 prepend the queried line
+    (``km.version()``), so the whole reply is not the identity. The vendor's own advice is to parse the identity line,
+    not the whole response.
+    """
+    match = _IDENTITY.search(text or "")
+    return f"km.{match.group(1)}" if match else ""
 
 
 def usb_period_to_hz(period: str) -> Optional[float]:

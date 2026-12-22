@@ -28,8 +28,11 @@ DENIED = "could not open port 'COM5': PermissionError(13, 'Access is denied.', N
 class Device:
     """What sits behind a port. ``mode``: answers | silent | locked | missing | needs_baud_change."""
 
-    def __init__(self, mode="answers", api_version=2, caps_bits=(11, 12), firmware=131, max_baud=None):
+    def __init__(self, mode="answers", api_version=2, caps_bits=(11, 12), firmware=131, max_baud=None,
+                 echo_query=False, kinds=0x03):
         self.mode = mode
+        self.echo_query = echo_query        # V27/V29 style: the queried line comes back in front of the answer
+        self.kinds = kinds                  # DEVICE kinds bitmask (0x03 = mouse + keyboard)
         self.max_baud = max_baud            # a driver that rejects a higher baud setting (virtual ports)
         self.api_version = api_version      # None = firmware that rejects 0x70
         self.caps_bits = caps_bits          # None = firmware that rejects 0x76
@@ -75,7 +78,7 @@ class FakeSerial:
             return len(data)
         if data.startswith(b"km."):
             if data.startswith(b"km.version"):
-                self._out += b"km.MAKCU\r\n>>> "
+                self._out += (b"km.version()\r\n" if self.dev.echo_query else b"") + b"km.MAKCU\r\n>>> "
             elif data.startswith(b"km.device"):
                 self._out += b"R:MK;M:8uf;K:8uf;C:0uf;\r\n>>> "
             return len(data)
@@ -85,7 +88,7 @@ class FakeSerial:
             if cmd == mp.CMD_FIRMWARE_VERSION:
                 self._out += mp.frame(cmd, self.dev.firmware.to_bytes(4, "little"))
             elif cmd == mp.CMD_DEVICE:
-                self._out += mp.frame(cmd, bytes([0x03]))
+                self._out += mp.frame(cmd, bytes([self.dev.kinds]))
             elif cmd == mp.CMD_API_VERSION:
                 self._out += mp.frame(cmd, b"\xff" if self.dev.api_version is None
                                       else self.dev.api_version.to_bytes(4, "little"))
@@ -356,3 +359,98 @@ class TestApiVersionGating:
         out = self._connect(api_version=None, caps_bits=None)
         assert out["api"] is None and out["policy"] is False and out["lease"] is False
         assert out["info"]["api_version"] is None
+
+
+# ----------------------------------------------------------------------------------------------------------
+class TestHandshakeIdentity:
+    def test_the_echoed_query_line_is_not_part_of_the_version_string(self):
+        """V27/V29 echo the queried line in front of the answer; only the identity is kept."""
+        bench = Bench({"COM5": (physical(), Device(echo_query=True))})
+
+        def go(m):
+            assert m.connect_auto() is True
+            assert m.version_string == "km.MAKCU"
+        run(bench, go)
+
+    def test_current_firmware_gives_the_same_string(self):
+        bench = Bench({"COM5": (physical(), Device())})
+        run(bench, lambda m: (m.connect_auto(), m.version_string == "km.MAKCU")[1] or pytest.fail(m.version_string))
+
+
+class TestDiagnostics:
+    def test_a_connected_v4_device_over_a_virtual_port(self):
+        bench = Bench({"COM12": (virtual("COM12"), Device())})
+
+        def go(m):
+            assert m.connect_auto() is True
+            d = m.diagnostics()
+            assert d["connected"] is True and d["mak_api"] is True
+            assert d["summary"] == "Forwarding - virtual COM12 @ 4,000,000 baud" and d["kind"] == md.KIND_VIRTUAL
+            assert (d["identity"], d["firmware"], d["api_version"]) == ("km.MAKCU", 131, 2)
+            assert d["device_kinds"] == 0x03 and d["device_kinds_text"] == "mouse+keyboard" and d["routes"] == "MK"
+            assert d["report_hz"] == {"mouse": 1000.0, "keyboard": 1000.0}      # the controller reports 0uf: none
+            assert d["has_caps"] is True and len(d["capabilities"]) == 2
+            assert d["autorelease_armed"] is True and d["autorelease_ms"] == mm._AUTORELEASE_MS
+            assert d["last_error"] == ""
+        run(bench, go)
+
+    def test_firmware_that_predates_the_capability_query(self):
+        bench = Bench({"COM5": (physical(), Device(api_version=None, caps_bits=None))})
+
+        def go(m):
+            assert m.connect_auto() is True
+            d = m.diagnostics()
+            assert d["api_version"] is None and d["has_caps"] is False and d["capabilities"] == []
+        run(bench, go)
+
+    def test_nothing_connected_is_a_complete_snapshot_not_an_error(self):
+        m = mm.MakcuMouse()
+        d = m.diagnostics()
+        assert d["connected"] is False and d["mak_api"] is False and d["identity"] == ""
+        assert d["report_hz"] == {} and d["capabilities"] == [] and d["device_kinds_text"] == ""
+        assert d["firmware"] is None and d["api_version"] is None and d["autorelease_armed"] is False
+
+    def test_the_last_connect_error_is_part_of_the_snapshot(self):
+        bench = Bench({"COM5": (physical(), Device("locked"))})
+
+        def go(m):
+            assert m.connect_auto() is False
+            assert m.diagnostics()["last_error"] and "COM5" in m.diagnostics()["last_error"]
+        run(bench, go)
+
+    def test_the_module_wrapper_reads_the_shared_instance(self):
+        assert isinstance(mm.makcu_diagnostics(), dict) and "connected" in mm.makcu_diagnostics()
+
+
+class TestRefreshDeviceKinds:
+    def test_something_plugged_in_after_connecting_shows_up(self):
+        dev = Device()
+        bench = Bench({"COM5": (physical(), dev)})
+
+        def go(m):
+            assert m.connect_auto() is True
+            assert m.diagnostics()["device_kinds_text"] == "mouse+keyboard"
+            dev.kinds = 0x07                                           # a HID controller appeared on USB3
+            assert m.refresh_device_kinds() is True
+            assert m.diagnostics()["device_kinds_text"] == "mouse+keyboard+HID controller"
+            assert m.device_info["MODEL"] == "mouse+keyboard+HID controller"
+        run(bench, go)
+
+    def test_it_is_a_no_op_when_there_is_nothing_to_ask(self):
+        assert mm.MakcuMouse().refresh_device_kinds() is False         # not connected
+
+
+class TestPortListing:
+    def test_every_port_with_its_class_in_natural_order(self):
+        bench = Bench({"COM10": (virtual("COM10"), Device()), "COM3": (physical("COM3"), Device()),
+                       "COM1": (P(device="COM1", vid=None, pid=None, description="Communications Port (COM1)",
+                                  product="", hwid="ACPI\\PNP0501\\0"), Device())})
+        with patch("win_utils.makcu_mouse.serial.tools.list_ports.comports", side_effect=bench.comports):
+            rows = mm.makcu_list_ports()
+        assert [r["device"] for r in rows] == ["COM1", "COM3", "COM10"]
+        assert [r["kind"] for r in rows] == [md.KIND_OTHER, md.KIND_PHYSICAL, md.KIND_VIRTUAL]
+        assert rows[1]["vid_pid"] == "1A86:55D3" and rows[0]["vid_pid"] == "" and rows[2]["vid_pid"] == ""
+
+    def test_a_failing_enumeration_is_an_empty_list(self):
+        with patch("win_utils.makcu_mouse.serial.tools.list_ports.comports", side_effect=OSError("boom")):
+            assert mm.makcu_list_ports() == []

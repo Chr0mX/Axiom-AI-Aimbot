@@ -541,6 +541,39 @@ class TestBuildStatus:
         # the live provider string, which is correct for *that* field.
         assert status["inference_backend"] == "TensorrtExecutionProvider"
 
+    def _makcu_modules(self, monkeypatch, connected, summary="Forwarding - virtual COM7 @ 4,000,000 baud"):
+        import sys
+        utils = types.ModuleType("win_utils")
+        utils.is_makcu_connected = lambda: connected
+        mouse = types.ModuleType("win_utils.makcu_mouse")
+        mouse.makcu_connection_info = lambda: {"summary": summary}
+        monkeypatch.setitem(sys.modules, "win_utils", utils)
+        monkeypatch.setitem(sys.modules, "win_utils.makcu_mouse", mouse)
+        return mouse
+
+    def test_makcu_link_is_the_connection_summary_while_connected(self, monkeypatch):
+        import core.web_control_server as wcserver
+        self._makcu_modules(monkeypatch, connected=True)
+        status = wcserver._build_status(self._config())
+        assert status["makcu_connected"] is True
+        assert status["makcu_link"] == "Forwarding - virtual COM7 @ 4,000,000 baud"
+
+    def test_makcu_link_is_empty_while_disconnected(self, monkeypatch):
+        import core.web_control_server as wcserver
+        self._makcu_modules(monkeypatch, connected=False)
+        status = wcserver._build_status(self._config())
+        assert status["makcu_connected"] is False and status["makcu_link"] == ""
+
+    def test_an_unreadable_link_never_breaks_the_status(self, monkeypatch):
+        import core.web_control_server as wcserver
+        mouse = self._makcu_modules(monkeypatch, connected=True)
+
+        def boom():
+            raise RuntimeError("link is gone")
+        mouse.makcu_connection_info = boom
+        status = wcserver._build_status(self._config())
+        assert status["makcu_connected"] is True and status["makcu_link"] == ""
+
     def test_selected_backend_defaults_to_auto(self):
         import core.web_control_server as wcserver
 

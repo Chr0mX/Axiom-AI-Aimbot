@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=64">
+  <link rel="stylesheet" href="styles.css?v=65">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -2236,16 +2236,13 @@
                 <button id="keys-makcu-port-refresh-btn">Refresh</button>
               </div>
             </div>
-            <div class="field-card" id="keys-makcu-baud-card">
-              <div class="field-info"><div class="field-title">Baud Rate</div></div>
+            <div class="field-card" id="keys-makcu-link-card">
+              <div class="field-info">
+                <div class="field-title">Link</div>
+                <div class="field-desc">How Axiom reaches the MAKCU right now: Direct (its own port), Forwarding (the virtual port MAKCU Toolkit offers) or UDP. The rate is whatever the link opened at; there is nothing to set.</div>
+              </div>
               <div class="field-control">
-                <select id="keys-makcu_baud_rate" data-key="makcu_baud_rate" data-advanced="1" data-type="choice">
-                  <option value="115200">115200</option>
-                  <option value="460800">460800</option>
-                  <option value="1000000">1000000</option>
-                  <option value="2000000">2000000</option>
-                  <option value="4000000">4000000</option>
-                </select>
+                <span class="field-readonly" id="keys-makcu-link">—</span>
               </div>
             </div>
           </div>
@@ -3272,6 +3269,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=64"></script>
+  <script src="app.js?v=65"></script>
 </body>
 </html>

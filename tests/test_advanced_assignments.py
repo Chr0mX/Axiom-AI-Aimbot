@@ -11,7 +11,8 @@ PAGE_FILES = ["aim_page", "inference_page", "capture_page", "keys_page", "visual
 # Needed to understand or troubleshoot the app: status/readout rows, warnings, the controls
 # that connect a device or turn a feature on. Never advanced.
 NEVER_ADVANCED = {
-    "trtStatusCard", "trtVersionCard", "dmlStatusCard", "dmlDllCard", "makcuHwStatusCard",
+    "trtStatusCard", "trtVersionCard", "dmlStatusCard", "dmlDllCard", "makcuHwStatusCard", "makcuHwLinkCard",
+    "makcuHwProblemCard", "makcuHwFirmwareCard", "makcuHwKindsCard", "makcuHwRateCard", "makcuHwActionsCard",
     "makcuAimStatusCard", "makcuConnectionCard", "makcuConnectBtnCard", "keyConflictCard",
     "uvcHwInfoCard", "ndiHwInfoCard", "ocrResultCard", "webControlEnableCard", "webControlTokenCard",
     "webControlConnectCard", "webEspEnableCard", "webEspConnectCard", "aimKey1Card", "toggleKeyCard",

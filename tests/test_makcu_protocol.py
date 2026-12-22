@@ -138,3 +138,32 @@ def test_caps_rejects_other_formats():
     assert mp.parse_caps(b"MAKCU" + bytes([1]) + (8).to_bytes(2, "little") + bytes(8)) is None   # bitmap < 16 bytes
     assert mp.parse_caps(b"MAKCU" + bytes([1]) + (16).to_bytes(2, "little") + bytes(4)) is None  # truncated
     assert mp.describe_caps(None) == "none reported"
+
+
+class TestParseIdentity:
+    """The device identity out of a km.version() reply. V4.039+ never echoes the query; V27/V29 prepend it, and the
+    vendor's guidance is to parse the identity line, not the whole response."""
+
+    def test_current_v4_reply(self):
+        assert mp.parse_identity("km.MAKCU\r\n>>> ") == "km.MAKCU"
+
+    def test_echoed_query_line_is_dropped(self):
+        assert mp.parse_identity("km.version()\r\nkm.MAKCU\r\n>>> ") == "km.MAKCU"
+
+    def test_makxd_family(self):
+        assert mp.parse_identity("km.MAKXD\r\n") == "km.MAKXD"
+
+    def test_other_text_is_not_an_identity(self):
+        for text in ("", None, "garbage", "xkm.MAKCUx", "km.version()\r\nERR\r\n>>> "):
+            assert mp.parse_identity(text) == ""
+
+
+def test_caps_names_lists_only_the_known_set_bits():
+    bitmap = bytearray(16)
+    for bit in (11, 12):
+        bitmap[bit // 8] |= 1 << (bit % 8)
+    names = mp.caps_names(bytes(bitmap))
+    assert names == [mp.CAPS_BIT_NAMES[11], mp.CAPS_BIT_NAMES[12]]
+    assert mp.caps_names(None) == [] and mp.caps_names(bytes(16)) == []
+    assert mp.describe_caps(bytes(bitmap)) == ", ".join(names)
+    assert mp.describe_caps(None) == "none reported" and mp.describe_caps(bytes(16)) == "no known bits set"
