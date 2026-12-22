@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 from typing import List, Dict, Any, Optional
 
@@ -1306,6 +1307,14 @@ def _state_path_for(config_path: str) -> str:
     return os.path.join(os.path.dirname(config_path), 'state.json')
 
 
+# Serializes the temp-file-then-replace swap inside this process. Saves now come from more than one thread (the GUI
+# thread at exit, Web Control request threads for preset slots / finished builds / restarts), and two of them used to
+# share one ``config.json.tmp``: the second ``open(..., 'w')`` truncated the first one's file mid-write and its
+# ``os.replace`` then failed with FileNotFoundError (measured: 71 failures in 600 racing saves, and a reader saw a
+# half-written config.json). Another Axiom *process* is kept apart by the pid in the temp name below.
+_ATOMIC_WRITE_LOCK = threading.Lock()
+
+
 def _atomic_write_text(filepath: str, text: str) -> None:
     """Write `text` to `filepath` so a crash/kill/power loss can never leave a
     truncated file behind.
@@ -1316,20 +1325,26 @@ def _atomic_write_text(filepath: str, text: str) -> None:
     behaviour, ``open(filepath, 'w')`` + ``json.dump``, truncated the live file
     *before* writing anything, so an interruption (or an exception while
     serializing) left a 0-byte/partial config.json.
+
+    The temp name carries this process id and the whole write+swap runs under a
+    lock, so concurrent savers (threads here, or a second Axiom process) can
+    never write to the same temp file; the last swap wins, and every swap is
+    whole.
     """
-    tmp_path = f"{filepath}.tmp"
-    try:
-        with open(tmp_path, 'w', encoding='utf-8') as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, filepath)
-    except BaseException:
+    tmp_path = f"{filepath}.{os.getpid()}.tmp"
+    with _ATOMIC_WRITE_LOCK:
         try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, filepath)
+        except BaseException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
 
 def _quarantine_unreadable_file(filepath: str) -> str | None:

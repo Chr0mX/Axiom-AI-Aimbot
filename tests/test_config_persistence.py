@@ -60,6 +60,57 @@ class TestAtomicSave:
         assert json.loads(_read(path)) == {"original": True}
         assert glob.glob(str(tmp_path / "*.tmp")) == []
 
+    def test_concurrent_writers_never_collide_on_the_temp_file(self, tmp_path):
+        """Web Control request threads save next to the GUI thread. All of them used to share one
+        ``config.json.tmp``: the second open() truncated the first one's file and its os.replace then raised
+        FileNotFoundError (71 failures in 600 racing writes when measured)."""
+        import threading
+
+        from core.config import _atomic_write_text
+
+        path = str(tmp_path / "config.json")
+        payloads = [json.dumps({"who": i, "pad": chr(97 + i) * 200_000}) for i in range(4)]
+        errors = []
+
+        def writer(text):
+            for _ in range(60):
+                try:
+                    _atomic_write_text(path, text)
+                except BaseException as exc:          # noqa: BLE001 - the test counts every failure
+                    errors.append(type(exc).__name__)
+
+        threads = [threading.Thread(target=writer, args=(p,)) for p in payloads]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert errors == []
+        assert _read(path) in payloads               # one whole payload won, never a mix or a truncation
+        assert glob.glob(str(tmp_path / "*.tmp")) == []
+
+    def test_concurrent_save_config_calls_all_succeed(self, cfg, tmp_path):
+        import threading
+
+        from core.config import save_config
+
+        path = str(tmp_path / "config.json")
+        results = []
+
+        def saver():
+            for _ in range(25):
+                results.append(save_config(cfg, path))
+
+        threads = [threading.Thread(target=saver) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        assert results and all(results)
+        assert isinstance(json.loads(_read(path)), dict)
+        assert glob.glob(str(tmp_path / "*.tmp")) == []
+
     def test_state_json_is_written_atomically_too(self, cfg, tmp_path):
         from core.config import save_state
 
