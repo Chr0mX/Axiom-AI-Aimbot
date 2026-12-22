@@ -643,6 +643,8 @@ def get_tab_settings(config, tab: str) -> dict:
             result["web_esp_running"] = False
             result["web_esp_url"] = ""
         result["gpu_monitor_status"] = gpu_monitor_status(config)
+        # Visual Debug panel positions (core/debug_layout.py): read-only here, written by set_debug_layout().
+        result.update(get_debug_layout(config))
 
     return result
 
@@ -770,6 +772,32 @@ def _post_apply(config, written: dict) -> None:
         from . import perf_tuning
         config.switch_interval_ms = perf_tuning.normalize_switch_interval_ms(config.switch_interval_ms)
         perf_tuning.apply_switch_interval(config)
+
+
+def get_debug_layout(config) -> dict:
+    """The Visual Debug panel positions plus the screen size the editor draws its miniature for."""
+    from core import debug_layout
+    def _px(name, default):
+        try:
+            v = int(getattr(config, name, default))
+        except (TypeError, ValueError, OverflowError):
+            return default
+        return v if v > 0 else default
+    return {
+        "debug_panel_positions": debug_layout.encode(getattr(config, "debug_panel_positions", None)),
+        "debug_screen_w": _px("width", 1920),
+        "debug_screen_h": _px("height", 1080),
+    }
+
+
+def set_debug_layout(config, layout) -> dict:
+    """Replace the saved panel positions. ``layout`` is ``{panel: [fx, fy]}``; an empty dict puts every panel back in
+    its corner. Anything that is not an object is refused; unknown panels and bad numbers inside it are dropped."""
+    from core import debug_layout
+    if not isinstance(layout, dict):
+        return {"ok": False, "reason": "invalid_layout"}
+    config.debug_panel_positions = debug_layout.encode(layout)
+    return {"ok": True, "layout": config.debug_panel_positions}
 
 
 def gpu_monitor_status(config) -> str:

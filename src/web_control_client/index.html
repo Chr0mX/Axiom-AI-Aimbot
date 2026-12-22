@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=57">
+  <link rel="stylesheet" href="styles.css?v=58">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -2698,6 +2698,21 @@
                 <span class="field-slider-value">%</span>
               </div>
             </div>
+            <div class="field-card" id="vis-debug-layout-card">
+              <div class="field-info">
+                <div class="field-title">Panel Positions</div>
+                <div class="field-desc">Drag the Readout, Timing, Filters and Legend panels anywhere on screen; the overlay, the preview and the Web ESP page follow. Double-click a panel to return it to its corner.</div>
+                <div class="dbg-layout" id="vis-debug-layout" role="group" aria-label="Debug panel positions">
+                  <div class="dbg-panel" data-panel="readout" tabindex="0">Readout</div>
+                  <div class="dbg-panel" data-panel="timing" tabindex="0">Timing</div>
+                  <div class="dbg-panel" data-panel="filters" tabindex="0">Filters</div>
+                  <div class="dbg-panel" data-panel="legend" tabindex="0">Legend</div>
+                </div>
+              </div>
+              <div class="field-control">
+                <button id="vis-debug-layout-reset-btn">Reset</button>
+              </div>
+            </div>
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">Debug Snapshot</div>
@@ -3191,6 +3206,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=57"></script>
+  <script src="app.js?v=58"></script>
 </body>
 </html>

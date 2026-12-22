@@ -270,6 +270,7 @@ _FIELD_MAP = {
     'debug_timing':               'display.debug.timing',
     'debug_legend':               'display.debug.legend',
     'debug_opacity':              'display.debug.opacity',
+    'debug_panel_positions':      'display.debug.panel_positions',
     'show_stick_gauge':           'display.show_stick_gauge',
     'box_color_theme':            'display.box_color_theme',
     'chroma_box_speed':           'display.chroma_box_speed',
@@ -795,6 +796,9 @@ class Config:
         self.debug_timing: bool = False           # render fps / frame time / data rate / counters HUD
         self.debug_legend: bool = False           # colour key + the live thresholds behind it
         self.debug_opacity: int = 70              # 20-100 (%)
+        # Where the four debug text panels sit: {panel: [fx, fy]} fractions of the free space (core/debug_layout.py);
+        # a missing panel = its default corner. Dragged in the app's Move Panels editor or on the Web ESP page.
+        self.debug_panel_positions: dict = {}
         # Runtime-only (unpersisted): the competing pair published by core/target_relations.py,
         # None or (near_x, near_y, far_x, far_y); cleared whenever no pair competes.
         self.target_link = None
@@ -1708,6 +1712,8 @@ def _validate_debug_visuals(config: Config) -> None:
         value = getattr(config, attr, False)
         setattr(config, attr, value if isinstance(value, bool) else str(value).strip().lower() in ('1', 'true', 'yes', 'on'))
     config.debug_opacity = int(max(20, min(100, _finite(getattr(config, 'debug_opacity', 70), 70))))
+    from .debug_layout import encode as _encode_layout      # unknown panels / bad numbers are dropped, 0..1 clamped
+    config.debug_panel_positions = _encode_layout(getattr(config, 'debug_panel_positions', None))
 
 
 def _validate_gpu_monitor(config: Config) -> None:

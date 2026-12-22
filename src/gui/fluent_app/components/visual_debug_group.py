@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from qfluentwidgets import FluentIcon, PushButton
 
-from core import visual_debug
+from core import debug_layout, visual_debug
 from ..language_manager import t
 from .notify import notify
 from .slider_spin_card import SliderLabelCard
@@ -63,10 +63,26 @@ class VisualDebugGroup(SettingCardGroup):
         self.snapshotCard.hBoxLayout.addWidget(self.snapshotBtn, 0, Qt.AlignmentFlag.AlignRight)
         self.snapshotCard.hBoxLayout.addSpacing(16)
 
+        # The four text panels (readout / timing / filters / legend) can be moved: a miniature editor, since the
+        # in-game overlay itself is click-through.
+        self.layoutBtn = PushButton(t("debug_layout_btn", "Move Panels…"))
+        self.layoutResetBtn = PushButton(t("debug_layout_reset_btn", "Reset"))
+        self.layoutCard = SettingCard(
+            FluentIcon.MOVE, t("debug_layout_card", "Panel Positions"),
+            t("debug_layout_card_hint",
+              "Drag the Readout, Timing, Filters and Legend panels anywhere on screen. The overlay, the preview and "
+              "the Web ESP page all follow."), self)
+        self.layoutCard.hBoxLayout.addWidget(self.layoutBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.layoutCard.hBoxLayout.addSpacing(8)
+        self.layoutCard.hBoxLayout.addWidget(self.layoutResetBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.layoutCard.hBoxLayout.addSpacing(16)
+        self._layoutDialog = None
+
         self.addSettingCard(self.masterCard)
         for card in self.optionCards.values():
             self.addSettingCard(card)
         self.addSettingCard(self.opacityCard)
+        self.addSettingCard(self.layoutCard)
         self.addSettingCard(self.snapshotCard)
 
         self.masterCard.checkedChanged.connect(self._onMaster)
@@ -74,6 +90,8 @@ class VisualDebugGroup(SettingCardGroup):
             card.checkedChanged.connect(lambda checked, a=attr: self._onOption(a, checked))
         self.opacityCard.valueChanged.connect(self._onOpacity)
         self.snapshotBtn.clicked.connect(self._onSnapshot)
+        self.layoutBtn.clicked.connect(self._onMovePanels)
+        self.layoutResetBtn.clicked.connect(self._onResetPanels)
 
     # ── config <-> widgets ───────────────────────────────────
     def setConfig(self, config) -> None:
@@ -84,6 +102,8 @@ class VisualDebugGroup(SettingCardGroup):
         c = self._config
         if c is None:
             return
+        if self._layoutDialog is not None and self._layoutDialog.isVisible():
+            self._layoutDialog.refresh()
         self._loading = True
         try:
             self.masterCard.setChecked(bool(getattr(c, "debug_visuals_enabled", False)))
@@ -100,6 +120,7 @@ class VisualDebugGroup(SettingCardGroup):
         for card in self.optionCards.values():
             card.setVisible(on)
         self.opacityCard.setVisible(on)
+        self.layoutCard.setVisible(on)
         self.snapshotCard.setVisible(on)
 
     # ── handlers ─────────────────────────────────────────────
@@ -115,6 +136,25 @@ class VisualDebugGroup(SettingCardGroup):
     def _onOpacity(self, value: int) -> None:
         if self._config is not None and not self._loading:
             self._config.debug_opacity = max(20, min(100, int(value)))
+
+    def _onMovePanels(self) -> None:
+        if self._config is None:
+            return
+        from .debug_layout_dialog import DebugLayoutDialog
+        dlg = self._layoutDialog
+        if dlg is None:
+            dlg = self._layoutDialog = DebugLayoutDialog(self._config, self.window())
+        dlg.refresh()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _onResetPanels(self) -> None:
+        if self._config is None:
+            return
+        self._config.debug_panel_positions = debug_layout.reset(getattr(self._config, "debug_panel_positions", None))
+        if self._layoutDialog is not None:
+            self._layoutDialog.refresh()
 
     def _onSnapshot(self) -> None:
         if self._config is None:
@@ -138,6 +178,13 @@ class VisualDebugGroup(SettingCardGroup):
             card.titleLabel.setText(t(key, title))
             card.contentLabel.setText(t(key + "_hint", desc))
         self.opacityCard.titleLabel.setText(t("debug_opacity", "Debug Opacity"))
+        self.layoutCard.titleLabel.setText(t("debug_layout_card", "Panel Positions"))
+        self.layoutCard.contentLabel.setText(t(
+            "debug_layout_card_hint",
+            "Drag the Readout, Timing, Filters and Legend panels anywhere on screen. The overlay, the preview and "
+            "the Web ESP page all follow."))
+        self.layoutBtn.setText(t("debug_layout_btn", "Move Panels…"))
+        self.layoutResetBtn.setText(t("debug_layout_reset_btn", "Reset"))
         self.snapshotCard.titleLabel.setText(t("debug_snapshot", "Debug Snapshot"))
         self.snapshotCard.contentLabel.setText(t(
             "debug_snapshot_hint",

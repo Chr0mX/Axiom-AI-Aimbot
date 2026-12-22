@@ -16,6 +16,7 @@ import ctypes
 # non-finite filtering, expiry).
 from core.aim_point import calculate_aim_target as _aim_point
 from core.anchor_fov import anchor_fov_active, fov_center
+from core import debug_layout as _debug_layout
 from core import visual_debug as _vd
 from core.box_style import crosshair_geometry as _crosshair_geometry, crosshair_key as _crosshair_key
 from core.overlay_feed import OverlayFeed, stale_after_s
@@ -678,13 +679,13 @@ class PyQtOverlay(QWidget):
         fm = QFontMetrics(painter.font())
         lh = fm.height() + 1
         W, H = self.width(), self.height()
+        layout = _debug_layout.sanitize(getattr(self.config, 'debug_panel_positions', None))
         for anchor, lines in frame.panels.items():
             if not lines:
                 continue
             pw = max(fm.horizontalAdvance(t) for t, _s in lines) + 12
             ph = lh * len(lines) + 8
-            px = 8 if anchor in ("tl", "bl") else W - pw - 8
-            py = 8 if anchor in ("tl", "tr") else H - ph - 8
+            px, py = _debug_layout.place(layout, _debug_layout.PANEL_OF_ANCHOR.get(anchor, "readout"), W, H, pw, ph)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(0, 0, 0, int(170 * opts.opacity)))
             painter.drawRoundedRect(QRectF(px, py, pw, ph), 4, 4)

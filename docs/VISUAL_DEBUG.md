@@ -13,9 +13,10 @@ raises on any write).
 
 | Where | What |
 |---|---|
-| Qt app → **Visuals** page → *Visual Debug* group | Advanced settings (show them with **Show advanced settings**). The master switch is always listed; the options, the opacity slider and **Save Snapshot** appear only while it is on. |
-| Web Control → **Visuals** tab → *Visual Debug* | Same switches (Advanced), plus **Save Snapshot** (writes on the Axiom PC). |
-| `config.json` | `display.debug.enabled`, `.guides`, `.readout`, `.raw_vs_final`, `.labels`, `.timing`, `.legend`, `.opacity` (20–100, default 70). The master switch is not carried by shared config snapshots. |
+| Qt app → **Visuals** page → *Visual Debug* group | Advanced settings (show them with **Show advanced settings**). The master switch is always listed; the options, the opacity slider, **Panel Positions** (*Move Panels…* / *Reset*) and **Save Snapshot** appear only while it is on. |
+| Web Control → **Visuals** tab → *Visual Debug* | Same switches (Advanced), the **Panel Positions** miniature, plus **Save Snapshot** (writes on the Axiom PC). |
+| Web ESP page | Drag a debug panel with the mouse (per browser, see below). |
+| `config.json` | `display.debug.enabled`, `.guides`, `.readout`, `.raw_vs_final`, `.labels`, `.timing`, `.legend`, `.opacity` (20–100, default 70), `.panel_positions` (`{panel: [fx, fy]}`, default empty = the four corners). The master switch is not carried by shared config snapshots. |
 | Hotkey | None. The snapshot is a button (Qt and Web Control) so a stray key can never write files. |
 
 ### What each option shows
@@ -28,6 +29,24 @@ raises on any write).
 | **Element Labels** | Per box (first 16): `#id  confidence  data age  V E C S` — **V**isible, **E**nabled (inside the FOV and selectable), **C**lipped, **S**tale (data older than 0.5 s) — and why it is skipped (`outside FOV`, `off-screen`, `invalid/NaN`, `single-target mode`, `tracking only (below min conf)`). A bottom-right line counts detections per filter stage (`det > class > semantic > conf > FOV`) and the reasons. |
 | **Timing HUD** | Render FPS, frame time avg / p95 / max over the last 240 frames, data rate vs render rate, data age, stale / dropped / torn-held / expired counters, overlay queue depth, pipeline `frame_age` / loop period. |
 | **Legend** | The colour key plus the live thresholds behind it — min confidence, aim part and head ratio, ROI size, stale flag / drop limits, opacity — read from the config and the code constants, not copied text. |
+
+### Moving the panels
+
+The four text panels can be put anywhere: **Readout** (top-left by default), **Timing** (top-right), **Filters**
+(bottom-right: the filter funnel and rejected-box reasons — the *Element Labels* option) and **Legend**
+(bottom-left). The labels next to each box and the guides are tied to the geometry they annotate, so they stay put.
+
+| Surface | How to move a panel |
+|---|---|
+| Qt app | Visuals → Visual Debug → **Move Panels…** opens a miniature of the screen; drag a panel, the overlay / preview / Web ESP page follow live. Double-click a panel (or **Reset** / **Reset Positions**) to send it back to its corner. A dimmed dashed panel belongs to an option that is switched off. The in-game overlay itself is click-through, which is why the editor is a separate window. |
+| Web Control | The same miniature on the Visuals tab (mouse, touch, or arrow keys on a focused panel; Delete/Backspace = corner; **Reset** for all). Saved to the Axiom PC through `POST /api/debug_layout`. |
+| Web ESP page | Drag the panel itself. This is kept **for this browser only** (`localStorage` `axiom_dbg_layout`), because the Web ESP server is read-only and unauthenticated; it wins over the app's position. Double-click a panel to give it back to the app's position. A click without movement changes nothing. |
+
+A position is two fractions of the **free space** (`core/debug_layout.py`): `0` puts the panel's edge 8 px from the
+surface's left/top edge, `1` puts the opposite edge 8 px from the right/bottom. It therefore means the same thing on
+a 1920×1080 overlay, a 640×640 preview crop and a phone-sized browser window, and a panel that grows a line can never
+end up off-screen. No saved position = the old fixed corner layout, bit for bit. Garbage in a hand-edited
+`config.json` (unknown panel, NaN, strings, wrong length) is dropped by `sanitize()`; out-of-range numbers are clamped.
 
 ### Surfaces
 

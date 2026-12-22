@@ -109,6 +109,69 @@
     savePos();
   });
 
+  // ── Visual Debug panels: drag to move ──────────────────────────
+  // The four debug text panels can be dragged (mirrors core/debug_layout.py). A position is a pair of fractions of
+  // the free space: 0 = against the left/top margin, 1 = against the right/bottom margin, so it survives a resized
+  // window and a panel that grows a line. The app's own saved positions arrive in `state.debug.layout`; what you
+  // drag here is kept for this browser only (the Web ESP server is read-only) and wins over them. Double-click a
+  // panel to give it back to the app's position.
+  const LS_DBG = "axiom_dbg_layout";
+  const DBG_PANEL_OF = { tl: "readout", tr: "timing", br: "filters", bl: "legend" };
+  const DBG_MARGIN = 8;
+  function sanitizeLayout(o) {
+    const out = {};
+    if (!o || typeof o !== "object") return out;
+    for (const n of Object.values(DBG_PANEL_OF)) {
+      const v = o[n];
+      if (Array.isArray(v) && v.length === 2 && isFinite(v[0]) && isFinite(v[1]) && typeof v[0] !== "string" && typeof v[1] !== "string")
+        out[n] = [Math.min(1, Math.max(0, +v[0])), Math.min(1, Math.max(0, +v[1]))];
+    }
+    return out;
+  }
+  let dbgLocal = {};
+  try { dbgLocal = sanitizeLayout(JSON.parse(localStorage.getItem(LS_DBG) || "{}")); } catch {}
+  function saveDbgLocal() { try { localStorage.setItem(LS_DBG, JSON.stringify(dbgLocal)); } catch {} }
+  let dbgRects = {};            // panel -> {x, y, w, h}: where it was drawn last frame (the drag hit-test)
+  let dbgDrag = null;           // {name, offX, offY} while a panel is being dragged
+  const dbgFree = (total, size) => Math.max(0, total - size - 2 * DBG_MARGIN);
+  function dbgPanelAt(e) {
+    if (!state || !state.debug) return null;      // nothing is drawn (debug off / socket closed): nothing to grab
+    let hit = null;
+    for (const n in dbgRects) {
+      const r = dbgRects[n];
+      if (e.clientX >= r.x && e.clientX <= r.x + r.w && e.clientY >= r.y && e.clientY <= r.y + r.h) hit = n;
+    }
+    return hit;
+  }
+  canvas.addEventListener("mousedown", (e) => {
+    if (dragging) return;                         // the HUD box was grabbed first
+    const n = dbgPanelAt(e);
+    if (!n) return;
+    dbgDrag = { name: n, offX: e.clientX - dbgRects[n].x, offY: e.clientY - dbgRects[n].y, moved: false };
+    canvas.classList.add("dragging");
+    e.preventDefault();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dbgDrag) return;
+    const r = dbgRects[dbgDrag.name];
+    if (!r) return;
+    const fw = dbgFree(view.w, r.w), fh = dbgFree(view.h, r.h);
+    const fx = fw > 0 ? (e.clientX - dbgDrag.offX - DBG_MARGIN) / fw : 0;
+    const fy = fh > 0 ? (e.clientY - dbgDrag.offY - DBG_MARGIN) / fh : 0;
+    dbgLocal[dbgDrag.name] = [Math.min(1, Math.max(0, fx)), Math.min(1, Math.max(0, fy))];
+    dbgDrag.moved = true;
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dbgDrag) return;
+    if (dbgDrag.moved) saveDbgLocal();
+    dbgDrag = null;
+    canvas.classList.remove("dragging");
+  });
+  canvas.addEventListener("dblclick", (e) => {
+    const n = dbgPanelAt(e);
+    if (n && dbgLocal[n]) { delete dbgLocal[n]; saveDbgLocal(); }
+  });
+
   // ── Canvas sizing ──────────────────────────────────────────────
   // `view` is the drawable size in CSS px; the backing store is dpr times larger (capped at 2) so
   // lines stay sharp on HiDPI screens without an expensive 3x canvas. Everything draws in CSS px.
@@ -627,7 +690,7 @@
         }
       }
 
-      if (state.debug) drawDebug(state, { sx, sy, offX, offY }, X, Y);
+      if (state.debug) drawDebug(state, { sx, sy, offX, offY }, X, Y); else dbgRects = {};
       drawHud(state, boxes.length);
     } else {
       drawHud(null, 0);          // placeholder rows ("—") until the first packet, like Web Control
@@ -692,6 +755,7 @@
       add("tl", `RAW   scale ${sc.sx.toFixed(4)}  letterbox offset ${sc.offX.toFixed(1)},${sc.offY.toFixed(1)}`, "raw_ref");
       add("tl", `XFORM server screen ${st.screen.w}x${st.screen.h}  centre ${st.center.x},${st.center.y}`, "xform");
       if (Math.abs(sc.offX) > 1 || Math.abs(sc.offY) > 1) add("tl", "letterboxed: browser aspect differs from the screen's", "warn");
+      add("tl", "drag a panel to move it  |  double-click = back to the app's position", "dim");
       add("tl", `LINK  ${connected ? "connected" : "closed"}  packet age ${Math.round(performance.now() - lastRecvT)} ms  data ${dataHz} Hz  draw ${drawFps} fps`,
           performance.now() - lastRecvT > dbg.stale_ms ? "warn" : "text");
     }
@@ -701,15 +765,26 @@
       add("tr", `page render avg ${avg.toFixed(2)}  p95 ${a[Math.min(n - 1, Math.floor(n * 0.95))].toFixed(2)}  max ${a[n - 1].toFixed(2)} ms`, "text");
       add("tr", `net latency ${latencyMs != null ? latencyMs + " ms" : "-"}  data ${dataHz} Hz vs draw ${drawFps} Hz`, "text");
     }
+    const layout = Object.assign({}, sanitizeLayout(dbg.layout), dbgLocal);    // this browser's drags win
+    dbgRects = {};
     for (const anchor in panels) {
       const lines = panels[anchor];
       if (!lines.length) continue;
+      const name = DBG_PANEL_OF[anchor] || "readout";
       const lh = 13, pw = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 12, ph = lh * lines.length + 8;
-      const px = (anchor === "tl" || anchor === "bl") ? 8 : view.w - pw - 8;
+      let px = (anchor === "tl" || anchor === "bl") ? 8 : view.w - pw - 8;
       let py = (anchor === "tl" || anchor === "tr") ? 8 : view.h - ph - 8;
-      // Keep clear of the page's own furniture: the status badge (top-right) and the HUD box wherever it was dragged.
-      if (anchor === "tr") py = 44;
-      if (anchor === "tl" && hudRect && hudRect.x < px + pw && hudRect.x + hudRect.w > px) py = Math.max(py, hudRect.y + hudRect.h + 8);
+      if (layout[name]) {
+        // a saved / dragged position: exactly where it says (fractions of the free space)
+        px = DBG_MARGIN + layout[name][0] * dbgFree(view.w, pw);
+        py = DBG_MARGIN + layout[name][1] * dbgFree(view.h, ph);
+      } else {
+        // default corner: keep clear of the page's own furniture: the status badge (top-right) and the HUD box
+        // wherever it was dragged.
+        if (anchor === "tr") py = 44;
+        if (anchor === "tl" && hudRect && hudRect.x < px + pw && hudRect.x + hudRect.w > px) py = Math.max(py, hudRect.y + hudRect.h + 8);
+      }
+      dbgRects[name] = { x: px, y: py, w: pw, h: ph };
       ctx.fillStyle = `rgba(0,0,0,${0.66 * op})`;
       roundRect(px, py, pw, ph, 4); ctx.fill();
       let ty = py + 4 + 10;

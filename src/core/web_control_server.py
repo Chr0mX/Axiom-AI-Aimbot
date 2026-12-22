@@ -374,6 +374,9 @@ def start(
     class ConfigImportBody(BaseModel):
         content: str
 
+    class DebugLayoutBody(BaseModel):
+        layout: dict
+
     class ConvertBody(BaseModel):
         model_path: str
         fp16: bool = True
@@ -632,6 +635,11 @@ def start(
     def post_debug_snapshot_route():
         from .app_controller import save_debug_snapshot
         return save_debug_snapshot(config)
+
+    @app.post("/api/debug_layout", dependencies=[Depends(_check_token)])
+    def post_debug_layout_route(body: DebugLayoutBody):
+        from .web_control_settings import set_debug_layout
+        return set_debug_layout(config, body.layout)
 
     @app.post("/api/control/web_esp_open", dependencies=[Depends(_check_token)])
     def post_web_esp_open_route():

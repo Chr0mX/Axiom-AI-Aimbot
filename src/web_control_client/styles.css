@@ -21,7 +21,7 @@
 :root {
   /* Sentinel: app.js only builds the custom dropdowns when this exact
      stylesheet version loaded (see enhanceSelects()). */
-  --axiom-css: 57;
+  --axiom-css: 58;
   color-scheme: dark;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -1197,3 +1197,41 @@ body { background-color: var(--bg); }              /* the colour the Safari stri
 .library-downloaded { font-size: 13px; font-weight: 700; color: var(--accent); }
 .library-note, .library-progress-text { font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .library-progress { width: 140px; height: 8px; accent-color: var(--accent); }
+
+
+/* ── Visual Debug: panel positions editor (Visuals tab) ─────────────────────────────────────────────────────────
+   A miniature of the screen; the four debug panels are dragged on it. Positions are fractions of the free space
+   (core/debug_layout.py), so the miniature and the real overlay agree whatever the screen size. */
+.dbg-layout {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  aspect-ratio: 16 / 9;
+  margin-top: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background:
+    linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat,
+    var(--surface-2);
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.dbg-panel {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--ink);
+  background: rgba(var(--accent-rgb), 0.38);
+  border: 1px solid rgba(var(--accent-rgb), 0.9);
+  border-radius: 5px;
+  cursor: grab;
+  outline-offset: 2px;
+}
+.dbg-panel.custom { border-width: 2px; }
+.dbg-panel.off { opacity: 0.45; border-style: dashed; }
+.dbg-panel.dragging { cursor: grabbing; z-index: 2; }

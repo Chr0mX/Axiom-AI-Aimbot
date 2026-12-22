@@ -893,5 +893,18 @@
   "display_boxes_group": "Boxes",
   "display_fov_group": "FOV & Detection Range",
   "display_lines_group": "Tracer & Markers",
-  "display_debug_group": "Debug Overlays"
+  "display_debug_group": "Debug Overlays",
+  "debug_layout_btn": "Move Panels…",
+  "debug_layout_reset_btn": "Reset",
+  "debug_layout_card": "Panel Positions",
+  "debug_layout_card_hint": "Drag the Readout, Timing, Filters and Legend panels anywhere on screen. The overlay, the preview and the Web ESP page all follow.",
+  "debug_layout_title": "Move Debug Panels",
+  "debug_layout_hint": "Drag a panel to move it; the overlay, the preview and the Web ESP page follow. Double-click a panel to return it to its corner.",
+  "debug_layout_reset": "Reset Positions",
+  "debug_layout_close": "Close",
+  "debug_panel_readout": "Readout",
+  "debug_panel_timing": "Timing",
+  "debug_panel_filters": "Filters",
+  "debug_panel_legend": "Legend",
+  "debug_panel_off": "off"
 }

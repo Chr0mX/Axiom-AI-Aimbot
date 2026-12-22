@@ -1812,6 +1812,7 @@
     urlEl.textContent = data.web_esp_running && data.web_esp_url ? data.web_esp_url : "—  (not running)";
     var gpuStatus = document.getElementById("vis-gpu-monitor-status");
     if (gpuStatus) gpuStatus.textContent = data.gpu_monitor_status || "";
+    if (debugLayoutEditor) debugLayoutEditor.sync(data);
   }
 
   function scheduleWebEspRestart() {
@@ -1835,6 +1836,111 @@
       })
       .then(function () { e.target.disabled = false; });
   });
+
+  // Visual Debug panel positions: a miniature of the screen with the four panels on it (mirrors
+  // core/debug_layout.py: a position is a pair of fractions of the free space, so it is the same for any screen
+  // size). Dragging posts the whole layout to /api/debug_layout; the overlay, the preview and the Web ESP page follow.
+  var debugLayoutEditor = (function () {
+    var box = document.getElementById("vis-debug-layout");
+    var resetBtn = document.getElementById("vis-debug-layout-reset-btn");
+    if (!box) return null;
+    var NAMES = ["readout", "timing", "filters", "legend"];
+    var CORNER = { readout: [0, 0], timing: [1, 0], filters: [1, 1], legend: [0, 1] };
+    var NOMINAL = { readout: [0.26, 0.15], timing: [0.23, 0.10], filters: [0.26, 0.06], legend: [0.30, 0.13] };
+    var OPTION = { readout: "vis-debug_readout", timing: "vis-debug_timing", filters: "vis-debug_labels", legend: "vis-debug_legend" };
+    var MARGIN_PX = 8;
+    var layout = {}, screenW = 1920, screenH = 1080, drag = null, saveTimer = null;
+    var els = {};
+    NAMES.forEach(function (n) { els[n] = box.querySelector('[data-panel="' + n + '"]'); });
+
+    function clean(raw) {
+      var out = {};
+      NAMES.forEach(function (n) {
+        var v = raw && raw[n];
+        if (Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number" && isFinite(v[0]) && isFinite(v[1]))
+          out[n] = [Math.min(1, Math.max(0, v[0])), Math.min(1, Math.max(0, v[1]))];
+      });
+      return out;
+    }
+    function frac(n) { return layout[n] || CORNER[n]; }
+    function render() {
+      var mx = MARGIN_PX / screenW, my = MARGIN_PX / screenH;
+      NAMES.forEach(function (n) {
+        var el = els[n], f = frac(n), w = NOMINAL[n][0], h = NOMINAL[n][1];
+        el.style.width = (w * 100) + "%";
+        el.style.height = (h * 100) + "%";
+        el.style.left = ((mx + f[0] * Math.max(0, 1 - w - 2 * mx)) * 100) + "%";
+        el.style.top = ((my + f[1] * Math.max(0, 1 - h - 2 * my)) * 100) + "%";
+        el.classList.toggle("custom", !!layout[n]);
+        var opt = document.getElementById(OPTION[n]);
+        el.classList.toggle("off", !!(opt && !opt.checked));
+      });
+    }
+    function save() {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(function () {
+        saveTimer = null;
+        actionCall("Could not save the panel positions", "POST", "/api/debug_layout", { layout: layout });
+      }, 120);
+    }
+    function pointerFrac(e, n) {
+      var r = box.getBoundingClientRect(), mx = MARGIN_PX / screenW, my = MARGIN_PX / screenH;
+      var w = NOMINAL[n][0], h = NOMINAL[n][1];
+      var left = (e.clientX - r.left - drag.offX) / r.width, top = (e.clientY - r.top - drag.offY) / r.height;
+      var fw = Math.max(0, 1 - w - 2 * mx), fh = Math.max(0, 1 - h - 2 * my);
+      return [fw > 0 ? Math.min(1, Math.max(0, (left - mx) / fw)) : 0, fh > 0 ? Math.min(1, Math.max(0, (top - my) / fh)) : 0];
+    }
+    NAMES.forEach(function (n) {
+      var el = els[n];
+      el.addEventListener("pointerdown", function (e) {
+        var r = el.getBoundingClientRect();
+        drag = { name: n, offX: e.clientX - r.left, offY: e.clientY - r.top };
+        el.classList.add("dragging");
+        if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      el.addEventListener("pointermove", function (e) {
+        if (!drag || drag.name !== n) return;
+        layout[n] = pointerFrac(e, n);
+        render();
+      });
+      function end() {
+        if (!drag || drag.name !== n) return;
+        drag = null;
+        el.classList.remove("dragging");
+        save();
+      }
+      el.addEventListener("pointerup", end);
+      el.addEventListener("pointercancel", end);
+      el.addEventListener("dblclick", function () { if (layout[n]) { delete layout[n]; render(); save(); } });
+      el.addEventListener("keydown", function (e) {     // keyboard: arrows nudge 2 %, Delete/Backspace = corner
+        var f = frac(n).slice(), d = 0.02, hit = true;
+        if (e.key === "ArrowLeft") f[0] -= d; else if (e.key === "ArrowRight") f[0] += d;
+        else if (e.key === "ArrowUp") f[1] -= d; else if (e.key === "ArrowDown") f[1] += d;
+        else if (e.key === "Delete" || e.key === "Backspace") { delete layout[n]; hit = "reset"; }
+        else hit = false;
+        if (!hit) return;
+        if (hit !== "reset") layout[n] = [Math.min(1, Math.max(0, f[0])), Math.min(1, Math.max(0, f[1]))];
+        render(); save(); e.preventDefault();
+      });
+    });
+    if (resetBtn) resetBtn.addEventListener("click", function () { layout = {}; render(); save(); });
+    ["vis-debug_readout", "vis-debug_timing", "vis-debug_labels", "vis-debug_legend"].forEach(function (id) {
+      var o = document.getElementById(id);
+      if (o) o.addEventListener("change", render);
+    });
+    render();
+    return {
+      // From the Visuals tab response: the app's saved positions (not while the user is dragging or a save is pending).
+      sync: function (data) {
+        if (drag || saveTimer) return;
+        screenW = +data.debug_screen_w > 0 ? +data.debug_screen_w : screenW;
+        screenH = +data.debug_screen_h > 0 ? +data.debug_screen_h : screenH;
+        layout = clean(data.debug_panel_positions);
+        render();
+      },
+    };
+  })();
 
   // Visual Debug: the option cards only exist while the master switch is on (hidden, never greyed), and the
   // snapshot is written on the Axiom PC (user/debug_snapshots/).
@@ -3211,7 +3317,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "57") return;
+    if (cssVer !== "58") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

@@ -16,6 +16,7 @@ import cv2
 import mss
 import numpy as np
 
+from . import debug_layout as _debug_layout
 from . import visual_debug as _vd
 from .aim_point import calculate_aim_target
 from .anchor_fov import anchor_fov_active, fov_center
@@ -515,14 +516,15 @@ def _draw_debug_cv(frame: np.ndarray, cfg: Any, opts, has_alpha: bool, t_start: 
 
     # Text panels go on after the blend: a translucent plate, then full-strength text (readability over a game).
     font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.4
+    layout = _debug_layout.sanitize(getattr(cfg, 'debug_panel_positions', None))
     for anchor, lines in fr.panels.items():
         if not lines:
             continue
         sizes = [cv2.getTextSize(t, font, scale, 1)[0] for t, _s in lines]
         lh = max(s_[1] for s_ in sizes) + 6
         pw, ph = max(s_[0] for s_ in sizes) + 12, lh * len(lines) + 6
-        px = 8 if anchor in ("tl", "bl") else max(0, w - pw - 8)
-        py = 8 if anchor in ("tl", "tr") else max(0, h - ph - 8)
+        fx_, fy_ = _debug_layout.place(layout, _debug_layout.PANEL_OF_ANCHOR.get(anchor, "readout"), w, h, pw, ph)
+        px, py = max(0, int(round(fx_))), max(0, int(round(fy_)))
         x2, y2 = min(w - 1, px + pw), min(h - 1, py + ph)
         plate = frame[py:y2, px:x2]
         if plate.size:

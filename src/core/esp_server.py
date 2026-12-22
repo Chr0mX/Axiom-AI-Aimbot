@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 import math
 
+from . import debug_layout as _debug_layout
 from . import visual_debug as _vd
 from .aim_point import calculate_aim_target
 from .ai_loop_utils import calculate_detection_region, get_capture_dimensions, get_effective_detect_range_size
@@ -143,6 +144,7 @@ def _debug_payload(c, box_list, screen_w, screen_h, offset_x, offset_y):
         "opacity": opts.opacity,
         "ops": fr.ops,
         "panels": fr.panels,
+        "layout": _debug_layout.encode(getattr(c, "debug_panel_positions", None)),   # the app's saved positions
         "styles": {k: [list(v[0]), v[1], v[2]] for k, v in _vd.STYLES.items()},
         "stale_ms": int(_vd.STALE_FLAG_S * 1000),
     }
