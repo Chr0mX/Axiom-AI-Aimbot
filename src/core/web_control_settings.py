@@ -75,6 +75,12 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         # screenshot_interval shown as FPS (1/seconds), like the Qt page.
         "capture_fps_limit": {"type": "int", "attr": "screenshot_interval", "reciprocal": True,
                               "min": 10, "max": 1000},
+        # The desktop Preview group: the side-panel stream, cropping it to the detection region, keeping the pop-out on
+        # top, and its frame-rate cap (0 = uncapped).
+        "uvc_show_window": {"type": "bool"},
+        "preview_crop_to_detection": {"type": "bool"},
+        "uvc_always_on_top": {"type": "bool"},
+        "preview_fps_cap": {"type": "choice", "choices": [0, 30, 60]},
         "uvc_capture_method": {"type": "choice", "choices": ["msmf", "dshow", "any"]},
         # One choice replaces the two switches below in the UI (core/uvc_engine.py); the two
         # persisted fields stay writable here as API aliases for existing scripts.
@@ -151,6 +157,9 @@ _SCHEMA: dict[str, dict[str, dict]] = {
         "detect_interval": {"type": "float", "scale": 1000.0, "min": 1, "max": 100},
         "min_confidence": {"type": "float", "scale": 100.0, "min": 1, "max": 100},
         "detect_semantic_filter_enabled": {"type": "bool"},
+        # Which detected classes count as a target at all ([] = every class). The page lists the loaded model's
+        # classes from the "target_class_names" extra, like the Qt Target Classes selector.
+        "aim_target_class_ids": {"type": "int_list", "min": 0, "max": 9999, "max_len": 64},
         # One choice replaces both switches in the UI (core/detect_mode.py); the two persisted fields
         # stay writable here as API aliases for existing scripts.
         "detect_mode": {"type": "choice", "choices": ["full", "reduced", "stop"], "derived": "detect_mode"},
@@ -528,6 +537,49 @@ _DERIVED = {
 }
 
 
+def ndi_runtime_available() -> bool:
+    """Whether the NDI runtime (cyndilib) can be imported on this machine."""
+    try:
+        import importlib.util
+        return importlib.util.find_spec("cyndilib") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def parse_int_list(value, lo: int, hi: int, max_len: int):
+    """A JSON array of whole numbers in [lo, hi] -> list (duplicates dropped, order kept); None when it is not one.
+
+    Booleans, text, nested lists, NaN/infinity and out-of-range numbers are all "not one" (the request is refused,
+    nothing is written)."""
+    if not isinstance(value, (list, tuple)) or len(value) > max_len:
+        return None
+    out: list = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            return None
+        if isinstance(item, float) and (not math.isfinite(item) or item != int(item)):
+            return None
+        number = int(item)
+        if number < lo or number > hi:
+            return None
+        if number not in out:
+            out.append(number)
+    return out
+
+
+def class_name_list(names) -> list:
+    """``[{"id": 0, "name": "enemy"}, ...]`` for a model with at least two named classes, else []."""
+    if not isinstance(names, dict) or len(names) < 2:
+        return []
+    out = []
+    for key in sorted(names, key=lambda k: int(k)):
+        try:
+            out.append({"id": int(key), "name": str(names[key])})
+        except (TypeError, ValueError):
+            continue
+    return out if len(out) >= 2 else []
+
+
 def get_tab_settings(config, tab: str) -> dict:
     """Read every field in _SCHEMA[tab] off config, in display units.
 
@@ -561,6 +613,8 @@ def get_tab_settings(config, tab: str) -> dict:
             result[field] = None
         elif ftype == "bool":
             result[field] = bool(raw)
+        elif ftype == "int_list":
+            result[field] = [int(v) for v in raw] if isinstance(raw, (list, tuple)) else []
         elif ftype in ("int", "float"):
             scale = spec.get("scale", 1.0)
             value = float(raw) * scale
@@ -584,6 +638,9 @@ def get_tab_settings(config, tab: str) -> dict:
         result["ndi_width"] = int(getattr(config, "ndi_width", 0) or 0)
         result["ndi_height"] = int(getattr(config, "ndi_height", 0) or 0)
         result["ndi_source_nominal_fps"] = float(getattr(config, "source_nominal_fps", 0.0) or 0.0)
+        # The NDI runtime (cyndilib) is installed from the desktop app the first time NDI is chosen there; the page
+        # says so instead of letting a source list stay empty without a reason.
+        result["ndi_runtime_available"] = ndi_runtime_available()
 
     if tab in ("capture", "model"):
         # Read-only extra: the Weapon Detection method (owned by the "inference" tab) decides which
@@ -601,6 +658,9 @@ def get_tab_settings(config, tab: str) -> dict:
         # Read-only extra: the reduced rate cannot apply while Always Aim / Always Auto-Fire is on.
         from .detect_mode import reduced_rate_ignored
         result["reduced_rate_ignored"] = bool(reduced_rate_ignored(config))
+        # The loaded model's class names for the Target Classes list (empty for a single-class or nameless model, which
+        # hides the list exactly like the Qt page does). Filled on every model load by the AI loop.
+        result["target_class_names"] = class_name_list(getattr(config, "_detect_class_names", None))
 
     if tab == "aim":
         # Read-only extra: the Anchor Estimator group is shown while Box Prediction (Inference tab) is on
@@ -727,6 +787,11 @@ def apply_tab_settings(config, tab: str, updates: dict) -> dict:
             to_apply[field] = matched
         elif ftype == "str":
             to_apply[field] = str(value)
+        elif ftype == "int_list":
+            cleaned = parse_int_list(value, spec.get("min", 0), spec.get("max", 9999), spec.get("max_len", 64))
+            if cleaned is None:
+                return {"ok": False, "reason": "invalid_value", "field": field}
+            to_apply[field] = cleaned
         else:  # "int" / "float" — bounds are expressed in display units
             try:
                 num = float(value)
@@ -775,6 +840,33 @@ def _post_apply(config, written: dict) -> None:
         from . import perf_tuning
         config.switch_interval_ms = perf_tuning.normalize_switch_interval_ms(config.switch_interval_ms)
         perf_tuning.apply_switch_interval(config)
+    _apply_cross_field_rules(config, written)
+
+
+_PID_KP_SAFE_MAX = 0.5
+
+
+def _apply_cross_field_rules(config, written: dict) -> None:
+    """Rules the desktop page enforces between fields, applied for every client of this API (the echo of the write
+    shows the result, so a client sees what was adjusted)."""
+    # P gain: above 0.50 only with Unsafe Mode on (the desktop slider stops at 0.50 otherwise); leaving Unsafe Mode
+    # brings both gains back under the cap, as aim_page._onPidUnsafeChanged() does. The schema alone allowed 1.0.
+    if {"pid_unsafe_mode", "pid_kp_x", "pid_kp_y"} & set(written) and not bool(getattr(config, "pid_unsafe_mode", False)):
+        for name in ("pid_kp_x", "pid_kp_y"):
+            value = getattr(config, name, None)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > _PID_KP_SAFE_MAX:
+                setattr(config, name, _PID_KP_SAFE_MAX)
+    # Game profile: picking a game also sets its HUD region from game.json (model_page._onHudGameChanged()).
+    if "hud_game" in written and "hud_roi_coords" not in written:
+        config.hud_roi_coords = get_game_profiles()["games"].get(str(written["hud_game"]), "")
+    # The FOV radius curve needs a span to widen over: "full expansion" at least 5 points past "shrink start"
+    # (validate_config() applied this at the next load, silently changing what the page had shown).
+    for prefix in ("fov", "afov"):
+        start_name, end_name = f"{prefix}_shrink_start", f"{prefix}_expand_end"
+        if start_name in written or end_name in written:
+            start, end = getattr(config, start_name, None), getattr(config, end_name, None)
+            if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end < start + 0.05:
+                setattr(config, end_name, min(2.0, start + 0.05))
 
 
 def get_debug_layout(config) -> dict:

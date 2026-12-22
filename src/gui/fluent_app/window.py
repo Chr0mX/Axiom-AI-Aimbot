@@ -271,6 +271,11 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         self._remoteConvertActive = False
         self._configSyncTimer.timeout.connect(self._onRemoteConvertTick)
 
+        # Acrylic on/off and its opacity are written to Config by the Web Control client without anyone applying
+        # them to this window (only the desktop page called _applyAcrylicEffect()); the same tick notices the change.
+        self._acrylicShown = None
+        self._configSyncTimer.timeout.connect(self._onAcrylicSyncTick)
+
         # ai_loop.py's hot-swap publishes config.model_load_error when a
         # selected model fails to load (it keeps running the old one); show
         # each distinct failure once instead of leaving it in the log only.
@@ -427,6 +432,18 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         except Exception as e:
             logger.warning("[Acrylic] Failed to enable system Transparency effects: %s", e)
 
+    def _onAcrylicSyncTick(self):
+        """Re-apply the acrylic effect when its settings changed behind this window's back (the Web Control client)."""
+        cfg = self._config
+        if cfg is None or sys.platform != 'win32' or self._isApplyingAcrylic:
+            return
+        try:
+            wanted = (bool(getattr(cfg, 'enable_acrylic', True)), int(getattr(cfg, 'acrylic_window_alpha', 187)))
+        except (TypeError, ValueError):
+            return
+        if self._acrylicShown is not None and wanted != self._acrylicShown:
+            self._applyAcrylicEffect()
+
     def _applyAcrylicEffect(self):
         """應用 Windows Acrylic 半透明毛玻璃效果"""
         if sys.platform != 'win32':
@@ -446,6 +463,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 bg_light = QColor("#F5F5F5")
                 bg_dark = QColor("#1A1A1A")
                 self.setCustomBackgroundColor(bg_light, bg_dark)
+                self._acrylicShown = (False, int(getattr(self._config, 'acrylic_window_alpha', 187)) if self._config else 187)
                 return
 
             if not self._transparencyEnsured:
@@ -461,6 +479,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
             if self._config and self._config.acrylic_window_alpha != alpha:
                 self._config.acrylic_window_alpha = alpha
 
+            self._acrylicShown = (True, alpha)
             alpha_hex = hex(alpha)[2:].upper().zfill(2)
 
             # Acrylic gradientColor 格式為 RRGGBBAA (hex)

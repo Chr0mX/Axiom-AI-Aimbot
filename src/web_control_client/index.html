@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=62">
+  <link rel="stylesheet" href="styles.css?v=63">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -69,12 +69,12 @@
         <button class="tab active" data-tab="model" role="tab" id="tab-model" aria-selected="true" aria-controls="panel-model" tabindex="0"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-model"/></svg><span class="tab-label">Model</span></button>
         <button class="tab" data-tab="capture" role="tab" id="tab-capture" aria-selected="false" aria-controls="panel-capture" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-capture"/></svg><span class="tab-label">Capture</span></button>
         <button class="tab" data-tab="inference" role="tab" id="tab-inference" aria-selected="false" aria-controls="panel-inference" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-inference"/></svg><span class="tab-label">Inference</span></button>
-        <button class="tab" data-tab="aim" role="tab" id="tab-aim" aria-selected="false" aria-controls="panel-aim" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-aim"/></svg><span class="tab-label">Aim</span></button>
-        <button class="tab" data-tab="trigger" role="tab" id="tab-trigger" aria-selected="false" aria-controls="panel-trigger" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-trigger"/></svg><span class="tab-label">Trigger</span></button>
+        <button class="tab" data-tab="aim" role="tab" id="tab-aim" aria-selected="false" aria-controls="panel-aim" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-aim"/></svg><span class="tab-label">Aim Assist</span></button>
+        <button class="tab" data-tab="trigger" role="tab" id="tab-trigger" aria-selected="false" aria-controls="panel-trigger" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-trigger"/></svg><span class="tab-label">Auto-Fire</span></button>
         <button class="tab" data-tab="keys" role="tab" id="tab-keys" aria-selected="false" aria-controls="panel-keys" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-keys"/></svg><span class="tab-label">Keys &amp; HW</span></button>
         <button class="tab" data-tab="visuals" role="tab" id="tab-visuals" aria-selected="false" aria-controls="panel-visuals" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-visuals"/></svg><span class="tab-label">Visuals</span></button>
         <button class="tab" data-tab="configs" role="tab" id="tab-configs" aria-selected="false" aria-controls="panel-configs" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-configs"/></svg><span class="tab-label">Configs</span></button>
-        <button class="tab" data-tab="convert" role="tab" id="tab-convert" aria-selected="false" aria-controls="panel-convert" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-convert"/></svg><span class="tab-label">Convert</span></button>
+        <button class="tab" data-tab="convert" role="tab" id="tab-convert" aria-selected="false" aria-controls="panel-convert" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-convert"/></svg><span class="tab-label">TensorRT</span></button>
         <button class="tab" data-tab="other" role="tab" id="tab-other" aria-selected="false" aria-controls="panel-other" tabindex="-1"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-other"/></svg><span class="tab-label">Other</span></button>
       </div>
       <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch between dark and light theme" title="Dark / light"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-moon"/></svg></button>
@@ -285,7 +285,7 @@
           <div class="field-group">
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Screenshot Method</div>
+                <div class="field-title">Capture Method</div>
               </div>
               <div class="field-control">
                 <select id="cap-screenshot_method" data-key="screenshot_method" data-type="choice">
@@ -317,6 +317,10 @@
                one on-screen — see app.js's updatePreviewStream(). -->
           <div class="modules">
           <section class="module">
+          <div class="hint" id="cap-qt-only-hint">Data Collection (saving frames for training) and the Arduino / Xbox 360 setups are only in the desktop app: they depend on devices and folders on the Axiom PC.</div>
+          </section>
+
+          <section class="module">
           <div class="field-group-title hidden" id="cap-preview-group-title">Live Preview</div>
           <div class="field-group hidden" id="cap-preview-group">
             <div class="field-card stacked">
@@ -329,6 +333,55 @@
               </div>
               <img id="cap-preview-img" class="preview-img" alt="">
               <div class="hint" id="cap-preview-state" role="status"></div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Capture Preview Stream</div>
+                <div class="field-desc">Shows the live capture stream (UVC / NDI / UDP) in the desktop app's side panel. Weapon detection works with this off. Does not affect the stream on this page.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="cap-uvc_show_window" data-key="uvc_show_window" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Show Detection Crop</div>
+                <div class="field-desc">Preview window shows only the AI detection region.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="cap-preview_crop_to_detection" data-key="preview_crop_to_detection" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Always On Top</div>
+                <div class="field-desc">Keeps the desktop app's pop-out preview window above other windows.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch">
+                  <input type="checkbox" id="cap-uvc_always_on_top" data-key="uvc_always_on_top" data-type="bool">
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Preview FPS Cap</div>
+                <div class="field-desc">Upper limit for the desktop preview's frame rate.</div>
+              </div>
+              <div class="field-control">
+                <select id="cap-preview_fps_cap" data-key="preview_fps_cap" data-type="choice">
+                  <option value="0">None</option>
+                  <option value="30">30 FPS</option>
+                  <option value="60">60 FPS</option>
+                </select>
+              </div>
             </div>
           </div>
           </section>
@@ -435,6 +488,7 @@
           <section class="module">
           <div class="field-group-title" id="cap-ndi-group-title">NDI</div>
           <div class="field-group" id="cap-ndi-group">
+            <div class="hint hidden" id="cap-ndi-runtime-hint" role="status">The NDI runtime is not installed on the Axiom PC yet. Choose NDI once in the desktop app (Capture) and it installs it; then press Refresh here.</div>
             <div class="field-card">
               <div class="field-info">
                 <div class="field-title">NDI Stream</div>
@@ -553,7 +607,7 @@
           <div class="field-group">
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Weapon Scan FPS</div>
+                <div class="field-title">OCR Capture FPS</div>
                 <div class="field-desc">How often the OCR / HUD scan runs (1–10). Lower values reduce CPU load.</div>
               </div>
               <div class="field-control">
@@ -573,6 +627,7 @@
             <button id="ai-start-btn">Start AI</button>
             <button id="ai-stop-btn">Stop AI</button>
             <div class="control-label" id="ai-control-reason"></div>
+            <div class="control-label" id="ai-idle-reason" aria-live="polite"></div>
           </div>
           </div>
 
@@ -598,7 +653,7 @@
             </div>
             <div class="micro-grid" data-cols="2" data-kind="toggles">
             <div class="field-card" id="inf-follow-mouse-card">
-              <div class="field-info"><div class="field-title">Follow Mouse</div></div>
+              <div class="field-info"><div class="field-title">Follow Mouse Cursor</div></div>
               <div class="field-control">
                 <label class="switch">
                   <input type="checkbox" id="inf-fov_follow_mouse" data-key="fov_follow_mouse" data-type="bool">
@@ -1005,6 +1060,15 @@
                 </select>
               </div>
             </div>
+            <div class="field-card hidden" id="inf-target-classes-card">
+              <div class="field-info">
+                <div class="field-title">Target Classes</div>
+                <div class="field-desc">Which of the model's classes count as a target at all. Everything ticked means no restriction; at least one stays ticked.</div>
+              </div>
+              <div class="field-control">
+                <div class="class-list" id="inf-target-classes-list" role="group" aria-label="Target classes"></div>
+              </div>
+            </div>
             <div class="micro-grid" data-cols="2" data-kind="toggles">
             <div class="field-card">
               <div class="field-info">
@@ -1057,7 +1121,7 @@
         </div>
 
         <div class="panel" id="panel-aim">
-          <div class="panel-title">Aim</div>
+          <div class="panel-title">Aim Assist</div>
 
           <div class="modules">
           <section class="module">
@@ -1974,7 +2038,7 @@
         </div>
 
         <div class="panel" id="panel-trigger">
-          <div class="panel-title">Trigger</div>
+          <div class="panel-title">Auto-Fire</div>
 
           <div class="modules">
           <section class="module">
@@ -1992,7 +2056,7 @@
             </div>
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Always Auto-Fire</div>
+                <div class="field-title">Always Auto-Fire (No Trigger Key Required)</div>
                 <div class="field-desc">Fire continuously without needing to hold an auto-fire key. While it is on, detection always runs at full speed.</div>
               </div>
               <div class="field-control">
@@ -2378,11 +2442,12 @@
             </div>
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Stick Release Time (ms)</div>
+                <div class="field-title">Stick Release Time</div>
                 <div class="field-desc">Recenter the stick this long after the last aim move</div>
               </div>
               <div class="field-control">
                 <input type="number" id="keys-vigem_net_release_ms" data-key="vigem_net_release_ms" data-type="number" min="10" max="500" step="10">
+                <span class="field-slider-value">ms</span>
               </div>
             </div>
           </div>
@@ -2393,7 +2458,7 @@
           <div class="field-group" id="keys-remote-btn-group">
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Enabled</div>
+                <div class="field-title">Receive Remote Mouse Buttons</div>
                 <div class="field-desc">Receive the GamepadEnhancer PC's mouse buttons over the ViGEm Network connection (same address and token); holding the chosen button engages aim</div>
               </div>
               <div class="field-control">
@@ -2402,7 +2467,7 @@
             </div>
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Aim Button</div>
+                <div class="field-title">Remote Aim Button</div>
                 <div class="field-desc">Remote mouse button that activates aiming</div>
               </div>
               <div class="field-control">
@@ -2429,7 +2494,7 @@
           <div class="field-group-title">Boxes</div>
           <div class="field-group">
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Show Boxes</div></div>
+              <div class="field-info"><div class="field-title">Show Player Boxes</div></div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="vis-show_boxes" data-key="show_boxes" data-type="bool"><span class="slider"></span></label>
               </div>
@@ -2464,7 +2529,7 @@
               </div>
             </div>
             <div class="field-card">
-              <div class="field-info"><div class="field-title">Show Confidence</div></div>
+              <div class="field-info"><div class="field-title">Show Detection Confidence</div></div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="vis-show_confidence" data-key="show_confidence" data-type="bool"><span class="slider"></span></label>
               </div>
@@ -2904,7 +2969,7 @@
           <div class="field-group">
             <div class="field-card">
               <div class="field-info">
-                <div class="field-title">Enable Acrylic</div>
+                <div class="field-title">Enable Acrylic Blur</div>
                 <div class="field-desc">Only affects the Qt app's own window on the host — takes effect there, not on this browser page.</div>
               </div>
               <div class="field-control">
@@ -2912,7 +2977,7 @@
               </div>
             </div>
             <div class="field-card" id="vis-acrylic-alpha-card">
-              <div class="field-info"><div class="field-title">Acrylic Window Alpha</div></div>
+              <div class="field-info"><div class="field-title">Acrylic Opacity</div></div>
               <div class="field-control">
                 <input type="number" id="vis-acrylic_window_alpha" data-key="acrylic_window_alpha" data-advanced="1" data-type="number" min="60" max="255" step="1">
               </div>
@@ -3030,7 +3095,7 @@
         </div>
 
         <div class="panel" id="panel-convert">
-          <div class="panel-title">Convert</div>
+          <div class="panel-title">TensorRT</div>
 
           <div class="modules">
           <section class="module">
@@ -3124,8 +3189,8 @@
             </div>
             <div class="field-card" id="other-motion-card">
               <div class="field-info">
-                <div class="field-title">UI Animations</div>
-                <div class="field-desc">Smooth tab, switch and theme transitions (off = instant). Follows your system's reduced-motion setting until you change it.</div>
+                <div class="field-title">Page Animations (this browser)</div>
+                <div class="field-desc">Smooth tab, switch and theme transitions on this page only (off = instant); the desktop app has its own switch. Follows your system's reduced-motion setting until you change it.</div>
               </div>
               <div class="field-control">
                 <label class="switch"><input type="checkbox" id="motion-toggle" aria-label="UI animations"><span class="slider"></span></label>
@@ -3207,6 +3272,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=62"></script>
+  <script src="app.js?v=63"></script>
 </body>
 </html>

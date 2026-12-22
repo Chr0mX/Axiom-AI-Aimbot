@@ -15,6 +15,7 @@ called the (fully mocked) handler functions directly would never see it.
 """
 
 import asyncio
+import pathlib
 import inspect
 import sys
 import time
@@ -851,3 +852,37 @@ def test_a_generated_token_is_never_written_to_the_log(monkeypatch, caplog):
         assert all(config.web_control_token not in record.getMessage() for record in caplog.records)
     finally:
         wcserver.stop()
+
+
+class TestConfigRevInStatus:
+    """/api/status tells the page when a saved setting changed, so it re-reads the visible tab at once."""
+
+    def _cfg(self):
+        return types.SimpleNamespace(fov_size=300, to_dict=lambda: {"aim": {"fov_size": 300}})
+
+    def test_status_carries_a_revision_that_moves_with_the_settings(self, monkeypatch):
+        import core.web_control_server as wcserver
+        from core.config_rev import RevisionTracker
+        clock = [0.0]
+        cfg = types.SimpleNamespace(box=1)
+        cfg.to_dict = lambda: {"box": cfg.box}
+        monkeypatch.setattr(wcserver, "_CONFIG_REV", RevisionTracker(clock=lambda: clock[0]))
+        first = wcserver._build_status(cfg)["config_rev"]
+        clock[0] += 1
+        assert wcserver._build_status(cfg)["config_rev"] == first
+        cfg.box = 2
+        clock[0] += 1
+        assert wcserver._build_status(cfg)["config_rev"] == first + 1
+
+    def test_a_config_that_cannot_be_fingerprinted_never_breaks_the_status(self):
+        import core.web_control_server as wcserver
+        cfg = types.SimpleNamespace()                       # no to_dict()
+        status = wcserver._build_status(cfg)
+        assert isinstance(status["config_rev"], int)
+
+    def test_the_idle_reason_is_in_the_status_and_the_page_shows_it(self):
+        import core.web_control_server as wcserver
+        status = wcserver._build_status(types.SimpleNamespace(Running=False, ai_idle_reason="AI off: no model selected"))
+        assert status["ai_idle_reason"] == "AI off: no model selected"
+        js = (pathlib.Path(__file__).resolve().parents[1] / "src/web_control_client/app.js").read_text(encoding="utf-8")
+        assert "s.ai_idle_reason" in js and "config_rev" in js

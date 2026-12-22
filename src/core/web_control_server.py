@@ -69,6 +69,7 @@ from . import speedtest as _speedtest
 from .port_probe import describe_port_conflict, port_in_use
 from .request_limits import BodyLimitMiddleware
 from .auth_throttle import AuthThrottle, TicketBook
+from .config_rev import RevisionTracker
 
 # Fixed short log name ("core.web_control: [WebControl] ..."), not the module name.
 logger = logging.getLogger("core.web_control")
@@ -176,6 +177,17 @@ def last_error() -> str:
 # needs to see to decide what to click," not full detection telemetry.
 # ---------------------------------------------------------------------------
 
+# One tracker for every client that polls /api/status (see core/config_rev.py).
+_CONFIG_REV = RevisionTracker()
+
+
+def _config_rev(config) -> int:
+    try:
+        return _CONFIG_REV.current(config)
+    except Exception:                                 # noqa: BLE001 - the status must never fail because of this
+        return 0
+
+
 def _build_status(config) -> dict:
     now = time.monotonic()
     cap_c = int(getattr(config, "screenshot_frame_count", 0))
@@ -220,6 +232,9 @@ def _build_status(config) -> dict:
         # was leaving the dropdown stuck on its default "Auto".
         "selected_backend": str(getattr(config, "inference_backend", "auto")),
         "show_advanced_settings": bool(getattr(config, "show_advanced_settings", True)),
+        # Moves whenever a saved setting changes (from here, the desktop app or a preset): the page re-reads the visible
+        # tab as soon as it moves instead of on a fixed timer.
+        "config_rev": _config_rev(config),
         "trt_fp16_enabled": bool(getattr(config, "trt_fp16_enabled", False)),
         # What is actually loaded (vs. the selection above): the Model Info card keys off these.
         "loaded_model": os.path.basename(str(getattr(config, "loaded_model_path", "") or "")),

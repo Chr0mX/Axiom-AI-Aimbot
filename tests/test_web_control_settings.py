@@ -1546,3 +1546,125 @@ class TestWriteOnlySecret:
         res = wcs.apply_tab_settings(c, "keys", {"vigem_net_token": ""})
         assert res["ok"] is True and c.vigem_net_token == "s3cret"
         assert res["applied"]["vigem_net_token"] == ""
+
+
+class TestTargetClasses:
+    """The Inference tab's Target Classes list: ids from the page, names from the loaded model."""
+
+    def _cfg(self, **kw):
+        base = dict(aim_target_class_ids=[], _detect_class_names={})
+        base.update(kw)
+        return _config(**base)
+
+    def test_read_returns_the_ids_and_the_names_of_a_multi_class_model(self):
+        cfg = self._cfg(aim_target_class_ids=[1], _detect_class_names={1: "duiyou", 0: "diren"})
+        got = wcs.get_tab_settings(cfg, "inference")
+        assert got["aim_target_class_ids"] == [1]
+        assert got["target_class_names"] == [{"id": 0, "name": "diren"}, {"id": 1, "name": "duiyou"}]
+
+    @pytest.mark.parametrize("names", [None, {}, {0: "only"}, "garbage"])
+    def test_a_single_class_or_nameless_model_has_no_list(self, names):
+        assert wcs.get_tab_settings(self._cfg(_detect_class_names=names), "inference")["target_class_names"] == []
+
+    def test_write_stores_a_clean_list(self):
+        cfg = self._cfg()
+        result = wcs.apply_tab_settings(cfg, "inference", {"aim_target_class_ids": [1, 1.0, 0, 1]})
+        assert result["ok"] is True and cfg.aim_target_class_ids == [1, 0]
+        assert result["applied"]["aim_target_class_ids"] == [1, 0]
+
+    def test_an_empty_list_means_every_class(self):
+        cfg = self._cfg(aim_target_class_ids=[1])
+        assert wcs.apply_tab_settings(cfg, "inference", {"aim_target_class_ids": []})["ok"] is True
+        assert cfg.aim_target_class_ids == []
+
+    @pytest.mark.parametrize("bad", ["1,2", 3, None, [True], ["0"], [1.5], [-1], [10000], [[1]], [float("nan")],
+                                      list(range(65))])
+    def test_anything_else_is_refused_and_nothing_is_written(self, bad):
+        cfg = self._cfg(aim_target_class_ids=[0])
+        result = wcs.apply_tab_settings(cfg, "inference", {"aim_target_class_ids": bad})
+        assert result == {"ok": False, "reason": "invalid_value", "field": "aim_target_class_ids"}
+        assert cfg.aim_target_class_ids == [0]
+
+
+class TestCrossFieldRules:
+    """What the desktop page enforces between fields now holds for every API client."""
+
+    def _aim(self, **kw):
+        base = dict(pid_unsafe_mode=False, pid_kp_x=0.2, pid_kp_y=0.2, hud_game="", hud_roi_coords="",
+                    fov_shrink_start=0.10, fov_expand_end=0.80, afov_shrink_start=0.10, afov_expand_end=0.80)
+        base.update(kw)
+        return _config(**base)
+
+    def test_a_p_gain_above_the_cap_is_held_at_the_cap_without_unsafe_mode(self):
+        cfg = self._aim()
+        res = wcs.apply_tab_settings(cfg, "aim", {"pid_kp_x": 0.9})
+        assert res["ok"] and cfg.pid_kp_x == 0.5 and res["applied"]["pid_kp_x"] == 0.5
+
+    def test_with_unsafe_mode_the_full_range_is_allowed(self):
+        cfg = self._aim(pid_unsafe_mode=True)
+        wcs.apply_tab_settings(cfg, "aim", {"pid_kp_x": 0.9})
+        assert cfg.pid_kp_x == 0.9
+
+    def test_unsafe_mode_and_the_gain_can_arrive_in_one_request(self):
+        cfg = self._aim()
+        wcs.apply_tab_settings(cfg, "aim", {"pid_unsafe_mode": True, "pid_kp_x": 0.9})
+        assert cfg.pid_kp_x == 0.9
+
+    def test_leaving_unsafe_mode_brings_both_gains_back_under_the_cap(self):
+        cfg = self._aim(pid_unsafe_mode=True, pid_kp_x=0.9, pid_kp_y=0.7)
+        wcs.apply_tab_settings(cfg, "aim", {"pid_unsafe_mode": False})
+        assert (cfg.pid_kp_x, cfg.pid_kp_y) == (0.5, 0.5)
+
+    def test_picking_a_game_sets_its_hud_region(self, monkeypatch):
+        monkeypatch.setattr(wcs, "get_game_profiles", lambda: {"games": {"Apex Legends": "1490,953,1870,1041", "Other": "1,2,3,4"}})
+        cfg = self._aim()
+        wcs.apply_tab_settings(cfg, "model", {"hud_game": "Other"})
+        assert cfg.hud_game == "Other" and cfg.hud_roi_coords == "1,2,3,4"
+        wcs.apply_tab_settings(cfg, "model", {"hud_game": "Unknown game"})
+        assert cfg.hud_roi_coords == ""                                   # like the desktop page: no coordinates configured
+
+    def test_an_explicit_region_in_the_same_request_wins(self, monkeypatch):
+        monkeypatch.setattr(wcs, "get_game_profiles", lambda: {"games": {"Other": "1,2,3,4"}})
+        cfg = self._aim()
+        wcs.apply_tab_settings(cfg, "model", {"hud_game": "Other", "hud_roi_coords": "9,9,9,9"})
+        assert cfg.hud_roi_coords == "9,9,9,9"
+
+    @pytest.mark.parametrize("prefix", ["fov", "afov"])
+    def test_full_expansion_stays_five_points_past_shrink_start(self, prefix):
+        cfg = self._aim()
+        res = wcs.apply_tab_settings(cfg, "inference", {f"{prefix}_expand_end": 5})
+        assert res["ok"] and getattr(cfg, f"{prefix}_expand_end") == pytest.approx(0.15)       # 0.10 + 0.05, like validate_config
+        assert res["applied"][f"{prefix}_expand_end"] == pytest.approx(15.0)
+        wcs.apply_tab_settings(cfg, "inference", {f"{prefix}_shrink_start": 70})
+        assert getattr(cfg, f"{prefix}_expand_end") == pytest.approx(0.75)
+
+    def test_the_schema_bounds_never_exceed_what_the_validator_accepts(self):
+        """A value the page can offer must survive the next load: every numeric schema bound lies inside the
+        validator's range for fields that have a static one (the dynamic couplings are the rules above)."""
+        from unittest.mock import patch
+        from core.config import Config, validate_config
+        with patch("core.config._get_screen_size", return_value=(1920, 1080)):
+            probe = Config()
+        problems = []
+        for tab, fields in wcs._SCHEMA.items():
+            for name, spec in fields.items():
+                if spec["type"] not in ("int", "float") or spec.get("derived") or "." in name or spec.get("reciprocal"):
+                    continue
+                attr = spec.get("attr", name)
+                if not hasattr(probe, attr):
+                    continue
+                for edge in ("min", "max"):
+                    if spec.get(edge) is None:
+                        continue
+                    with patch("core.config._get_screen_size", return_value=(1920, 1080)):
+                        cfg = Config()
+                    setattr(cfg, attr, spec[edge] / spec.get("scale", 1.0))
+                    before = getattr(cfg, attr)
+                    validate_config(cfg)
+                    after = getattr(cfg, attr)
+                    if abs(after - before) > 1e-9 * max(1.0, abs(before)):
+                        problems.append((tab, name, edge, before, after))
+        # known, context-dependent ones: they depend on another field's value, handled by the cross-field rules
+        allowed = {"detect_range_size", "tracking_confidence", "fov_expand_end", "afov_expand_end"}
+        problems = [p for p in problems if p[1] not in allowed]
+        assert not problems, problems

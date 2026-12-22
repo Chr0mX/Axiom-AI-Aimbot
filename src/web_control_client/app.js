@@ -975,6 +975,7 @@
     if (tab === "capture") updateCaptureVisibility(data.screenshot_method);
     if (tab === "capture" || tab === "model") noteWeaponMode(data.second_inference_mode);
     if (tab === "inference") {
+      renderTargetClasses(data);
       updateFovReduceVisibility();
       updateAnchorVisibility();
       updateDetectModeVisibility();
@@ -1003,10 +1004,58 @@
     }
   }
 
+  // Bumped whenever this page sends a change for a tab. A read that was started before the change and answers after it
+  // is stale (it can briefly put the old value back): it is dropped, the next sync reads the tab again.
+  var tabWriteEpoch = {};
+
+  // Target Classes (Inference tab): a tick box per class of the loaded model, like the desktop page. Everything ticked
+  // is stored as [] ("no restriction"), and the last tick cannot be removed (an empty selection would mean "no
+  // valid target at all"). Hidden for a single-class or nameless model.
+  var targetClassKey = "";
+  function renderTargetClasses(data) {
+    var card = document.getElementById("inf-target-classes-card");
+    var box = document.getElementById("inf-target-classes-list");
+    if (!card || !box) return;
+    var names = data.target_class_names || [];
+    card.classList.toggle("hidden", names.length < 2);
+    if (names.length < 2) { box.innerHTML = ""; targetClassKey = ""; return; }
+    var selected = data.aim_target_class_ids || [];
+    var key = names.map(function (n) { return n.id + ":" + n.name; }).join("|");
+    if (key !== targetClassKey) {
+      targetClassKey = key;
+      box.innerHTML = "";
+      names.forEach(function (n) {
+        var label = document.createElement("label");
+        var input = document.createElement("input");
+        input.type = "checkbox";
+        input.setAttribute("data-class-id", String(n.id));
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(n.name + " (#" + n.id + ")"));      // textContent only: the names come from a model file
+        box.appendChild(label);
+      });
+    }
+    if (!box._wired) { box._wired = true; box.addEventListener("change", onTargetClassChange); }
+    Array.prototype.forEach.call(box.querySelectorAll("input"), function (input) {
+      if (input === document.activeElement) return;
+      input.checked = !selected.length || selected.indexOf(parseInt(input.getAttribute("data-class-id"), 10)) !== -1;
+    });
+  }
+
+  function onTargetClassChange(e) {
+    var box = document.getElementById("inf-target-classes-list");
+    var inputs = Array.prototype.slice.call(box.querySelectorAll("input"));
+    var checked = inputs.filter(function (i) { return i.checked; });
+    if (!checked.length) { e.target.checked = true; return; }          // never let every class be unticked
+    var ids = checked.length === inputs.length ? [] : checked.map(function (i) { return parseInt(i.getAttribute("data-class-id"), 10); });
+    pushTabSetting("inference", "aim_target_class_ids", ids);
+  }
+
   function loadTabSettings(tab, silent) {
+    var epoch = tabWriteEpoch[tab] || 0;
     api("GET", "/api/settings/" + tab)
       .then(function (data) {
         if (!data) return;
+        if ((tabWriteEpoch[tab] || 0) !== epoch) return;
         applyTabData(tab, data, null);
       })
       .catch(function (err) {
@@ -1051,6 +1100,7 @@
     body[key] = value;
     var seqKey = tab + "|" + key;
     var seq = (pushSeq[seqKey] = (pushSeq[seqKey] || 0) + 1);
+    tabWriteEpoch[tab] = (tabWriteEpoch[tab] || 0) + 1;
     api("POST", "/api/settings/" + tab, body)
       .then(function (data) {
         if (!data || data.ok === false) {
@@ -1523,6 +1573,8 @@
 
   function applyCaptureExtras(data) {
     document.getElementById("cap-udp-system-ip").textContent = "Stream to: " + (data.system_ip || "—");
+    var ndiHint = document.getElementById("cap-ndi-runtime-hint");
+    if (ndiHint) ndiHint.classList.toggle("hidden", data.ndi_runtime_available !== false);
 
     var bindSelect = document.getElementById("cap-udp-bind-ip-select");
     var bindOptions = data.bind_ip_options || ["0.0.0.0"];
@@ -1801,10 +1853,8 @@
   var hudModelsLoaded = false;
 
   document.getElementById("hud-game-select").addEventListener("change", function (e) {
-    var opt = e.target.options[e.target.selectedIndex];
-    var roi = opt ? (opt.getAttribute("data-roi") || "") : "";
+    // The server sets the HUD region from game.json together with the game (the same rule as the desktop page).
     pushTabSetting("model", "hud_game", e.target.value);
-    pushTabSetting("model", "hud_roi_coords", roi);
   });
 
   function ensureModelPanelExtras() {
@@ -2822,6 +2872,8 @@
     noteModelRuntime(s);
     applyGpu(s.gpu);
     document.getElementById("s-running").textContent = s.running ? "RUNNING" : "stopped";
+    var idleReason = document.getElementById("ai-idle-reason");
+    if (idleReason) idleReason.textContent = s.running ? "" : (s.ai_idle_reason || "");   // why the AI is off, as the desktop banner says
     document.getElementById("s-active").textContent = s.active ? "ON" : "OFF";
     document.getElementById("s-firing").textContent = s.aim_firing ? "Aiming" : "Idle";
     document.getElementById("s-model").textContent = s.model || "—";
@@ -2938,7 +2990,11 @@
   var pollTimer = null;
   var pollInFlight = false;
   var lastSettingsSyncAt = 0;
-  var SETTINGS_SYNC_MS = 3000;
+  // The visible tab is re-read as soon as /api/status says a saved setting changed (config_rev, within a second of a
+  // change made from the desktop app or a preset); this timer is only the safety net for what the revision does not
+  // cover (read-only extras such as negotiated resolutions, running state of a server, listed devices).
+  var SETTINGS_SYNC_MS = 10000;
+  var lastConfigRev = null;
   var POLL_MAX_BACKOFF_MS = 10000;
 
   function nextPollDelay() {
@@ -2993,6 +3049,10 @@
           pollFailures = 0;
           setStatusBadge(true);
           applyStatus(data);
+          if (typeof data.config_rev === "number") {
+            if (lastConfigRev !== null && data.config_rev !== lastConfigRev) lastSettingsSyncAt = 0;   // something changed: re-read now
+            lastConfigRev = data.config_rev;
+          }
 
           // Keep whichever generic-schema tab is on-screen synced to the
           // live Config (a Qt-side change surfaces within a few seconds, no
@@ -3382,7 +3442,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "62") return;
+    if (cssVer !== "63") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

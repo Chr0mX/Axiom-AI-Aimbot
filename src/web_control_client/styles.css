@@ -21,7 +21,7 @@
 :root {
   /* Sentinel: app.js only builds the custom dropdowns when this exact
      stylesheet version loaded (see enhanceSelects()). */
-  --axiom-css: 62;
+  --axiom-css: 63;
   color-scheme: dark;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
@@ -1235,3 +1235,9 @@ body { background-color: var(--bg); }              /* the colour the Safari stri
 .dbg-panel.custom { border-width: 2px; }
 .dbg-panel.off { opacity: 0.45; border-style: dashed; }
 .dbg-panel.dragging { cursor: grabbing; z-index: 2; }
+
+
+/* Target Classes (Inference tab): one tick box per class of the loaded model */
+.class-list { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: flex-end; max-width: 460px; }
+.class-list label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.class-list input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
