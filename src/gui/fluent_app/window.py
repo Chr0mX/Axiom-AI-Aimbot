@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+import threading
 from ctypes import byref, c_int, WinDLL
 from ctypes.wintypes import DWORD
 from PyQt6.QtCore import QUrl, QTimer, Qt
@@ -38,6 +39,16 @@ from core import startup_timing as _stt
 from .window_classic import ClassicWindowMixin
 
 logger = logging.getLogger(__name__)
+
+
+def _broadcast_theme_setting_change() -> None:
+    """Tell Explorer / DWM that the theme settings changed (what the Settings app does after a toggle)."""
+    try:
+        user32 = WinDLL("user32")
+        result = DWORD()
+        user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 1000, byref(result))
+    except Exception:
+        logger.debug("[Acrylic] settings-change broadcast failed", exc_info=True)
 try:                                   # CPU % for the status pill; the pill hides the cell without it
     import psutil as _psutil
 except Exception:                      # noqa: BLE001 - optional
@@ -406,16 +417,13 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 if value:
                     return
                 winreg.SetValueEx(key, "EnableTransparency", 0, winreg.REG_DWORD, 1)
+            logger.info("[Acrylic] Turned on Windows 'Transparency effects' (HKCU\\%s\\EnableTransparency = 1): "
+                        "the acrylic window effect needs it. Switch Acrylic off in Settings > Other > Appearance "
+                        "to keep it off.", key_path)
 
-            user32 = WinDLL("user32")
-            HWND_BROADCAST = 0xFFFF
-            WM_SETTINGCHANGE = 0x001A
-            SMTO_ABORTIFHUNG = 0x0002
-            result = DWORD()
-            user32.SendMessageTimeoutW(
-                HWND_BROADCAST, WM_SETTINGCHANGE, 0, "ImmersiveColorSet",
-                SMTO_ABORTIFHUNG, 1000, byref(result)
-            )
+            # The broadcast waits for every top-level window to answer (up to 1 s each when one is hung), so it
+            # must not run on this (GUI) thread.
+            threading.Thread(target=_broadcast_theme_setting_change, name="acrylic-broadcast", daemon=True).start()
         except Exception as e:
             logger.warning("[Acrylic] Failed to enable system Transparency effects: %s", e)
 

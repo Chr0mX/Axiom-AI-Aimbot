@@ -13,6 +13,7 @@ without_windows_deps below).
 
 import sys
 import threading
+import time
 import types
 
 import pytest
@@ -30,6 +31,8 @@ def _reset_restart_guard(monkeypatch):
     Every test gets safe defaults; the ones that check the restart override them."""
     monkeypatch.setattr(app_controller, "_exit_process", lambda: None)
     monkeypatch.setattr(app_controller.subprocess, "Popen", lambda cmd, **k: None)
+    monkeypatch.setattr(app_controller, "_quit_handler", None)
+    monkeypatch.setattr(app_controller, "_GRACEFUL_EXIT_GRACE_S", 0.05)    # a registered handler arms a watchdog timer
     app_controller._restart_due = None
     yield
     app_controller._restart_due = None
@@ -1230,3 +1233,133 @@ class TestConfirmModelChangeWithRestart:
         config.inference_backend = "cpu"
         app_controller.confirm_model_change_with_restart(config, model_file)
         assert config.inference_backend == "cpu"
+
+
+class TestRestartEndsTheProcessGracefully:
+    """With a quit handler registered (main.py does) the restart asks Qt to quit so main._shutdown runs; the hard
+    exit stays only as a watchdog for a shutdown that hangs, and as the fallback when there is no GUI."""
+
+    def test_the_new_process_is_told_to_wait_for_the_old_ones_lock(self, monkeypatch):
+        seen = []
+        exited = threading.Event()
+        monkeypatch.setattr(app_controller.subprocess, "Popen", lambda cmd, **k: seen.append(k))
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: exited.set())
+        app_controller.restart_axiom(_FakeConfig(), delay_seconds=0.01)
+        assert exited.wait(timeout=2)
+        assert seen and seen[0]["env"]["AXIOM_RESTARTED"] == "1"
+
+    def test_the_gui_is_asked_to_quit_and_no_hard_exit_happens_while_it_does(self, monkeypatch):
+        quit_calls, exits = [], []
+        monkeypatch.setattr(app_controller, "_GRACEFUL_EXIT_GRACE_S", 5.0)
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: exits.append(1))
+        asked = threading.Event()
+        app_controller.set_quit_handler(lambda: (quit_calls.append(1), asked.set()))
+        try:
+            app_controller.restart_axiom(_FakeConfig(), delay_seconds=0.01)
+            assert asked.wait(timeout=2)
+            time.sleep(0.1)
+            assert quit_calls == [1] and exits == []           # waiting for the orderly shutdown
+        finally:
+            app_controller.set_quit_handler(None)
+
+    def test_a_hung_shutdown_is_ended_by_the_watchdog(self, monkeypatch):
+        exited = threading.Event()
+        monkeypatch.setattr(app_controller, "_GRACEFUL_EXIT_GRACE_S", 0.1)
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: exited.set())
+        app_controller.set_quit_handler(lambda: None)          # the quit request goes nowhere
+        try:
+            app_controller.restart_axiom(_FakeConfig(), delay_seconds=0.01)
+            assert exited.wait(timeout=3)
+        finally:
+            app_controller.set_quit_handler(None)
+
+    def test_a_failing_quit_request_falls_back_to_the_hard_exit(self, monkeypatch):
+        exited = threading.Event()
+        monkeypatch.setattr(app_controller, "_exit_process", lambda: exited.set())
+
+        def broken():
+            raise RuntimeError("no Qt application")
+        app_controller.set_quit_handler(broken)
+        try:
+            app_controller.restart_axiom(_FakeConfig(), delay_seconds=0.01)
+            assert exited.wait(timeout=2)
+        finally:
+            app_controller.set_quit_handler(None)
+
+
+class TestConversionLogCursor:
+    """The build log is bounded, and its cursors are absolute line numbers that survive both the trimming and the
+    start of the next build (a client polling with the previous build's cursor must not lose the new build's lines)."""
+
+    def test_log_is_bounded_and_cursor_stays_absolute(self, _reset_convert_state, monkeypatch):
+        monkeypatch.setattr(app_controller, "_CONVERT_LOG_MAX_LINES", 100)
+        app_controller._convert_state.update(running=True, log=[], log_base=0)
+        for i in range(250):
+            app_controller._append_convert_log(f"l{i}")
+        assert len(app_controller._convert_state["log"]) == 100
+        full = app_controller.get_conversion_status(since=0)
+        assert full["log_lines"][0] == "l150" and full["log_lines"][-1] == "l249" and full["next_since"] == 250
+        tail = app_controller.get_conversion_status(since=240)
+        assert tail["log_lines"] == [f"l{i}" for i in range(240, 250)]
+        assert app_controller.get_conversion_status(since=250)["log_lines"] == []
+
+    def test_a_new_build_continues_the_numbering(self, tmp_path, monkeypatch, _reset_convert_state):
+        app_controller._convert_state.update(running=False, log=["a", "b", "c"], log_base=10, done=True)
+        model = tmp_path / "m.onnx"
+        model.write_bytes(b"")
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+        monkeypatch.setattr(app_controller.threading, "Thread", lambda *a, **k: types.SimpleNamespace(start=lambda: None))
+        assert app_controller.start_conversion(_FakeConfig(), str(model))["ok"] is True
+        status = app_controller.get_conversion_status(since=13)       # the previous build ended at line 13
+        assert status["log_lines"] == [] and status["next_since"] == 13
+        app_controller._append_convert_log("first line of the new build")
+        assert app_controller.get_conversion_status(since=13)["log_lines"] == ["first line of the new build"]
+
+    def test_status_says_who_started_it_and_with_what(self, tmp_path, monkeypatch, _reset_convert_state):
+        model = tmp_path / "m.onnx"
+        model.write_bytes(b"")
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+        monkeypatch.setattr(app_controller.threading, "Thread", lambda *a, **k: types.SimpleNamespace(start=lambda: None))
+        app_controller.start_conversion(_FakeConfig(), str(model), fp16=False, workspace_mb=4096, source="local")
+        status = app_controller.get_conversion_status()
+        assert (status["source"], status["fp16"], status["workspace_mb"], status["cancelled"]) == ("local", False, 4096, False)
+
+
+class TestCancelConversion:
+    def test_nothing_to_cancel(self, _reset_convert_state):
+        app_controller._convert_state["running"] = False
+        assert app_controller.cancel_conversion() == {"ok": False, "reason": "not_running"}
+
+    def test_cancel_terminates_the_running_process(self, _reset_convert_state, monkeypatch):
+        killed = []
+        proc = types.SimpleNamespace(terminate=lambda: killed.append("terminate"), poll=lambda: 0, kill=lambda: killed.append("kill"))
+        app_controller._convert_state["running"] = True
+        monkeypatch.setattr(app_controller, "_convert_proc", proc)
+        assert app_controller.cancel_conversion() == {"ok": True}
+        assert killed == ["terminate"] and app_controller.get_conversion_status()["cancelled"] is True
+
+    def test_cancel_before_the_process_exists_is_remembered(self, _reset_convert_state, monkeypatch):
+        monkeypatch.setattr(app_controller, "_convert_proc", None)
+        app_controller._convert_state["running"] = True
+        assert app_controller.cancel_conversion() == {"ok": True}
+        assert app_controller._convert_state["cancelled"] is True
+
+    def test_a_cancelled_build_reports_cancelled_and_restores_the_selection(self, tmp_path, monkeypatch, _reset_convert_state):
+        onnx_path = str(tmp_path / "real.onnx")
+        (tmp_path / "real.onnx").write_bytes(b"")
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+        terminated = []
+        pop = _FakePopen(["x"], lines=["building..."], returncode=-15)
+        pop.terminate = lambda: terminated.append(1)
+        monkeypatch.setattr(app_controller.subprocess, "Popen", lambda cmd, **k: pop)
+        monkeypatch.setattr(app_controller.threading, "Timer", lambda *a, **k: types.SimpleNamespace(
+            daemon=False, start=lambda: None))
+        app_controller._convert_state.update(running=True, cancelled=True)       # Cancel was pressed at once
+        config = _FakeConfig()
+        config.model_path = "unchanged"
+        app_controller._run_conversion_worker(config, onnx_path, str(tmp_path / "trt_cache"), True, 2048)
+        state = app_controller._convert_state
+        assert terminated == [1]                                  # the new process was ended straight away
+        assert state["success"] is False and state["message"].startswith("Cancelled.")
+        assert state["running"] is False and config.inference_paused is False
+        assert config.model_path == "unchanged"

@@ -57,6 +57,8 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from . import paths as _paths
+
 from . import startup_timing as _startup_timing   # light (logging/os/threading/time); marks fire once per process
 
 if TYPE_CHECKING:
@@ -114,12 +116,20 @@ _makcu_connect_lock = threading.Lock()
 _convert_lock = threading.Lock()
 _convert_state: dict = {
     "running": False,
-    "log": [],
+    "log": [],                 # the most recent lines only (see _CONVERT_LOG_MAX_LINES)
+    "log_base": 0,             # absolute index of log[0]: cursors keep their meaning when old lines are dropped,
+                               # and across builds (a new build continues where the previous one's numbering ended)
     "done": False,
     "success": None,
     "message": "",
     "model_path": "",
+    "cancelled": False,
+    "source": "",              # who started it: "web" (Web Control) or "local" (the Convert page)
+    "fp16": True,
+    "workspace_mb": 2048,
 }
+_convert_proc = None           # the running convert_to_engine.py subprocess (guarded by _convert_lock)
+_CONVERT_LOG_MAX_LINES = 4000  # a build prints a few hundred lines; a verbose one used to grow without limit
 _WORKSPACE_CHOICES_MB = (1024, 2048, 4096, 8192)
 
 
@@ -689,6 +699,37 @@ def _exit_process() -> None:  # pragma: no cover - a real process exit isn't mea
     os._exit(0)
 
 
+# main.py registers a thread-safe "ask Qt to quit" callable here. A restart then ends the process the way the
+# Qt app's own restart does (QApplication.quit() -> aboutToQuit -> main._shutdown), instead of os._exit(0), which
+# skipped the shutdown: the MAKCU / UVC devices were never released and nothing was saved after the last autosave.
+_quit_handler = None
+_GRACEFUL_EXIT_GRACE_S = 25.0     # then the old process is killed anyway; the new one is waiting for its lock
+
+
+def set_quit_handler(handler) -> None:
+    """Register ``handler()`` - callable from any thread - that makes the application quit gracefully."""
+    global _quit_handler
+    _quit_handler = handler
+
+
+def _exit_for_restart() -> None:
+    """End this process after a restart has started the new one: gracefully when a quit handler is registered,
+    with a watchdog that falls back to the hard exit if the shutdown hangs."""
+    handler = _quit_handler
+    if handler is None:
+        _exit_process()
+        return
+    try:
+        handler()
+    except Exception:
+        logger.warning("[Restart] the GUI quit request failed; exiting directly", exc_info=True)
+        _exit_process()
+        return
+    watchdog = threading.Timer(_GRACEFUL_EXIT_GRACE_S, _exit_process)
+    watchdog.daemon = True
+    watchdog.start()
+
+
 def restart_axiom(config: "Config", delay_seconds: float = _RESTART_DELAY_SECONDS) -> dict:
     """Restarts the whole Axiom process — the same mechanism
     model_page.py's own _restartApp() uses (called from its
@@ -736,14 +777,17 @@ def restart_axiom(config: "Config", delay_seconds: float = _RESTART_DELAY_SECOND
         except Exception:
             logger.warning("[Restart] saving config.json before the restart failed", exc_info=True)
         try:
-            subprocess.Popen([sys.executable] + sys.argv)
+            from .single_instance import ENV_RESTART
+            # The new process starts while this one is still shutting down: it is told to wait for this one's
+            # instance lock (core/single_instance.py) instead of treating it as a second copy.
+            subprocess.Popen([sys.executable] + sys.argv, env={**os.environ, ENV_RESTART: "1"})
         except Exception:
             # No new process: stay up (exiting now would leave nothing running) and allow another attempt.
             logger.error("[Restart] could not start the new Axiom process; staying up", exc_info=True)
             with _restart_lock:
                 _restart_due = None
             return
-        _exit_process()
+        _exit_for_restart()
 
     try:
         threading.Thread(target=_do_restart, daemon=True, name="webcontrol-restart").start()
@@ -846,7 +890,8 @@ def restart_web_esp_if_running(config: "Config") -> bool:
     return esp_server.is_running()
 
 
-def start_conversion(config: "Config", model_path: str, fp16: bool = True, workspace_mb: int = 2048) -> dict:
+def start_conversion(config: "Config", model_path: str, fp16: bool = True, workspace_mb: int = 2048,
+                     source: str = "web") -> dict:
     """Start a background TensorRT engine build for `model_path`, mirroring
     convert_page.py's _ConvertWorker/_onConvert(): same convert_to_engine.py
     subprocess invocation (same --workspace/--no-fp16/--engine-prefix args,
@@ -896,7 +941,9 @@ def start_conversion(config: "Config", model_path: str, fp16: bool = True, works
             return {"ok": False, "reason": "already_running"}
         _convert_state.update(
             running=True, log=[], done=False, success=None, message="",
-            model_path=resolved_path,
+            model_path=resolved_path, cancelled=False, source=str(source), fp16=bool(fp16),
+            workspace_mb=workspace_mb,
+            log_base=_convert_state.get("log_base", 0) + len(_convert_state.get("log", [])),
         )
 
     # Mirrors _onConvert()'s own `self._config.inference_paused = True` —
@@ -928,10 +975,11 @@ def _run_conversion_worker(config: "Config", onnx_path: str, cache_dir: str, fp1
     request handler. Streams convert_to_engine.py's stdout/stderr line by
     line into _convert_state["log"] under _convert_lock, exactly like
     _ConvertWorker.run()'s logLine signal does for the Qt log view."""
+    global _convert_proc
     model_stem = os.path.splitext(os.path.basename(onnx_path))[0]
-    python_exe = os.path.join(project_root, "python", "python.exe")
-    if not os.path.exists(python_exe):
-        python_exe = sys.executable
+    # The embedded interpreter is <Axiom>/src/python/python.exe; this used to look in <Axiom>/python/ (which does not
+    # exist), so the build only ran with the right interpreter because sys.executable happens to be the same one.
+    python_exe = _paths.embedded_python()
     script_path = os.path.join(_src_dir, "core", "convert_to_engine.py")
 
     cmd = [
@@ -949,11 +997,19 @@ def _run_conversion_worker(config: "Config", onnx_path: str, cache_dir: str, fp1
     message = ""
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        with _convert_lock:
+            _convert_proc = proc
+            cancel_requested = bool(_convert_state.get("cancelled"))
+        if cancel_requested:                       # Cancel was pressed before the process existed
+            _terminate_process(proc)
         for line in proc.stdout:
-            with _convert_lock:
-                _convert_state["log"].append(line.rstrip())
+            _append_convert_log(line.rstrip())
         proc.wait()
-        if proc.returncode == 0:
+        with _convert_lock:
+            cancelled = bool(_convert_state.get("cancelled"))
+        if cancelled:
+            message = "Cancelled."
+        elif proc.returncode == 0:
             success = True
             message = cache_dir
         else:
@@ -961,6 +1017,8 @@ def _run_conversion_worker(config: "Config", onnx_path: str, cache_dir: str, fp1
     except Exception as exc:
         message = f"{type(exc).__name__}: {exc}"
     finally:
+        with _convert_lock:
+            _convert_proc = None
         config.inference_paused = False
         if success:
             # Mirrors _onConvertFinished()'s success branch: point the
@@ -997,6 +1055,52 @@ def _run_conversion_worker(config: "Config", onnx_path: str, cache_dir: str, fp1
             _convert_state.update(running=False, done=True, success=success, message=message)
 
 
+def _append_convert_log(line: str) -> None:
+    """Add one line to the build log, keeping only the newest _CONVERT_LOG_MAX_LINES (cursors stay absolute)."""
+    with _convert_lock:
+        log = _convert_state["log"]
+        log.append(line)
+        extra = len(log) - _CONVERT_LOG_MAX_LINES
+        if extra > 0:
+            del log[:extra]
+            _convert_state["log_base"] = _convert_state.get("log_base", 0) + extra
+
+
+def _terminate_process(proc) -> None:
+    """Stop a build subprocess: terminate now, kill if it is still there five seconds later."""
+    try:
+        proc.terminate()
+    except Exception:                              # noqa: BLE001 - already gone
+        return
+
+    def _kill_if_alive() -> None:
+        try:
+            if proc.poll() is None:
+                proc.kill()
+        except Exception:                          # noqa: BLE001
+            pass
+    timer = threading.Timer(5.0, _kill_if_alive)
+    timer.daemon = True
+    timer.start()
+
+
+def cancel_conversion() -> dict:
+    """Stop the running TensorRT build (from the Convert page's Cancel button or POST /api/control/convert_cancel).
+
+    The build thread notices, reports ``success: False`` with the message "Cancelled." and restores the model
+    selection to the one that is running, exactly as for a failed build. A build that was only just requested is
+    cancelled the moment its process exists.
+    """
+    with _convert_lock:
+        if not _convert_state["running"]:
+            return {"ok": False, "reason": "not_running"}
+        _convert_state["cancelled"] = True
+        proc = _convert_proc
+    if proc is not None:
+        _terminate_process(proc)
+    return {"ok": True}
+
+
 def get_conversion_status(since: int = 0) -> dict:
     """Poll the single global conversion job's state. `since` is the
     `next_since` value from a previous call — only log lines appended after
@@ -1005,15 +1109,22 @@ def get_conversion_status(since: int = 0) -> dict:
     """
     with _convert_lock:
         log = _convert_state["log"]
-        since = max(0, min(int(since or 0), len(log)))
+        base = _convert_state.get("log_base", 0)
+        # `since` is an absolute line number: lines dropped from the front of the (bounded) log, and earlier builds,
+        # keep their numbering. A cursor behind the retained lines starts at the oldest one kept.
+        start = max(0, min(int(since or 0) - base, len(log)))
         return {
             "running": _convert_state["running"],
             "done": _convert_state["done"],
             "success": _convert_state["success"],
             "message": _convert_state["message"],
             "model_path": _convert_state["model_path"],
-            "log_lines": log[since:],
-            "next_since": len(log),
+            "cancelled": bool(_convert_state.get("cancelled")),
+            "source": _convert_state.get("source", ""),
+            "fp16": bool(_convert_state.get("fp16", True)),
+            "workspace_mb": _convert_state.get("workspace_mb", 2048),
+            "log_lines": log[start:],
+            "next_since": base + len(log),
         }
 
 

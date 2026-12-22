@@ -809,6 +809,11 @@ def start(
         from .app_controller import start_conversion
         return start_conversion(config, body.model_path, body.fp16, body.workspace_mb)
 
+    @app.post("/api/control/convert_cancel", dependencies=[Depends(_check_token)])
+    def post_convert_cancel_route():
+        from .app_controller import cancel_conversion
+        return cancel_conversion()
+
     @app.get("/api/convert/status", dependencies=[Depends(_check_token)])
     def get_convert_status_route(since: int = 0):
         from .app_controller import get_conversion_status

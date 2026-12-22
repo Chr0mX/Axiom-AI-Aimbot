@@ -4,8 +4,8 @@
 Closing the notice cancels the restart — the saved setting is kept and takes effect on the next launch.
 A second ``start()`` restarts the countdown instead of stacking another timer (two timers meant two
 restarts). The restart itself saves the config, launches a new process with the same arguments and
-quits the Qt app, so ``main._shutdown`` runs through ``aboutToQuit`` (unlike the hard-exit
-``app_controller.restart_axiom`` used for the remote restart).
+quits the Qt app, so ``main._shutdown`` runs through ``aboutToQuit`` (the remote restart,
+``app_controller.restart_axiom``, now ends the process the same way once main.py registers its quit handler).
 """
 from __future__ import annotations
 
@@ -24,10 +24,13 @@ COUNTDOWN_SECONDS = 5
 
 def restart_app(config=None) -> None:
     """Save ``config``, start a fresh Axiom process and quit this one."""
+    import os
     from core.config import save_config
+    from core.single_instance import ENV_RESTART
     if config is not None:
         save_config(config)
-    subprocess.Popen([sys.executable] + sys.argv)
+    # The new process starts before this one has finished shutting down: it waits for this one's instance lock.
+    subprocess.Popen([sys.executable] + sys.argv, env={**os.environ, ENV_RESTART: "1"})
     QApplication.instance().quit()
 
 

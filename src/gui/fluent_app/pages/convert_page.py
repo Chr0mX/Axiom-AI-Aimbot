@@ -1,10 +1,10 @@
 # convert_page.py
 """TensorRT engine conversion page — convert ONNX models to .engine caches."""
 
+import logging
 import os
-import sys
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFileDialog
 from qfluentwidgets import (
     ComboBox,
@@ -17,54 +17,7 @@ from core.paths import list_onnx, project_root, src_dir
 from ..base_page import BasePage
 from ..language_manager import t
 
-
-class _ConvertWorker(QThread):
-    """Background worker that builds a TensorRT engine without freezing the UI.
-
-    Runs convert_to_engine.py as a subprocess so that C-level TRT/ORT output
-    is captured and streamed into the UI log in real time.
-    """
-
-    logLine = pyqtSignal(str)
-    finishedResult = pyqtSignal(bool, str)  # (success, output_path_or_message)
-
-    def __init__(self, onnx_path: str, cache_dir: str, fp16: bool,
-                 workspace_mb: int,
-                 python_exe: str, script_path: str, parent=None):
-        super().__init__(parent)
-        self._onnx_path = onnx_path
-        self._cache_dir = cache_dir
-        self._fp16 = fp16
-        self._workspace_mb = workspace_mb
-        self._python_exe = python_exe
-        self._script_path = script_path
-
-    def run(self) -> None:
-        import subprocess
-        model_stem = os.path.splitext(os.path.basename(self._onnx_path))[0]
-        cmd = [
-            self._python_exe, "-u", self._script_path,
-            "--model", self._onnx_path,
-            "--output", self._cache_dir,
-            "--workspace", str(self._workspace_mb),
-            "--method", "ort",
-            "--engine-prefix", model_stem,
-        ]
-        if not self._fp16:
-            cmd.append("--no-fp16")
-        try:
-            proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            for line in proc.stdout:
-                self.logLine.emit(line.rstrip())
-            proc.wait()
-            if proc.returncode == 0:
-                self.finishedResult.emit(True, self._cache_dir)
-            else:
-                self.finishedResult.emit(
-                    False, f"Process exited with code {proc.returncode} — see log above.")
-        except Exception as exc:
-            self.finishedResult.emit(False, f"{type(exc).__name__}: {exc}")
+logger = logging.getLogger(__name__)
 
 
 class ConvertPage(BasePage):
@@ -73,8 +26,6 @@ class ConvertPage(BasePage):
     def __init__(self, parent=None):
         super().__init__("tab_convert", parent)
         self._config = None
-        self._worker = None
-        self._converting_onnx_path = None
         # Tracks whether the LAST showRemoteConversionState() call saw a
         # build in progress — lets that method tell "just started" from
         # "still running" without window.py needing to know anything about
@@ -183,6 +134,12 @@ class ConvertPage(BasePage):
             self._cache_dir,
             self.convertGroup,
         )
+        # Shown only while a build runs. One engine builds (core/app_controller.py); this page and the web client
+        # both start, watch and cancel the same job.
+        self.cancelBtn = PushButton(t("trt_cancel", "Cancel"))
+        self.cancelBtn.setVisible(False)
+        self.outputCard.hBoxLayout.addWidget(self.cancelBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.outputCard.hBoxLayout.addSpacing(8)
         self.outputCard.hBoxLayout.addWidget(self.convertBtn, 0, Qt.AlignmentFlag.AlignRight)
         self.outputCard.hBoxLayout.addSpacing(16)
 
@@ -236,6 +193,7 @@ class ConvertPage(BasePage):
         self.precisionCombo.activated.connect(self._markDraftTouched)
         self.browseBtn.clicked.connect(self._onBrowse)
         self.convertBtn.clicked.connect(self._onConvert)
+        self.cancelBtn.clicked.connect(self._onCancel)
 
     def _refreshModelList(self):
         """Rebuild the master (name, abs_path) list and show all of them
@@ -314,53 +272,30 @@ class ConvertPage(BasePage):
         Precision follows config.trt_fp16_enabled, which the Model page sets
         from its own FP32/FP16 combo before calling this.
 
-        Returns True if a conversion worker was actually started, False if
-        one was already running / the path couldn't be resolved (so callers
-        can surface a real error instead of claiming a build began).
+        Returns True if a build was actually started, False if one was already
+        running / the path couldn't be resolved (so callers can surface a real
+        error instead of claiming a build began).
         """
-        if self._worker is not None and self._worker.isRunning():
+        if self._remote_conversion_active:
             return False
         if self._config is not None:
             self._setPrecision(bool(getattr(self._config, 'trt_fp16_enabled', True)))
         if model_path:
             self.selectModelForConversion(model_path)
-        before = self._worker
-        self._onConvert()
-        return self._worker is not None and self._worker is not before
+        return self._startBuild()
 
     def showRemoteConversionState(self, status: dict) -> None:
-        """Mirrors a TensorRT build that was triggered remotely — via the
-        Web Control API's POST /api/control/convert
-        (app_controller.start_conversion()/_run_conversion_worker()) —
-        into this page's own widgets. window.py's own timer polls
-        app_controller.get_conversion_status() and calls this once it
-        detects one running, so an operator physically at the machine sees
-        the exact same live log/progress they'd get from clicking Convert
-        here themselves, even though the request came from the browser —
-        "auto redirect the gui to start the conversion process then wait
-        for it to finish then detect the model swap", per the explicit
-        request this was built for.
+        """Shows the state of the one TensorRT build (core/app_controller.py), whoever started it.
 
-        Purely a passive renderer: this never starts, owns, or touches a
-        _ConvertWorker of its own, so the local button-click path
-        (_onConvert()/_ConvertWorker/_onConvertFinished()) is completely
-        untouched by any of this. It also never re-applies
-        config.model_path/trt_fp16_enabled or calls save_config() itself —
-        _run_conversion_worker() already did that on success; window.py's
-        own _refreshAllPages() (called once `status["done"]` fires) is what
-        pulls the already-applied change into this page (and every other
-        one, including the Model page's own cache-status badges) — the
-        same mechanism a LOCAL Convert-tab build already triggers.
+        window.py polls app_controller.get_conversion_status() once a second and calls this with each state; the
+        page's own Convert button and the web client's both start that same job, so a build looks the same here
+        however it began (before, the page ran a second, independent build engine: a local and a remote build could
+        run at once, there was no way to cancel either, and the first to finish un-paused inference for the other).
+
+        Purely a renderer: it never starts a build, and never re-applies config.model_path / trt_fp16_enabled or
+        saves - the build thread already did that on success (or restored the selection on failure/cancel);
+        window.py's _refreshAllPages() pulls the result into every page once ``status["done"]`` arrives.
         """
-        if self._worker is not None and self._worker.isRunning():
-            # A local conversion (this page's own Convert button) already
-            # owns this UI. app_controller.start_conversion() already
-            # refuses a second *remote* build while one is running, but
-            # nothing stops a local click racing a remote one — never let
-            # this remote mirror fight the local worker's own signals for
-            # control of these widgets.
-            return
-
         is_running = bool(status.get("running"))
         just_started = not self._remote_conversion_active
         self._remote_conversion_active = is_running
@@ -371,17 +306,22 @@ class ConvertPage(BasePage):
                 try:
                     self.selectModelForConversion(model_path)
                 except Exception:
-                    pass
+                    logger.debug("could not select the model being built", exc_info=True)
             self.logView.clear()
-            self.logView.append(
-                f"→ Build requested from the Web Control panel "
-                f"({os.path.basename(model_path) or 'unknown model'})"
-            )
+            name = os.path.basename(model_path) or "unknown model"
+            if status.get("source") == "web":
+                self.logView.append(f"→ Build requested from the Web Control panel ({name})")
+            else:
+                self.logView.append(f"→ Converting {name} (fp16={bool(status.get('fp16', True))}, "
+                                    f"workspace={status.get('workspace_mb', 2048)} MiB)")
 
         self.progressBar.setVisible(is_running)
         self.convertBtn.setEnabled(not is_running)
         self.convertBtn.setText(
             t("trt_converting", "Converting…") if is_running else t("trt_convert", "Convert"))
+        self.cancelBtn.setVisible(is_running)
+        if just_started and is_running:
+            self.cancelBtn.setEnabled(True)
         self.modelCombo.setEnabled(not is_running)
         self.precisionCombo.setEnabled(not is_running)
         self.browseBtn.setEnabled(not is_running)
@@ -389,7 +329,8 @@ class ConvertPage(BasePage):
         for line in status.get("log_lines") or []:
             self.logView.append(line)
 
-        if status.get("done"):
+        if status.get("done") and not is_running:
+            self._draftTouched = False             # the page follows the saved selection again
             success = bool(status.get("success"))
             message = status.get("message") or ""
             if success:
@@ -397,6 +338,13 @@ class ConvertPage(BasePage):
                 InfoBar.success(
                     t("trt_convert_ok", "Conversion complete"),
                     message, duration=6000, isClosable=True,
+                    position=InfoBarPosition.TOP, parent=self,
+                )
+            elif status.get("cancelled"):
+                self.logView.append("↩ Cancelled.")
+                InfoBar.warning(
+                    t("trt_convert_cancelled", "Conversion cancelled"),
+                    message, duration=5000, isClosable=True,
                     position=InfoBarPosition.TOP, parent=self,
                 )
             else:
@@ -422,9 +370,12 @@ class ConvertPage(BasePage):
                 self.modelCombo.setCurrentIndex(self.modelCombo.count() - 1)
 
     def _onConvert(self):
-        if self._worker is not None and self._worker.isRunning():
-            return
+        self._startBuild()
 
+    def _startBuild(self) -> bool:
+        """Ask the engine to build the selected model. Returns whether a build was started."""
+        if self._remote_conversion_active:
+            return False
         onnx_path = self._resolveModelPath()
         if not onnx_path:
             InfoBar.error(
@@ -432,129 +383,46 @@ class ConvertPage(BasePage):
                 t("trt_no_model_desc", "Pick a valid .onnx file first."),
                 duration=4000, isClosable=True, position=InfoBarPosition.TOP, parent=self,
             )
-            return
-
-        os.makedirs(self._cache_dir, exist_ok=True)
+            return False
+        if self._config is None:
+            return False
         fp16 = self._fp16Selected()
         try:
             workspace_mb = int(self.workspaceCombo.currentText())
         except ValueError:
             workspace_mb = 2048
-        self.logView.clear()
-        self.logView.append(f"→ Converting {os.path.basename(onnx_path)} "
-                            f"(fp16={fp16}, workspace={workspace_mb} MiB)")
-        self.progressBar.setVisible(True)
-        self.convertBtn.setEnabled(False)
-        self.convertBtn.setText(t("trt_converting", "Converting…"))
-        # Lock model selection for the duration — _onConvertFinished applies
-        # self._converting_onnx_path on success, so it must stay in sync with
-        # whatever the worker is actually building.
-        self.modelCombo.setEnabled(False)
-        self.precisionCombo.setEnabled(False)
-        self.browseBtn.setEnabled(False)
-        self._converting_onnx_path = onnx_path
+        from core import app_controller
+        result = app_controller.start_conversion(self._config, onnx_path, fp16=fp16, workspace_mb=workspace_mb,
+                                                 source="local")
+        if not result.get("ok"):
+            reason = str(result.get("reason") or "")
+            text = (t("trt_already_running", "A build is already running.") if reason == "already_running"
+                    else result.get("detail") or reason or t("trt_no_model_desc", "Pick a valid .onnx file first."))
+            InfoBar.error(t("trt_convert_fail", "Conversion failed"), text, duration=6000, isClosable=True,
+                          position=InfoBarPosition.TOP, parent=self)
+            return False
+        # Show it at once instead of on the window's next one-second look at the engine.
+        try:
+            self.window()._onRemoteConvertTick()
+        except Exception:
+            logger.debug("immediate engine sync failed", exc_info=True)
+        return True
 
-        python_exe = os.path.join(self._project_root, "python", "python.exe")
-        if not os.path.exists(python_exe):
-            python_exe = sys.executable
-        script_path = os.path.join(self._src_dir, "core", "convert_to_engine.py")
-
-        self._worker = _ConvertWorker(
-            onnx_path, self._cache_dir, fp16, workspace_mb,
-            python_exe, script_path, parent=self)
-        self._worker.logLine.connect(self._onLogLine)
-        self._worker.finishedResult.connect(self._onConvertFinished)
-        if self._config:
-            self._config.inference_paused = True
-        self._worker.start()
-
-    def _onLogLine(self, line: str):
-        self.logView.append(line)
+    def _onCancel(self):
+        from core import app_controller
+        self.cancelBtn.setEnabled(False)
+        self.logView.append("→ Cancelling…")
+        result = app_controller.cancel_conversion()
+        if not result.get("ok"):
+            self.cancelBtn.setEnabled(True)
 
     def _markDraftTouched(self, *_):
         self._draftTouched = True
 
-    def _onConvertFinished(self, success: bool, message: str):
-        self._draftTouched = False
-        self.progressBar.setVisible(False)
-        self.convertBtn.setEnabled(True)
-        self.convertBtn.setText(t("trt_convert", "Convert"))
-        self.modelCombo.setEnabled(True)
-        self.precisionCombo.setEnabled(True)
-        self.browseBtn.setEnabled(True)
-        if self._config:
-            self._config.inference_paused = False
-        if success:
-            self.logView.append(f"✓ Done. Engine cache written to: {message}")
-            if self._config is not None:
-                self._config.trt_fp16_enabled = self._fp16Selected()
-                # Point the running app at the model we just built an engine
-                # for, so the (now cache-hit, near-instant) hot-swap in
-                # ai_loop.py picks it up on the next frame instead of the
-                # user having to reselect it manually on the Model tab.
-                # Store it the same way model_page.py does ("Model/x.onnx")
-                # rather than the absolute path _resolveModelPath() returns,
-                # so config.json/presets stay portable across machines.
-                if self._converting_onnx_path:
-                    converted = self._converting_onnx_path
-                    # normpath/normcase so Windows path separators and drive
-                    # letter casing don't leave an absolute path in config
-                    # when the file really lives under Model/.
-                    conv_dir = os.path.normcase(os.path.normpath(os.path.dirname(converted)))
-                    model_dir = os.path.normcase(os.path.normpath(self._model_dir))
-                    if os.path.isabs(converted) and conv_dir == model_dir:
-                        converted = "Model/" + os.path.basename(converted)
-                    elif not os.path.isabs(converted):
-                        converted = converted.replace("\\", "/")
-                    self._config.model_path = converted
-                try:
-                    from core.config import save_config
-                    save_config(self._config)
-                except Exception:
-                    pass
-            InfoBar.success(
-                t("trt_convert_ok", "Conversion complete"),
-                message, duration=6000, isClosable=True,
-                position=InfoBarPosition.TOP, parent=self,
-            )
-        else:
-            self.logView.append(f"✗ {message}")
-            # The Model page already wrote the attempted model to
-            # config.model_path; put the selection back on what is actually
-            # running so config.json isn't left pointing at a model with no
-            # engine.
-            if self._config is not None and self._converting_onnx_path:
-                from core.model_selection import rollback_failed_selection
-                restored = rollback_failed_selection(self._config, self._converting_onnx_path)
-                if restored:
-                    self.logView.append(
-                        f"↩ Reverted selection to the running model: {os.path.basename(restored)}")
-                    message = f"{message}\n" + t(
-                        "trt_convert_reverted", "Reverted to the previously loaded model: {name}"
-                    ).format(name=os.path.basename(restored))
-            InfoBar.error(
-                t("trt_convert_fail", "Conversion failed"),
-                message, duration=8000, isClosable=True,
-                position=InfoBarPosition.TOP, parent=self,
-            )
-        # Re-sync every page (Model tab's combo in particular) to whatever
-        # config.model_path actually is now — the just-converted model on
-        # success, or unchanged (still the old, still-running model) on
-        # failure, since this page's own combo was left on the attempted
-        # model either way.
-        if self._config is not None:
-            try:
-                win = self.window()
-                if hasattr(win, '_refreshAllPages'):
-                    win._refreshAllPages()
-            except Exception:
-                pass
-        self._converting_onnx_path = None
-        self._worker = None
-
     def retranslateUi(self):
         super().retranslateUi()
         self.convertGroup.titleLabel.setText(t("trt_convert_settings", "Engine Conversion"))
+        self.cancelBtn.setText(t("trt_cancel", "Cancel"))
         self.modelSearchCard.titleLabel.setText(t("model_search", "Search Models"))
         self.modelSearchCard.contentLabel.setText(t("model_search_desc", "Filter the model list below by filename"))
         self.modelSearchEdit.setPlaceholderText(t("model_search_placeholder", "Search models…"))
@@ -579,5 +447,5 @@ class ConvertPage(BasePage):
               "The engine is cached in trt_cache/. On the next app launch, TensorRT "
               "loads it in under a second instead of rebuilding.")
         )
-        if not (self._worker and self._worker.isRunning()):
+        if not self._remote_conversion_active:
             self.convertBtn.setText(t("trt_convert", "Convert"))

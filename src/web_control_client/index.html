@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=59">
+  <link rel="stylesheet" href="styles.css?v=60">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -3077,6 +3077,7 @@
                 <div class="field-desc">Cached under <code>trt_cache/</code> in the app's install directory, on the machine running Axiom.</div>
               </div>
               <div class="field-control">
+                <button id="convert-cancel-btn" class="hidden">Cancel</button>
                 <button id="convert-btn">Convert</button>
               </div>
             </div>
@@ -3086,7 +3087,7 @@
           <section class="module">
           <div class="field-group-title">Build Log</div>
           <div class="progress-bar hidden" id="convert-progress"><div class="progress-bar-fill"></div></div>
-          <textarea id="convert-log" readonly placeholder="Conversion output will appear here. First build can take 1–5 minutes."></textarea>
+          <textarea id="convert-log" aria-label="Build log" readonly placeholder="Conversion output will appear here. First build can take 1–5 minutes."></textarea>
           <div class="hint">The engine is cached in <code>trt_cache/</code>. On the next app launch, TensorRT loads it in under a second instead of rebuilding.</div>
           <div class="hint" id="convert-reason"></div>
           </section>
@@ -3206,6 +3207,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=59"></script>
+  <script src="app.js?v=60"></script>
 </body>
 </html>

@@ -2541,6 +2541,7 @@
   var convertPrecisionSelect = document.getElementById("convert-precision-select");
   var convertWorkspaceSelect = document.getElementById("convert-workspace-select");
   var convertBtn = document.getElementById("convert-btn");
+  var convertCancelBtn = document.getElementById("convert-cancel-btn");
   var convertProgress = document.getElementById("convert-progress");
   var convertLog = document.getElementById("convert-log");
   var convertReason = document.getElementById("convert-reason");
@@ -2600,15 +2601,15 @@
     convertModelSelect.disabled = running;
     convertWorkspaceSelect.disabled = running;
     convertProgress.classList.toggle("hidden", !running);
+    if (convertCancelBtn) convertCancelBtn.classList.toggle("hidden", !running);
   }
 
   function pollConvertStatus() {
     if (convertPolling) return; // an identical in-flight request already covers this tick
     convertPolling = true;
-    fetch("/api/convert/status?since=" + convertLogSince, { headers: authHeaders() })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    api("GET", "/api/convert/status?since=" + convertLogSince)
       .then(function (data) {
-        if (!data) return; // transport-level failure — convertWatching is left as-is, see below
+        if (!data) return; // convertWatching is left as-is on a failed poll, see below
         convertLogSince = data.next_since;
         if (data.log_lines && data.log_lines.length) {
           data.log_lines.forEach(function (line) {
@@ -2621,7 +2622,7 @@
         if (data.done && data.message) {
           convertReason.textContent = data.success
             ? "✓ Done. Engine cache written to: " + data.message
-            : "✗ " + data.message;
+            : (data.cancelled ? "↩ " + data.message : "✗ " + data.message);
           // A successful build just created a new cached .engine — refresh
           // so the Model tab's ✓/⬇ badges pick it up (whether this build
           // was started from here, the Qt GUI, or auto-redirected via
@@ -2658,29 +2659,29 @@
     convertLog.value = "";
     convertLogSince = 0;
     convertReason.textContent = "";
-    fetch("/api/control/convert", {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({
-        // resolve_model_path() joins a relative path directly against
-        // project_root, not project_root/Model — same "Model/" prefix
-        // the Model tab's own Switch button already adds.
-        model_path: "Model/" + name,
-        fp16: fp16,
-        workspace_mb: workspaceMb,
-      }),
-    })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (data) {
-        if (!data || data.ok === false) {
-          convertReason.textContent = (data && data.reason) || "failed to start";
-          return;
-        }
-        setConvertRunningUi(true);
-        convertWatching = true;
-        pollConvertStatus();
-      })
-      .catch(function () { convertReason.textContent = "request failed"; });
+    actionCall("Convert", "POST", "/api/control/convert", {
+      // resolve_model_path() joins a relative path directly against
+      // project_root, not project_root/Model — same "Model/" prefix
+      // the Model tab's own Switch button already adds.
+      model_path: "Model/" + name,
+      fp16: fp16,
+      workspace_mb: workspaceMb,
+    }).then(function (data) {
+      if (!data) { convertReason.textContent = "could not start the build (see the notice)"; return; }
+      setConvertRunningUi(true);
+      convertWatching = true;
+      pollConvertStatus();
+    });
+  }
+
+  if (convertCancelBtn) {
+    convertCancelBtn.addEventListener("click", function () {
+      convertCancelBtn.disabled = true;
+      actionCall("Cancel", "POST", "/api/control/convert_cancel", {}, "Cancelling the build…").then(function (data) {
+        if (data) convertReason.textContent = "Cancelling…";
+        convertCancelBtn.disabled = false;
+      });
+    });
   }
 
   convertBtn.addEventListener("click", function () {
@@ -3386,7 +3387,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "59") return;
+    if (cssVer !== "60") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

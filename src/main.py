@@ -354,11 +354,36 @@ from core.app_controller import (
 _st.mark("first-party imports")
 
 
+def _acquire_single_instance() -> None:
+    """Exit with a message when another Axiom already runs on this user folder (core/single_instance.py).
+
+    Taken after the admin check on purpose: a non-elevated start hands over to an elevated copy of itself, and the
+    elevated one must not meet the first one's lock. A restart passes AXIOM_RESTARTED so the new process waits for
+    the old one to finish shutting down instead of refusing. Any failure of the guard itself starts Axiom anyway."""
+    try:
+        from core import single_instance as _si
+        if not _si.guard_enabled():
+            return
+        lock = _si.InstanceLock(_si.lock_path())
+        if lock.acquire(wait_s=_si.wait_seconds()):
+            globals()["_instance_lock"] = lock          # kept for the life of the process; the OS frees it at exit
+            return
+        pid = lock.holder_pid()
+    except Exception:
+        logger.exception("Single-instance guard failed; starting anyway")
+        return
+    if _splash is not None:
+        _splash.hide()
+    _si.report_already_running(pid)
+    sys.exit(0)
+
+
 def main():
     """主程式入口"""
     # 檢查管理員權限
     check_and_request_admin()
     _st.mark("admin check")
+    _acquire_single_instance()
 
     config = Config()
     load_config(config)
@@ -449,6 +474,14 @@ def main():
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
         app = QApplication(sys.argv)
     _st.mark("QApplication created")
+    try:
+        # A restart asked for from the web client ends the process through Qt, so _shutdown runs (core/app_controller.py).
+        from PyQt6.QtCore import QMetaObject
+        from core import app_controller as _app_controller
+        _app_controller.set_quit_handler(
+            lambda: QMetaObject.invokeMethod(app, "quit", Qt.ConnectionType.QueuedConnection))
+    except Exception:  # noqa: BLE001
+        logger.debug("Quit handler not registered", exc_info=True)
     try:
         _crash.install_qt_message_handler()      # Qt's own warnings ("QThread: Destroyed while ...") into the log file
     except Exception:  # noqa: BLE001
@@ -647,21 +680,51 @@ def main():
             except Exception:
                 logger.debug("autosave thread did not stop cleanly", exc_info=True)
         try:
-            stop_ai_threads(config)
+            for _w in app.topLevelWidgets():     # nothing may look frozen while the (bounded) teardown runs
+                _w.hide()
         except Exception:
-            logger.exception("Error stopping AI threads during shutdown")
-        try:
-            from core import esp_server
-            if esp_server.is_running():
-                esp_server.stop()
-        except Exception:
-            logger.exception("Error stopping Web ESP server during shutdown")
-        try:
+            logger.debug("could not hide the windows", exc_info=True)
+
+        def _stop_web_control() -> None:
             from core import web_control_server
             if web_control_server.is_running():
                 web_control_server.stop()
-        except Exception:
-            logger.exception("Error stopping Web Control server during shutdown")
+
+        def _stop_web_esp() -> None:
+            from core import esp_server
+            if esp_server.is_running():
+                esp_server.stop()
+
+        def _release_devices() -> None:
+            """Give every input device back, each one independently: an injected button must never stay held."""
+            from win_utils import disconnect_makcu, disconnect_xbox
+            from win_utils.arduino_mouse import disconnect_arduino
+            from win_utils.vigem_network import disconnect_vigem_network
+            for name, fn in (("MAKCU", disconnect_makcu), ("Arduino", disconnect_arduino),
+                             ("Xbox", disconnect_xbox), ("ViGEm network", disconnect_vigem_network)):
+                try:
+                    fn()
+                except Exception:
+                    logger.warning("Could not release %s during shutdown", name, exc_info=True)
+
+        def _stop_gui_workers() -> None:
+            from gui.fluent_app.components import workers
+            workers.stop_all(timeout_ms=1500)
+
+        def _cancel_build() -> None:
+            from core import app_controller
+            app_controller.cancel_conversion()   # a TensorRT build must not outlive the app as an orphan process
+
+        # The control plane first: it must not accept ai_start / model changes while the AI is being stopped.
+        from core.shutdown import run_steps
+        run_steps([
+            ("web control", _stop_web_control),
+            ("TensorRT build", _cancel_build),
+            ("AI threads", lambda: stop_ai_threads(config)),
+            ("web ESP", _stop_web_esp),
+            ("input devices", _release_devices),
+            ("GUI workers", _stop_gui_workers),
+        ], deadline_s=15.0)
         try:
             save_config(config)
         except Exception:

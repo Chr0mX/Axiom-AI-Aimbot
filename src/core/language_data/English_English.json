@@ -922,5 +922,8 @@
   "test_heart_running": "The test is still running.",
   "ndi_installing_title": "Installing the NDI runtime",
   "ndi_installing_desc": "This can take a minute. Axiom keeps working meanwhile.",
-  "ndi_installed_title": "NDI runtime installed"
+  "ndi_installed_title": "NDI runtime installed",
+  "trt_cancel": "Cancel",
+  "trt_convert_cancelled": "Conversion cancelled",
+  "trt_already_running": "A build is already running."
 }

@@ -57,6 +57,13 @@ def hud_model_dir() -> str:
     return os.path.join(project_root(), "Model_Hud")
 
 
+def embedded_python() -> str:
+    """The embedded interpreter (<Axiom>/src/python/python.exe) when it exists, else the running one."""
+    import sys
+    exe = os.path.join(src_dir(), "python", "python.exe")
+    return exe if os.path.exists(exe) else sys.executable
+
+
 def trt_installer_path() -> str:
     """The launcher that installs TensorRT (it may not exist in every distribution)."""
     return os.path.join(project_root(), "Install TensorRT.bat")
