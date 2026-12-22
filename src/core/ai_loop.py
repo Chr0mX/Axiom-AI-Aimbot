@@ -23,6 +23,7 @@ from . import ai_aiming
 from . import pipeline_stats as _ps
 from . import startup_timing as _startup_timing
 from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
+from .makcu_buttons import button_held as _button_held
 from .data_collection import Collector as _DataCollector
 from .ai_aiming import process_aiming
 from .target_relations import TargetRelations, link_endpoints
@@ -108,17 +109,7 @@ _CAPTURE_REINIT_INTERVAL_S = 2.0
 _active_loop_token: object | None = None
 
 
-def _makcu_button_held(mm, name: str) -> bool:
-    """MAKCU stream button state for a config button name."""
-    if name == 'rmb':
-        return mm.rmb_held
-    if name == 'mmb':
-        return mm.mmb_held
-    if name == 'side1':
-        return mm.side1_held
-    if name == 'side2':
-        return mm.side2_held
-    return mm.lmb_held
+_makcu_button_held = _button_held      # one mapping shared with the status panel (core/makcu_buttons.py)
 
 
 def _sync_makcu_features(config: Config) -> None:
@@ -1246,9 +1237,11 @@ def ai_logic_loop(
                 # Unreduced set — same list the in-game overlay draws from, used
                 # by Web ESP so it isn't narrowed down by single_target_mode.
                 config.latest_all_boxes = all_boxes
-                # New inference result: lets the Web ESP broadcaster send immediately instead of polling.
-                config.detection_seq = (int(getattr(config, 'detection_seq', 0)) + 1) & 0x7FFFFFFF
                 config.latest_all_confidences = all_confidences
+                # New inference result: lets the Web ESP broadcaster send immediately instead of polling.
+                # Bumped AFTER both lists are in place: the broadcaster wakes on this counter, and bumping it
+                # first let it send the new boxes with the previous frame's confidences.
+                config.detection_seq = (int(getattr(config, 'detection_seq', 0)) + 1) & 0x7FFFFFFF
 
                 # Data collection (off unless switched on): saves the raw frame these detections came from.
                 if getattr(config, 'data_collection_enabled', False) or _collector.active:

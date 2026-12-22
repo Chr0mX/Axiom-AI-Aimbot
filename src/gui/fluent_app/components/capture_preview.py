@@ -46,12 +46,14 @@ def _frame_to_pixmap(frame, max_w: int, max_h: int) -> "QPixmap | None":
     )
 
 
-def _apply_crop(frame, config) -> "frame":
-    """Return frame cropped to detection region if the crop toggle is on."""
+def _apply_crop(frame, config, region=None) -> "frame":
+    """Return frame cropped to detection region if the crop toggle is on. ``region`` is the one published
+    together with ``frame`` (screen_capture.get_preview()); without it the latest region is read."""
     from core.screen_capture import get_preview_region
     if not getattr(config, 'preview_crop_to_detection', False):
         return frame
-    region = get_preview_region()
+    if region is None:
+        region = get_preview_region()
     if not region:
         return frame
     l = max(0, int(region.get('left', 0)))
@@ -231,13 +233,13 @@ class PreviewPopOutWindow(_FpsMixin, QDialog):
             else:
                 self._label.setText(t("preview_no_signal", "No signal"))
             return
-        from core.screen_capture import get_preview_frame
-        frame = get_preview_frame()
+        from core.screen_capture import get_preview
+        frame, region = get_preview()
         if frame is None:
             self._label.setText(t("preview_no_signal", "No signal"))
             return
         try:
-            frame = _apply_crop(frame, self._config)
+            frame = _apply_crop(frame, self._config, region)
         except Exception:
             pass
         pixmap = _frame_to_pixmap(frame, pw, ph)
@@ -422,14 +424,14 @@ class CapturePreviewPanel(_FpsMixin, QWidget):
             # Not reading frames lets the capture side stop drawing them
             # (see screen_capture.preview_wanted()).
             return
-        from core.screen_capture import get_preview_frame
-        frame = get_preview_frame()
+        from core.screen_capture import get_preview
+        frame, region = get_preview()
         if frame is None:
             self._frame_label.setText(t("preview_no_signal", "No signal"))
             return
         try:
             if self._config is not None:
-                frame = _apply_crop(frame, self._config)
+                frame = _apply_crop(frame, self._config, region)
         except Exception:
             pass
         pw = max(160, self._frame_label.width())

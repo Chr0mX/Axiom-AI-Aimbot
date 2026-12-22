@@ -28,7 +28,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
-from .ai_loop_utils import get_capture_dimensions, get_effective_detect_range_size
+import math
+
+from .aim_point import calculate_aim_target
+from .ai_loop_utils import calculate_detection_region, get_capture_dimensions, get_effective_detect_range_size
 from .anchor_fov import anchor_fov_active, fov_center
 from .anchor_prediction import anchor_active
 from . import remote_recorder
@@ -168,17 +171,39 @@ def _build_snapshot() -> dict:
     else:
         screen_w, screen_h = cap_w, cap_h
 
-    def _boxes(raw) -> List[List[int]]:
+    aim_part = str(getattr(c, "aim_part", "head"))
+    head_ratio = float(getattr(c, "head_height_ratio", 0.26))
+
+    def _boxes(raw, aim_out: Optional[list] = None) -> List[List[int]]:
+        """Shifted integer boxes; when ``aim_out`` is given, the aim point of each kept box is appended to it
+        (same shift, from the one real formula so the page never re-implements it). A box that cannot be
+        converted (missing / non-finite value) is dropped from both lists together, keeping them aligned."""
         out = []
         for b in (raw or []):
             try:
-                out.append([
-                    int(b[0]) + offset_x, int(b[1]) + offset_y,
-                    int(b[2]) + offset_x, int(b[3]) + offset_y,
-                ])
-            except (TypeError, ValueError, IndexError):
+                box = [int(b[0]) + offset_x, int(b[1]) + offset_y, int(b[2]) + offset_x, int(b[3]) + offset_y]
+                aim = None
+                if aim_out is not None:
+                    ax, ay = calculate_aim_target([float(b[0]), float(b[1]), float(b[2]), float(b[3])],
+                                                  aim_part, head_ratio, c)
+                    aim = [round(ax + offset_x, 1), round(ay + offset_y, 1)]
+            except (TypeError, ValueError, IndexError, OverflowError):
                 continue
+            out.append(box)
+            if aim_out is not None:
+                aim_out.append(aim)
         return out
+
+    # The region the detector really crops (clipped at the screen edge), shifted like the boxes.
+    try:
+        _reg = calculate_detection_region(c, int(getattr(c, "crosshairX", 0)), int(getattr(c, "crosshairY", 0)))
+        detect_region = ({"x": int(_reg["left"]) + offset_x, "y": int(_reg["top"]) + offset_y,
+                          "w": int(_reg["width"]), "h": int(_reg["height"])}
+                         if _reg["width"] > 0 and _reg["height"] > 0 else None)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        detect_region = None
+    aim_points: list = []
+    box_list = _boxes(getattr(c, "latest_all_boxes", []), aim_points)
 
     locked = getattr(c, "display_locked_box", None)
     try:
@@ -186,7 +211,7 @@ def _build_snapshot() -> dict:
             int(locked[0]) + offset_x, int(locked[1]) + offset_y,
             int(locked[2]) + offset_x, int(locked[3]) + offset_y,
         ] if locked else None
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):
         locked = None
 
     # Predicted aim point (post prediction/Kalman): only while a lock exists and prediction or
@@ -198,7 +223,7 @@ def _build_snapshot() -> dict:
                 "x": int(getattr(c, "aim_predicted_x", 0.0)) + offset_x,
                 "y": int(getattr(c, "aim_predicted_y", 0.0)) + offset_y,
             }
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             aim_predicted = None
 
     # Anchor Prediction debug overlay: actual/predicted box and centres, velocity, confidence
@@ -320,7 +345,12 @@ def _build_snapshot() -> dict:
         },
         # Unreduced by single_target_mode — matches what the in-game overlay draws,
         # so Web ESP always shows every detection regardless of aiming mode.
-        "boxes": _boxes(getattr(c, "latest_all_boxes", [])),
+        "boxes": box_list,
+        # Aim point of each box above (same index): the real calculate_aim_target, so the page's X marker and
+        # tracer end point include the Aim X/Y offsets, adaptive ratio and posture-aware targeting.
+        "aim_points": aim_points,
+        # The real detection crop (calculate_detection_region), not a square re-derived around the crosshair.
+        "detect_region": detect_region,
         "confidences": [float(x) for x in (getattr(c, "latest_all_confidences", []) or [])],
         "aim_predicted": aim_predicted,
         "anchor": anchor,
@@ -684,6 +714,27 @@ def _update_fps_counters() -> None:
         _fps_last_t = now_t
 
 
+def _finite_only(obj):
+    """Copy of a JSON-able structure with every non-finite float replaced by None."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite_only(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite_only(v) for v in obj]
+    return obj
+
+
+def _encode_snapshot(snapshot: dict) -> str:
+    """JSON text of a snapshot that a browser's JSON.parse always accepts. ``json.dumps`` writes a bare NaN /
+    Infinity for a non-finite float, which is not JSON: the page dropped the whole frame and looked frozen.
+    The strict dump is the fast path; only a snapshot that actually holds one is copied with those set to null."""
+    try:
+        return json.dumps(snapshot, separators=(",", ":"), allow_nan=False)
+    except ValueError:
+        return json.dumps(_finite_only(snapshot), separators=(",", ":"), allow_nan=False)
+
+
 def _broadcast_loop():
     _timer_resolution(True)
     try:
@@ -700,8 +751,13 @@ def _broadcast_loop():
                     senders = list(_clients.values())
                 if senders:
                     try:
-                        frame = _ws_encode_text(json.dumps(_build_snapshot(), separators=(",", ":")))
+                        frame = _ws_encode_text(_encode_snapshot(_build_snapshot()))
                     except Exception:
+                        # Was silent: the page just stopped updating with nothing in the log.
+                        from .logging_config import log_throttled
+                        log_throttled(logger, "esp.snapshot", logging.WARNING,
+                                      "[WebESP] Could not build/encode a snapshot; this frame is skipped",
+                                      exc_info=True)
                         frame = None
                     if frame is not None:
                         for sender in senders:

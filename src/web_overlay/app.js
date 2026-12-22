@@ -17,6 +17,10 @@
 
   // Latest decoded state (null until first packet).
   let state = null;
+  // When the newest packet arrived. The server sends at least a 10 Hz heartbeat, so silence this long on a socket
+  // that is still open means the host stopped answering: the picture is stale, not current.
+  let lastRecvT = 0;
+  const STALE_MS = 2500;
   // Render-side FPS + packet-rate tracking for the HUD.
   // Newest undecoded packet (JSON text). Decoding happens once per drawn frame in render(), so
   // a burst of packets between two frames costs one JSON.parse, not one each.
@@ -161,10 +165,13 @@
     const url = `ws://${location.hostname}:${WS_PORT}/`;
     ws = new WebSocket(url);
     ws.onopen  = () => { connected = true; badgeKey = null; };
-    ws.onclose = () => { connected = false; setStatus(false); setTimeout(connect, 1000); };
+    // Dropping `state` on close matters: render() draws whatever `state` holds, so without this the last boxes,
+    // FOV and HUD stayed on screen for as long as the badge said "disconnected".
+    ws.onclose = () => { connected = false; state = null; pendingRaw = null; setStatus(false); setTimeout(connect, 1000); };
     ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onmessage = (ev) => {
       pendingRaw = ev.data;      // keep only the newest; decoded in render()
+      lastRecvT = performance.now();
       packets++;
     };
   }
@@ -262,7 +269,10 @@
     return (nx - tcx) ** 2 + (ny - tcy) ** 2 <= 1.0;
   }
 
-  function aimPoint(x1, y1, x2, y2, st) {
+  // Fallback only (an older server sends no `aim_points`): the server computes the real aim point with
+  // core.aim_point.calculate_aim_target, which also applies the Aim X/Y offsets, adaptive ratio and posture-aware
+  // targeting this copy does not know about.
+  function aimPointLocal(x1, y1, x2, y2, st) {
     const w = x2 - x1, h = y2 - y1;
     const tx = x1 + w * 0.5;
     let ty;
@@ -276,14 +286,18 @@
       // center / smart — uses custom Y offset
       ty = y1 + h * ((st.aim_custom_y_pct ?? 50) / 100);
     }
-    const r = Math.max(3, Math.min(6, w / 8));
+    return [tx, ty];
+  }
+
+  // The red X at the aim point (the in-game overlay draws it for every box, tracer or not).
+  function drawAimMarker(tx, ty, boxW) {
+    const r = Math.max(3, Math.min(6, boxW / 8));
     ctx.strokeStyle = "rgba(255,80,80,0.86)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(tx - r, ty - r); ctx.lineTo(tx + r, ty + r);
     ctx.moveTo(tx + r, ty - r); ctx.lineTo(tx - r, ty + r);
     ctx.stroke();
-    return [tx, ty];
   }
 
   // ── Rounded rect helper ────────────────────────────────────────
@@ -303,17 +317,33 @@
   }
 
   // ── Render loop ────────────────────────────────────────────────
+  // The loop must outlive any single bad frame: an exception inside renderFrame() (a packet missing a field,
+  // a canvas call with a bad argument) used to skip the requestAnimationFrame at the bottom and freeze the
+  // overlay until the page was reloaded. The reschedule is now in `finally`.
+  let lastRenderErr = 0;
   function render() {
+    try {
+      renderFrame();
+    } catch (e) {
+      const now = performance.now();
+      if (now - lastRenderErr > 5000) { lastRenderErr = now; console.error("overlay render error:", e); }
+    } finally {
+      requestAnimationFrame(render);
+    }
+  }
+
+  function renderFrame() {
     if (pendingRaw !== null) {
       try { state = JSON.parse(pendingRaw); } catch (e) { /* ignore malformed */ }
       pendingRaw = null;
       if (window.AxiomRec && state) AxiomRec.onSnapshot(state);   // Mouse Profile recorder announcement
     }
+    // Silence on an open socket = stale picture: show the placeholders instead of the last frame.
+    if (state && performance.now() - lastRecvT > STALE_MS) state = null;
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     ctx.clearRect(0, 0, view.w, view.h);
     if (window.AxiomRec && AxiomRec.active()) {     // the recorder owns the whole canvas while it is up
       AxiomRec.draw(ctx, view.w, view.h);
-      requestAnimationFrame(render);
       return;
     }
     if (connected) setStatus(true, state && state.settings);
@@ -333,13 +363,17 @@
       // Detect range — sx === sy (see scaler()), so this stays a true
       // square/circle regardless of the browser window's own aspect ratio.
       if (st.show_detect_range) {
-        const rsx = st.detect_range_size * sx, rsy = st.detect_range_size * sy;
+        // The region the detector really crops (clipped at the screen edge), when the server sends it;
+        // otherwise a square of detect_range_size centred on the crosshair, as before.
+        const dr = state.detect_region;
+        const rsx = (dr ? dr.w : st.detect_range_size) * sx, rsy = (dr ? dr.h : st.detect_range_size) * sy;
+        const rcx = dr ? X(dr.x) + rsx / 2 : cx, rcy = dr ? Y(dr.y) + rsy / 2 : cy;
         ctx.strokeStyle = "rgba(120,120,120,0.7)";
         ctx.lineWidth = st.detect_range_line_thickness || 1;
         if (st.fov_circle_filter_enabled) {
-          ctx.beginPath(); ctx.ellipse(cx, cy, rsx / 2, rsy / 2, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.ellipse(rcx, rcy, rsx / 2, rsy / 2, 0, 0, Math.PI * 2); ctx.stroke();
         } else {
-          ctx.strokeRect(cx - rsx / 2, cy - rsy / 2, rsx, rsy);
+          ctx.strokeRect(rcx - rsx / 2, rcy - rsy / 2, rsx, rsy);
         }
       }
 
@@ -451,8 +485,12 @@
             ctx.fillText(`${Math.round(conf * 100)}%`, x1 - 4, y1 - 6);
           }
 
+          // Aim point: from the server (the real formula) when present, else the local fallback.
+          const srvAim = state.aim_points && state.aim_points[i];
+          const [tx, ty] = srvAim ? [X(srvAim[0]), Y(srvAim[1])] : aimPointLocal(x1, y1, x2, y2, st);
+          drawAimMarker(tx, ty, x2 - x1);
+
           if (st.show_tracer_line && inFov) {
-            const [tx, ty] = aimPoint(x1, y1, x2, y2, st);
             ctx.strokeStyle = "rgba(0,220,255,0.5)"; ctx.lineWidth = st.tracer_line_thickness || 2;
             ctx.beginPath();
             if (st.tracer_from_bottom) ctx.moveTo(X(state.screen.w / 2), Y(state.screen.h));   // bottom-center of the screen
@@ -595,8 +633,6 @@
     const now = performance.now();
     if (now - fpsT >= 500) { drawFps = Math.round((frames * 1000) / (now - fpsT)); frames = 0; fpsT = now; }
     if (now - packetsT >= 500) { dataHz = Math.round((packets * 1000) / (now - packetsT)); packets = 0; packetsT = now; }
-
-    requestAnimationFrame(render);
   }
 
   // ── HUD draw ───────────────────────────────────────────────────

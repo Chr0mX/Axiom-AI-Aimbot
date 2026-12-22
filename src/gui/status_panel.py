@@ -820,7 +820,10 @@ class StatusPanel(QWidget):
             try:
                 from win_utils.makcu_mouse import is_makcu_connected, makcu_mouse as _mmd
                 if is_makcu_connected():
-                    _btn_held = _mmd.rmb_held if _mm_btn == 'rmb' else _mmd.lmb_held
+                    # The same mapping ai_loop uses (lmb/rmb/mmb/side1/side2). This used to test only rmb, so
+                    # a middle/side trigger showed "Aiming" while LEFT was held.
+                    from core.makcu_buttons import button_held
+                    _btn_held = button_held(_mmd, _mm_btn)
                     current_aim = self.config.AimToggle and (
                         bool(getattr(self.config, 'always_aim', False)) or _btn_held
                     )

@@ -8,6 +8,8 @@ rules in JS. Pure Python: no Qt/cv2 import, so it is testable anywhere.
 
 from __future__ import annotations
 
+import math
+
 MAX_THICKNESS = 10
 MAX_CORNER_PCT = 50
 
@@ -21,7 +23,13 @@ def box_thickness(config, confidence: float) -> int:
     fixed = int(getattr(config, 'box_line_thickness', 0) or 0)
     if fixed > 0:
         return min(MAX_THICKNESS, fixed)
-    return max(1, min(3, 1 + round(float(confidence) * 2)))
+    try:
+        c = float(confidence)
+    except (TypeError, ValueError):
+        c = 0.0
+    if not math.isfinite(c):
+        c = 0.0                                  # round(nan) raises: a non-finite confidence must not abort a paint
+    return max(1, min(3, 1 + round(max(0.0, min(1.0, c)) * 2)))
 
 
 def highlight_thickness(config, auto: int) -> int:

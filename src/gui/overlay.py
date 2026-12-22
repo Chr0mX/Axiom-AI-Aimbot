@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import queue
 import time
 from typing import TYPE_CHECKING
 
@@ -12,8 +11,12 @@ from PyQt6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QBrush
 from PyQt6.QtCore import Qt, QTimer, QPointF
 import ctypes
 
-# Pure module (no Qt/Windows imports): the FOV centre every drawing/in-FOV test here uses.
+# Pure modules (no Qt/Windows imports): the FOV centre every drawing/in-FOV test here uses, the one aim-point
+# formula the real aiming uses, and the overlay's data feed (newest-result drain, paired boxes/confidences,
+# non-finite filtering, expiry).
+from core.aim_point import calculate_aim_target as _aim_point
 from core.anchor_fov import anchor_fov_active, fov_center
+from core.overlay_feed import OverlayFeed, stale_after_s
 
 if TYPE_CHECKING:
     pass
@@ -26,20 +29,10 @@ except ImportError:
     HAS_THEME_COLORS = False
 
 
-_calculate_aim_target = None
-
-
 def _get_calculate_aim_target():
-    """Lazily import ai_aiming.calculate_aim_target so the overlay uses the exact
-    same aim-point formula (custom part, adaptive-ratio, posture-aware) the real
-    aiming logic uses, instead of a duplicated/drifted copy. Deferred because
-    ai_aiming.py transitively imports win_utils (win32api), which isn't
-    importable off Windows."""
-    global _calculate_aim_target
-    if _calculate_aim_target is None:
-        from core.ai_aiming import calculate_aim_target
-        _calculate_aim_target = calculate_aim_target
-    return _calculate_aim_target
+    """The exact aim-point formula the real aiming uses (custom part, adaptive ratio, posture-aware, X/Y
+    offsets). It lives in the pure core.aim_point, so no win32 import is needed any more."""
+    return _aim_point
 
 
 _ellipse_intersects_bbox = None
@@ -210,9 +203,9 @@ class PyQtOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         
         self.setGeometry(0, 0, config.width, config.height)
-        self.boxes = []
-        self.confidences = []
-        
+        self.feed = OverlayFeed()
+        self._was_active = False       # AimToggle at the last tick: the on->off edge needs one clearing repaint
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_overlay)
         
@@ -223,6 +216,14 @@ class PyQtOverlay(QWidget):
         
         self.show()
         self.set_click_through()
+
+    @property
+    def boxes(self):
+        return self.feed.boxes
+
+    @property
+    def confidences(self):
+        return self.feed.confidences
 
     def set_click_through(self):
         try:
@@ -250,28 +251,19 @@ class PyQtOverlay(QWidget):
             self.timer.setInterval(desired_interval)
             self._last_timer_interval_ms = desired_interval
 
-        new_boxes = None
-        new_confidences = None
-        
-        try:
-            new_boxes = self.boxes_queue.get_nowait()
-        except queue.Empty:
-            pass
-            
-        try:
-            new_confidences = self.confidences_queue.get_nowait()
-        except queue.Empty:
-            pass
-        
-        # Update display data
-        if new_boxes is not None:
-            self.boxes = new_boxes
-        if new_confidences is not None:
-            self.confidences = new_confidences
-            
-        # Redraw only when feature is enabled
-        if self.config.AimToggle:
+        # Newest result of each queue (the old code popped one per tick, so with max_queue_size > 1 it always
+        # lagged the producer), boxes and confidences kept as a pair, non-finite boxes dropped, and the boxes
+        # expired if the producer stops publishing (AI loop stopped/crashed).
+        self.feed.poll(self.boxes_queue, self.confidences_queue)
+        self.feed.expire(stale_after_s(getattr(self.config, 'detect_interval', 0.0)))
+
+        # Redraw only while the feature is enabled — but ONE more time on the on->off edge: paintEvent returns
+        # without drawing while AimToggle is off, and without a repaint the layered window keeps showing the
+        # last frame (boxes, FOV) until something else invalidates it.
+        active = bool(self.config.AimToggle)
+        if active or self._was_active:
             self.update()
+        self._was_active = active
 
     def draw_corner_box(self, painter, x1, y1, x2, y2):
         """Draw L-shaped corner brackets scaled to target size."""
@@ -400,21 +392,20 @@ class PyQtOverlay(QWidget):
 
         # 繪製 AI 偵測範圍（使用主題顏色）
         if show_detect_range:
-            cx, cy = self.config.crosshairX, self.config.crosshairY
-            range_size = int(getattr(self.config, 'detect_range_size', self.config.height))
-            fov_lower_bound = max(int(self.config.fov_size), int(getattr(self.config, 'fov_height', self.config.fov_size)))
-            range_size = max(fov_lower_bound, min(int(self.config.height), range_size))
-            half = range_size // 2
-            x1 = int(cx - half)
-            y1 = int(cy - half)
+            # The region the detector really crops (calculate_detection_region, the same call ai_loop makes):
+            # clipped to the screen edge when the crosshair sits near one (fov_follow_mouse), instead of a full-size
+            # square re-derived here that ran off-screen while the real crop did not.
+            from core.ai_loop_utils import calculate_detection_region
+            reg = calculate_detection_region(self.config, int(self.config.crosshairX), int(self.config.crosshairY))
             detect_range_color = OverlayColors.get_detect_range_color()
             from core.box_style import detect_range_thickness
             pen_range = QPen(detect_range_color, detect_range_thickness(self.config))
             painter.setPen(pen_range)
-            if getattr(self.config, 'fov_circle_filter_enabled', False):
-                painter.drawEllipse(x1, y1, int(range_size), int(range_size))
-            else:
-                painter.drawRect(x1, y1, int(range_size), int(range_size))
+            if reg['width'] > 0 and reg['height'] > 0:
+                if getattr(self.config, 'fov_circle_filter_enabled', False):
+                    painter.drawEllipse(reg['left'], reg['top'], reg['width'], reg['height'])
+                else:
+                    painter.drawRect(reg['left'], reg['top'], reg['width'], reg['height'])
 
         # 繪製 FOV 框（只顯示四角）- 使用主題顏色
         if show_fov:
@@ -502,7 +493,7 @@ class PyQtOverlay(QWidget):
             from core.box_style import box_thickness
 
             for i, box in enumerate(self.boxes):
-                x1, y1, x2, y2 = map(int, box)
+                x1, y1, x2, y2 = map(int, box)           # finite by construction (OverlayFeed.sanitize)
                 conf = float(self.confidences[i]) if i < len(self.confidences) else 0.5
                 # Auto: 1-3 px by confidence; or the fixed box_line_thickness.
                 thickness = box_thickness(self.config, conf)
@@ -523,12 +514,16 @@ class PyQtOverlay(QWidget):
 
                 if show_confidence and i < len(self.confidences):
                     painter.setPen(pen_text)
-                    painter.drawText(x1 - 20, y1 - 15, f"{conf:.0%}")
+                    # Above the box, or just inside its top edge when the box touches the top of the screen
+                    # (the label used to be clipped for any box within 15 px of the top).
+                    painter.drawText(x1 - 20, y1 - 15 if y1 >= 27 else y1 + 14, f"{conf:.0%}")
 
                 # Draw X at the inferred head / aim point
                 box_w = x2 - x1
-                tx, ty = calc_target([x1, y1, x2, y2], aim_part, head_h_ratio, self.config)
-                tx, ty = int(tx), int(ty)
+                # From the float box, like the tracer and the real aim: the int-truncated box moved this marker up
+                # to 1 px away from where the aim (and the tracer line) actually go.
+                tx, ty = calc_target(list(box), aim_part, head_h_ratio, self.config)
+                tx, ty = int(round(tx)), int(round(ty))
                 r = max(3, min(6, box_w // 8))   # arm length scales with box width
                 painter.setPen(pen_aim_x)
                 painter.drawLine(tx - r, ty - r, tx + r, ty + r)
@@ -539,7 +534,7 @@ class PyQtOverlay(QWidget):
         if show_boxes and _lb:
             try:
                 lx1, ly1, lx2, ly2 = (int(v) for v in _lb[:4])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):      # also int(nan) / int(inf)
                 lx1 = None
             if lx1 is not None:
                 _decaying = bool(getattr(self.config, 'display_locked_box_is_decaying', False))
@@ -564,13 +559,17 @@ class PyQtOverlay(QWidget):
         # aim_prediction_active stays False and nothing extra is drawn.
         if (getattr(self.config, 'show_aim_prediction_marker', True)
                 and getattr(self.config, 'aim_prediction_active', False)):
-            px = int(getattr(self.config, 'aim_predicted_x', 0.0))
-            py = int(getattr(self.config, 'aim_predicted_y', 0.0))
-            pred_color = OverlayColors.get_predicted_aim_marker_color()
-            from core.box_style import aim_marker_thickness
-            painter.setPen(QPen(pred_color, aim_marker_thickness(self.config)))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(px - 7, py - 7, 14, 14)
+            try:
+                px = int(getattr(self.config, 'aim_predicted_x', 0.0))
+                py = int(getattr(self.config, 'aim_predicted_y', 0.0))
+            except (TypeError, ValueError, OverflowError):      # a non-finite prediction must not abort paint
+                px = py = None
+            if px is not None:
+                pred_color = OverlayColors.get_predicted_aim_marker_color()
+                from core.box_style import aim_marker_thickness
+                painter.setPen(QPen(pred_color, aim_marker_thickness(self.config)))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(px - 7, py - 7, 14, 14)
 
         self._draw_anchor_fov(painter)
         self._draw_anchor_debug(painter)

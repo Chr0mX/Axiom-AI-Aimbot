@@ -16,6 +16,7 @@ import cv2
 import mss
 import numpy as np
 
+from .aim_point import calculate_aim_target
 from .anchor_fov import anchor_fov_active, fov_center
 from .logging_config import log_throttled
 from . import pipeline_stats as _pipeline_stats
@@ -103,6 +104,22 @@ _DECODE_DEMAND_HOLD_S = 0.5
 def set_preview_frame(frame: np.ndarray) -> None:
     with _preview_lock:
         _preview_cell[0] = frame
+
+
+def set_preview(frame: np.ndarray, region: "dict | None") -> None:
+    """Publish a preview frame and the detection region it was drawn for in ONE lock acquisition, so a reader
+    (the Qt preview panel's crop-to-detection) can never pair frame N with region N-1."""
+    with _preview_lock:
+        _preview_cell[0] = frame
+        _preview_region_cell[0] = region
+
+
+def get_preview() -> "tuple[np.ndarray | None, dict | None]":
+    """The preview frame together with the region it was drawn for (one lock acquisition; demand-stamped like
+    get_preview_frame())."""
+    with _preview_lock:
+        _preview_last_read[0] = time.perf_counter()
+        return _preview_cell[0], _preview_region_cell[0]
 
 
 def get_preview_frame() -> "np.ndarray | None":
@@ -601,22 +618,32 @@ def _draw_detection_overlay(
     if bool(getattr(cfg, 'show_tracer_line', False)):
         tracer_boxes = list(getattr(cfg, 'latest_boxes', []) or [])
         tracer_use_circle = bool(getattr(cfg, 'fov_circle_filter_enabled', False))
-        tracer_half_x = max(1, int(getattr(cfg, 'fov_effective_size', getattr(cfg, 'fov_size', 220))) // 2)
-        tracer_half_y = max(1, int(getattr(cfg, 'fov_effective_height', getattr(cfg, 'fov_height', getattr(cfg, 'fov_size', 220)))) // 2)
+        # Same in-FOV test (box ∩ FOV, not "box centre inside") and same end point (the aim point, not the
+        # box centre) as the in-game overlay and the real target filter, so a tracer is drawn exactly for the
+        # boxes the aim can select, and ends where the aim goes.
+        tracer_half_x = float(getattr(cfg, 'fov_effective_size', getattr(cfg, 'fov_size', 220))) / 2.0
+        tracer_half_y = float(getattr(cfg, 'fov_effective_height',
+                                      getattr(cfg, 'fov_height', getattr(cfg, 'fov_size', 220)))) / 2.0
+        tracer_ellipse = _get_ellipse_intersects_bbox() if tracer_use_circle else None
+        tracer_aim_part = str(getattr(cfg, 'aim_part', 'head'))
+        tracer_head_ratio = float(getattr(cfg, 'head_height_ratio', 0.26))
         for box in tracer_boxes:
             try:
-                x1, y1, x2, y2 = [int(v) for v in box]
+                x1, y1, x2, y2 = [float(v) for v in box]
             except Exception:
                 continue
-            bx = (x1 + x2) // 2
-            by = (y1 + y2) // 2
+            if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
+                continue
             if tracer_use_circle:
-                in_reach = (((bx - fcx) / tracer_half_x) ** 2 + ((by - fcy) / tracer_half_y) ** 2) <= 1.0
+                in_reach = tracer_ellipse(float(fcx), float(fcy), tracer_half_x, tracer_half_y, x1, y1, x2, y2)
             else:
-                in_reach = abs(bx - fcx) <= tracer_half_x and abs(by - fcy) <= tracer_half_y
+                in_reach = (x1 < fcx + tracer_half_x and x2 > fcx - tracer_half_x and
+                            y1 < fcy + tracer_half_y and y2 > fcy - tracer_half_y)
             if in_reach:
+                bx, by = calculate_aim_target([x1, y1, x2, y2], tracer_aim_part, tracer_head_ratio, cfg)
                 origin = (w // 2, h - 1) if bool(getattr(cfg, 'tracer_from_bottom', False)) else (cx, cy)
-                cv2.line(frame, origin, (bx, by), _c(255, 255, 255), tracer_thickness(cfg), cv2.LINE_AA)
+                cv2.line(frame, origin, (int(round(bx)), int(round(by))), _c(255, 255, 255),
+                         tracer_thickness(cfg), cv2.LINE_AA)
 
     # Target link (core/target_relations.py): near -> far line between the two competing detections,
     # a filled dot on the near aim point and a ring on the far one (two colour halves; no gradient in cv2).
@@ -1493,8 +1520,7 @@ class _UVCPreviewThread(threading.Thread):
                     preview = self._draw_overlay(frame.copy(), region)
                     # Share the overlay-rendered frame with the Qt preview
                     # panel (before any crop so the panel can apply its own).
-                    set_preview_frame(preview)
-                    set_preview_region(region)
+                    set_preview(preview, region)
                 except Exception:
                     log_throttled(logger, "uvc_preview.frame", logging.WARNING,
                                   "[UVC] Rendering the preview frame failed; the preview is stale "

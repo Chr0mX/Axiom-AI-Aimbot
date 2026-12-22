@@ -317,6 +317,7 @@ class KeysPage(BasePage):
         self._makcuAutoFailedSet = ""    # background retry: this candidate set failed; skip it for 30 s / until it changes
         self._makcuAutoTryingSet = ""
         self._makcuAutoFailedAt = 0.0
+        self._makcuLinkShown = ""         # the connection path the status label was last drawn for
         self._makcuConnectManual = False  # the connect in flight was asked for by the user (report a failure)
         self._view = 'keys'                   # 'keys' | 'mouse' (segmented tab at the top of the page)
         self._wanted: dict = {}               # group -> visibility its own rules want (before the tab gate)
@@ -1533,7 +1534,14 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         try:
             from win_utils.makcu_mouse import is_makcu_connected
             connected = is_makcu_connected()
-            if connected != self._isMakcuConnected:
+            # Also when only the connection PATH changed (Direct <-> Forwarding, another port): the label
+            # names it, and a reconnect can complete between two ticks without the flag ever reading False.
+            link = ""
+            if connected:
+                from win_utils.makcu_mouse import makcu_connection_info
+                link = str(makcu_connection_info().get("summary", ""))
+            if connected != self._isMakcuConnected or link != self._makcuLinkShown:
+                self._makcuLinkShown = link
                 self._updateMakcuConnectionStatus()
             if not connected:
                 self.makcuAimStatusLabel.setText("—")
