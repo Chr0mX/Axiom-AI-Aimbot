@@ -1,6 +1,7 @@
 # capture_page.py
 """Capture Page — Screenshot Method, UVC, NDI, UDP, Preview settings"""
 
+import logging
 import os
 import socket
 import sys
@@ -22,6 +23,8 @@ from ..language_manager import t
 from core.hud_categories import CATEGORY_ORDER, CATEGORY_LABELS, parse_hud_status
 from core.paths import src_dir
 from core.uvc_engine import ENGINES, apply_engine, engine_from_config, saved_engine, video_format_choices
+
+logger = logging.getLogger(__name__)
 
 # DirectShow engine choice (core/uvc_engine.py): labels in ENGINES order.
 _UVC_ENGINE_LABELS = ("OpenCV (default)", "Native DLL (v2)", "FFmpeg subprocess")
@@ -1093,7 +1096,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         method = str(getattr(self._config, 'uvc_capture_method', 'msmf'))
         width = int(getattr(self._config, 'uvc_width', 1920))
         height = int(getattr(self._config, 'uvc_height', 1080))
-        print(f"[Capture][UVC] Probing supported resolutions/FPS (device={device}, method={method})...")
+        logger.info(f"[Capture][UVC] Probing supported resolutions/FPS (device={device}, method={method})...")
         self._uvc_probe_worker = _UvcProbeWorker(generation, device, method, width, height, parent=self)
         self._uvc_probe_worker.resultReady.connect(self._onUvcProbeResult)
         self._uvc_probe_worker.start()
@@ -1101,8 +1104,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
     def _onUvcProbeResult(self, generation, resolutions, fps_list, device_names=None):
         if generation != self._uvc_probe_generation:
             return  # superseded by a newer probe (device/resolution changed again)
-        print(f"[Capture][UVC] Found {len(resolutions)} supported resolution(s): {resolutions}")
-        print(f"[Capture][UVC] Supported FPS: {fps_list}")
+        logger.info(f"[Capture][UVC] Found {len(resolutions)} supported resolution(s): {resolutions}")
+        logger.info(f"[Capture][UVC] Supported FPS: {fps_list}")
 
         device_names = device_names or []
         configured_index = int(getattr(self._config, 'uvc_device_index', 0)) if self._config else 0
@@ -1193,14 +1196,14 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         selected source changed, or when asked (the Refresh button)."""
         if not self._config:
             return
-        print("[Capture][NDI] Refreshing available NDI sources...")
+        logger.info("[Capture][NDI] Refreshing available NDI sources...")
         try:
             from core.screen_capture import list_available_ndi_source_details
             source_details = list_available_ndi_source_details()
         except Exception as exc:
-            print(f"[Capture][NDI] Source discovery failed: {exc}")
+            logger.warning("[Capture][NDI] Source discovery failed: %s", exc)
             source_details = []
-        print(f"[Capture][NDI] Found {len(source_details)} source(s): "
+        logger.info(f"[Capture][NDI] Found {len(source_details)} source(s): "
               f"{[d.get('name', '') for d in source_details]}")
         current_name = self.ndiSourceCombo.currentData()
         if not isinstance(current_name, str):
@@ -1237,7 +1240,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             self._config.ndi_source_name = selected_name
             if changed or force_reconnect:
                 self._config.ndi_force_reconnect = True
-                print(f"[Capture][NDI] Reconnecting to '{selected_name}'...")
+                logger.info(f"[Capture][NDI] Reconnecting to '{selected_name}'...")
 
     def _getEmbeddedPythonExe(self) -> str:
         python_exe = os.path.join(src_dir(), "python", "python.exe")
@@ -1256,7 +1259,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             if capture_output:
                 result = subprocess.run(install_cmd, check=True, text=True, capture_output=True)
                 if result.stdout:
-                    print(f"[Dependency][{feature_name}][stdout]\n{result.stdout}")
+                    logger.info("[Dependency][%s][stdout]\n%s", feature_name, result.stdout)
             else:
                 subprocess.run(install_cmd, check=True, text=True)
             return True
@@ -1401,7 +1404,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             self._config.uvc_show_window = bool(checked)
             self._updateWeaponDetectVisibility()
         method = str(getattr(self._config, 'screenshot_method', '?')) if self._config else '?'
-        print(f"[Capture][Preview] Preview window {'ENABLED' if checked else 'DISABLED'} "
+        logger.info(f"[Capture][Preview] Preview window {'ENABLED' if checked else 'DISABLED'} "
               f"(method={method}); applies on next capture re-init (~0.5s).")
         win = self.window()
         if hasattr(win, 'updatePreviewPanelVisibility'):
@@ -1410,7 +1413,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
     def _onPreviewCropChanged(self, checked):
         if self._config:
             self._config.preview_crop_to_detection = bool(checked)
-        print(f"[Capture][Preview] Crop-to-detection {'ENABLED' if checked else 'DISABLED'}; "
+        logger.info(f"[Capture][Preview] Crop-to-detection {'ENABLED' if checked else 'DISABLED'}; "
               f"preview window resizes live.")
 
     def _onAlwaysOnTopChanged(self, checked):
@@ -1421,7 +1424,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         cap = {'uncapped': 0, '30': 30, '60': 60}.get(routeKey, 0)
         if self._config:
             self._config.preview_fps_cap = cap
-        print(f"[Capture][Preview] FPS cap set to {cap or 'uncapped'}.")
+        logger.info(f"[Capture][Preview] FPS cap set to {cap or 'uncapped'}.")
         win = self.window()
         if hasattr(win, 'previewPanel'):
             win.previewPanel.applyFpsCap()
@@ -1443,7 +1446,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self._config.ndi_source_name = source_name
         if source_name != old_name:
             self._config.ndi_force_reconnect = True
-            print(f"[Capture][NDI] Source changed to '{source_name}' — reconnecting...")
+            logger.info(f"[Capture][NDI] Source changed to '{source_name}' — reconnecting...")
 
     def _queryUvcHwInfo(self):
         """Read the live UVC device's actual resolution/FPS.
@@ -1512,7 +1515,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
     def _onUdpRefreshClicked(self):
         if self._config:
             self._config.udp_force_restart = True
-            print('[Capture][UDP] Restart requested — receiver will reinitialize within ~0.5s.')
+            logger.info('[Capture][UDP] Restart requested — receiver will reinitialize within ~0.5s.')
 
     def _onHudUdpEnabledChanged(self, checked):
         if self._config:

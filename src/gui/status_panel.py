@@ -513,7 +513,7 @@ class StatusPanel(QWidget):
             self.update()
 
         except Exception as e:
-            print(f"[StatusPanel] 套用 Acrylic 效果失敗: {e}")
+            logging.getLogger(__name__).warning("[StatusPanel] Applying the Acrylic effect failed: %s", e, exc_info=True)
             self._acrylic_enabled = False
             # 失敗時恢復 WA_TranslucentBackground
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)

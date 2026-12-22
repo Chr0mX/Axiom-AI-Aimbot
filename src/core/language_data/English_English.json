@@ -909,5 +909,8 @@
   "debug_panel_timing": "Timing",
   "debug_panel_filters": "Filters",
   "debug_panel_legend": "Legend",
-  "debug_panel_off": "off"
+  "debug_panel_off": "off",
+  "open_log_folder": "Log Files",
+  "open_log_folder_desc": "Where Axiom writes its log (axiom.log) and, after a crash, crash.log. Attach them when reporting a problem.",
+  "open_log_folder_btn": "Open"
 }

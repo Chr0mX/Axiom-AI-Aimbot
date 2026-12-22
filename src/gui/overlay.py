@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import TYPE_CHECKING
 
@@ -240,7 +241,7 @@ class PyQtOverlay(QWidget):
             style |= WS_EX_LAYERED | WS_EX_TRANSPARENT
             ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
         except Exception as e:
-            print(f"Failed to set mouse click-through: {e}")
+            logging.getLogger(__name__).warning("Failed to set mouse click-through: %s", e)
 
     def update_overlay(self) -> None:
         """Fetch latest detection results from the queue and update display"""

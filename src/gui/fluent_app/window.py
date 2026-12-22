@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from ctypes import byref, c_int, WinDLL
@@ -34,6 +35,8 @@ from core.ai_autostart import NO_MODEL_MESSAGE as _NO_MODEL_MESSAGE
 from core import ui_accent, ui_motion, ui_status, ui_style
 from core import startup_timing as _stt
 from .window_classic import ClassicWindowMixin
+
+logger = logging.getLogger(__name__)
 try:                                   # CPU % for the status pill; the pill hides the cell without it
     import psutil as _psutil
 except Exception:                      # noqa: BLE001 - optional
@@ -407,7 +410,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 SMTO_ABORTIFHUNG, 1000, byref(result)
             )
         except Exception as e:
-            print(f"[Acrylic] Failed to enable system Transparency effects: {e}")
+            logger.warning("[Acrylic] Failed to enable system Transparency effects: %s", e)
 
     def _applyAcrylicEffect(self):
         """應用 Windows Acrylic 半透明毛玻璃效果"""
@@ -458,7 +461,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 animationId=0
             )
         except Exception as e:
-            print(f"[Acrylic] 套用 Acrylic 效果失敗: {e}")
+            logger.warning("[Acrylic] Applying the Acrylic effect failed: %s", e, exc_info=True)
         finally:
             self._isApplyingAcrylic = False
             if self._pendingAcrylicApply:
@@ -1262,7 +1265,7 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
     def _onLanguageChanged(self, languageCode: str):
         """Handle language change."""
         self.langManager.setLanguage(languageCode)
-        print(f"Language changed to: {languageCode}")
+        logger.info("Language changed to: %s", languageCode)
     
     def _refreshUI(self):
         """Refresh UI text after language change."""
@@ -1293,5 +1296,5 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
                 from core.config import save_config
                 save_config(self._config)
             except Exception as e:
-                print(f"關閉時保存配置失敗: {e}")
+                logger.error("Saving the config on close failed: %s", e, exc_info=True)
         super().closeEvent(event)

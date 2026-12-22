@@ -164,6 +164,18 @@ class OtherPage(BasePage):
             parent=self.appSettingsGroup
         )
 
+        # Log files: the console window is hidden by default, so the log and the crash report are how a problem
+        # gets diagnosed (core/crash_handlers.py writes both to user/logs/).
+        self.openLogBtn = PushButton(t("open_log_folder_btn", "Open"))
+        self.openLogCard = SettingCard(
+            FluentIcon.FOLDER,
+            t("open_log_folder", "Log Files"),
+            t("open_log_folder_desc", "Where Axiom writes its log (axiom.log) and, after a crash, crash.log. Attach them when reporting a problem."),
+            self.appSettingsGroup
+        )
+        self.openLogCard.hBoxLayout.addWidget(self.openLogBtn, 0, Qt.AlignmentFlag.AlignRight)
+        self.openLogCard.hBoxLayout.addSpacing(16)
+
         # 離開並儲存
         self.exitSaveBtn = PrimaryPushButton(t("exit_and_save").replace("&", "&&"))
         self.exitSaveCard = SettingCard(
@@ -357,6 +369,7 @@ class OtherPage(BasePage):
         # Application settings
         self.appSettingsGroup.addSettingCard(self.languageCard)
         self.appSettingsGroup.addSettingCard(self.showConsoleCard)
+        self.appSettingsGroup.addSettingCard(self.openLogCard)
         self.appSettingsGroup.addSettingCard(self.exitSaveCard)
         self.addContent(self.appSettingsGroup)
         self.addContent(self.appearanceGroup)
@@ -461,6 +474,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         # 程式控制
         self.showConsoleCard.checkedChanged.connect(self._onShowConsoleChanged)
         self.exitSaveBtn.clicked.connect(self._onExitSave)
+        self.openLogBtn.clicked.connect(self._onOpenLogFolder)
 
         # Remote Control (Web Control API)
         self.webControlEnableCard.checkedChanged.connect(self._onWebControlEnableChanged)
@@ -537,7 +551,7 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             dlg.languageChanged.connect(mgr.setLanguage)
             dlg.exec()
         except Exception as e:
-            print(f"[Language] Failed to open language dialog: {e}")
+            logger.warning("[Language] Failed to open language dialog: %s", e, exc_info=True)
 
     @staticmethod
     def _switchIntervalLabels():
@@ -571,9 +585,18 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
                     show_console()
                 else:
                     hide_console()
-            except Exception as e:
-                print(f"[終端控制] 切換終端視窗失敗: {e}")
-    
+            except Exception:
+                logger.warning("[Console] could not show/hide the console window", exc_info=True)
+
+    def _onOpenLogFolder(self):
+        """Open user/logs in the file manager (the log file and, after a crash, the crash report)."""
+        from core import crash_handlers
+        folder = crash_handlers.logs_dir(create=True)
+        try:
+            os.startfile(folder)                       # Windows; this is the host machine, not a remote browser
+        except Exception:                              # noqa: BLE001 - no startfile off Windows
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
     def _onExitSave(self):
         """離開並儲存"""
         window = self.window()
@@ -1115,6 +1138,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self.showConsoleCard.titleLabel.setText(t("show_console"))
         self.showConsoleCard.contentLabel.setText(
             t("show_console_desc", "Log window. The app keeps running while text in this window is selected."))
+        self.openLogCard.titleLabel.setText(t("open_log_folder", "Log Files"))
+        self.openLogCard.contentLabel.setText(
+            t("open_log_folder_desc", "Where Axiom writes its log (axiom.log) and, after a crash, crash.log. Attach them when reporting a problem."))
+        self.openLogBtn.setText(t("open_log_folder_btn", "Open"))
         self.exitSaveCard.titleLabel.setText(t("exit_and_save"))
         self.exitSaveBtn.setText(t("exit_and_save").replace("&", "&&"))   # a bare & would be a mnemonic
 

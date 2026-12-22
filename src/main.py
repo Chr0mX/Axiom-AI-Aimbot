@@ -115,6 +115,14 @@ from core.logging_config import setup_logging
 
 from version import __version__
 logger = setup_logging("INFO")
+# A log file (user/logs/axiom.log), hooks for uncaught exceptions and a faulthandler file (user/logs/crash.log).
+# The console is hidden by default and PyQt6 aborts the process when an exception escapes a slot while
+# sys.excepthook is still Python's default, so without this a crash left no trace at all (core/crash_handlers.py).
+try:
+    from core import crash_handlers as _crash
+    _crash.install_all("INFO")
+except Exception as _exc:  # diagnostics must never block start-up
+    print(f"[Startup] crash handlers unavailable: {_exc}")
 from core import startup_timing as _st
 for _d in _pending_details:
     _st.detail(*_d)
@@ -441,6 +449,10 @@ def main():
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL)
         app = QApplication(sys.argv)
     _st.mark("QApplication created")
+    try:
+        _crash.install_qt_message_handler()      # Qt's own warnings ("QThread: Destroyed while ...") into the log file
+    except Exception:  # noqa: BLE001
+        logger.debug("Qt message handler not installed", exc_info=True)
     
     # 檢查免責聲明同意狀態
     if not config.disclaimer_agreed:
@@ -525,6 +537,12 @@ def main():
         settings_window = AxiomWindow()
     _st.mark("AxiomWindow built")
     _st.detail("Settings pages", "10 pages built")
+    try:
+        from gui.fluent_app.components.crash_bridge import CrashNotifier
+        _crash_notifier = CrashNotifier(settings_window)
+        _crash.set_notifier(_crash_notifier.post)  # an uncaught exception shows one non-blocking notice (and is logged)
+    except Exception:  # noqa: BLE001
+        logger.debug("Crash notice bridge not installed", exc_info=True)
     _st.detail("Inference backend", str(getattr(config, "inference_backend", "auto")))
     
     # 注入配置實例給 GUI
@@ -642,6 +660,11 @@ def main():
         except Exception:
             logger.exception("Error saving config during shutdown")
         logger.info("Shutdown complete")
+        try:
+            _crash.set_notifier(None)
+            _crash.remove_qt_message_handler()   # Qt may still print while it tears down; never call into Python then
+        except Exception:  # noqa: BLE001
+            pass
 
     # aboutToQuit fires while the event loop is still alive, so Qt objects
     # are still usable here — unlike code after app.exec() returns, which

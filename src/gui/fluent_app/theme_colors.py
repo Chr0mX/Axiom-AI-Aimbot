@@ -5,14 +5,17 @@ Defines colors for all GUI elements in light and dark themes.
 Supports loading custom colors from theme_colors.json.
 """
 
-import os
 import json
+import logging
+import os
 from PyQt6.QtGui import QColor
 from dataclasses import dataclass
 from typing import Tuple, Dict, Any
 
 from core import ui_accent as _ui_accent
 from core import ui_style as _ui_style
+
+logger = logging.getLogger(__name__)
 
 try:
     from qfluentwidgets import isDarkTheme
@@ -62,11 +65,11 @@ class ColorConfigLoader:
                     with open(abs_path, 'r', encoding='utf-8') as f:
                         ColorConfigLoader._config = json.load(f)
                         ColorConfigLoader._loaded = True
-                        print(f"[ThemeColors] Custom color config loaded: {abs_path}")
+                        logger.info("[ThemeColors] Custom color config loaded: %s", abs_path)
                         return
                         
         except Exception as e:
-            print(f"[ThemeColors] Failed to load color config, using defaults: {e}")
+            logger.warning("[ThemeColors] Failed to load color config, using defaults: %s", e)
         
         ColorConfigLoader._config = {}
         ColorConfigLoader._loaded = True
