@@ -7,8 +7,8 @@ import time
 from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QWidget
-from PyQt6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QBrush
-from PyQt6.QtCore import Qt, QTimer, QPointF
+from PyQt6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics, QGuiApplication, QLinearGradient, QBrush
+from PyQt6.QtCore import Qt, QTimer, QPointF, QLineF, QRectF
 import ctypes
 
 # Pure modules (no Qt/Windows imports): the FOV centre every drawing/in-FOV test here uses, the one aim-point
@@ -16,6 +16,7 @@ import ctypes
 # non-finite filtering, expiry).
 from core.aim_point import calculate_aim_target as _aim_point
 from core.anchor_fov import anchor_fov_active, fov_center
+from core import visual_debug as _vd
 from core.overlay_feed import OverlayFeed, stale_after_s
 
 if TYPE_CHECKING:
@@ -205,6 +206,7 @@ class PyQtOverlay(QWidget):
         self.setGeometry(0, 0, config.width, config.height)
         self.feed = OverlayFeed()
         self._was_active = False       # AimToggle at the last tick: the on->off edge needs one clearing repaint
+        self._dbg_monitor = None       # visual-debug render timing; exists only while the debug master switch is on
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_overlay)
@@ -264,6 +266,14 @@ class PyQtOverlay(QWidget):
         if active or self._was_active:
             self.update()
         self._was_active = active
+
+        # Visual debug timing exists only while its master switch is on (nothing is allocated otherwise).
+        if _vd.master_on(self.config):
+            if self._dbg_monitor is None:
+                self._dbg_monitor = _vd.monitor_for("overlay")
+        elif self._dbg_monitor is not None:
+            self._dbg_monitor = None
+            _vd.drop_monitor("overlay")
 
     def draw_corner_box(self, painter, x1, y1, x2, y2):
         """Draw L-shaped corner brackets scaled to target size."""
@@ -374,7 +384,10 @@ class PyQtOverlay(QWidget):
         from core import pipeline_stats as _ps
         t0 = time.perf_counter()
         self._paintImpl(event)
-        _ps.add('qt_paint', time.perf_counter() - t0)
+        dt = time.perf_counter() - t0
+        _ps.add('qt_paint', dt)
+        if self._dbg_monitor is not None:
+            self._dbg_monitor.tick(dt, t0, self.feed.updates)
 
     def _paintImpl(self, event):
         if getattr(self.config, 'screenshot_method', 'mss') in ('uvc', 'ndi', 'udp'):
@@ -583,6 +596,90 @@ class PyQtOverlay(QWidget):
         self._draw_crosshair(painter)
 
         self._draw_stick_gauge(painter)
+
+        # Optional, read-only visual debugging: one options() call, nothing else runs while it is off.
+        dbg = _vd.options(self.config)
+        if dbg is not None:
+            self._draw_debug(painter, dbg)
+
+    # ── visual debug (core/visual_debug.py): the ops are built there; this only draws them ──────────────────────
+    def _debug_surface(self) -> "_vd.SurfaceInfo":
+        """This window's RAW pixel geometry (nothing from config) for the debug readout."""
+        screens = []
+        for scr in QGuiApplication.screens():
+            g = scr.geometry()
+            screens.append((g.x(), g.y(), g.width(), g.height(), float(scr.devicePixelRatio())))
+        os_scale = None
+        try:                                    # the OS's real display scale for this window (Qt scaling is off)
+            os_scale = ctypes.windll.user32.GetDpiForWindow(int(self.winId())) / 96.0
+        except Exception:                       # noqa: BLE001 - non-Windows / old Windows: unknown
+            pass
+        return _vd.SurfaceInfo(
+            kind="overlay", view_w=self.width(), view_h=self.height(), dpr=float(self.devicePixelRatioF()),
+            os_dpi_scale=os_scale, window=(self.x(), self.y(), self.width(), self.height()), screens=screens)
+
+    def _draw_debug(self, painter: QPainter, opts) -> None:
+        surface = self._debug_surface()
+        _vd.note_surface(surface)
+        mon, feed = self._dbg_monitor, self.feed
+        counters = {"stale": 0, "dropped": feed.dropped_boxes, "torn": feed.torn_holds, "expired": feed.expired,
+                    "queue_depth": "%d/%d" % (self.boxes_queue.qsize(), self.confidences_queue.qsize())}
+        frame = _vd.build(self.config, opts, surface, self.boxes, self.confidences, monitor=mon, counters=counters)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        pens = {}
+
+        def pen_for(style):
+            p = pens.get(style)
+            if p is None:
+                (_r, _g, _b), width, dash = _vd.STYLES.get(style, _vd.STYLES["text"])
+                p = QPen(QColor(*_vd.rgba(style, opts.opacity)), width)
+                p.setStyle({"dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}.get(dash, Qt.PenStyle.SolidLine))
+                pens[style] = p
+            return p
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setFont(QFont('Consolas', 8))
+        for op in frame.ops:
+            kind, style = op[0], op[-1]
+            painter.setPen(pen_for(style))
+            if kind == "line":
+                painter.drawLine(QLineF(op[1], op[2], op[3], op[4]))
+            elif kind == "rect":
+                painter.drawRect(QRectF(op[1], op[2], op[3], op[4]))
+            elif kind == "ellipse":
+                painter.drawEllipse(QRectF(op[1], op[2], op[3], op[4]))
+            elif kind == "cross":
+                x, y, r = op[1], op[2], op[3]
+                painter.drawLine(QLineF(x - r, y, x + r, y))
+                painter.drawLine(QLineF(x, y - r, x, y + r))
+            elif kind == "dot":
+                painter.setBrush(QColor(*_vd.rgba(style, opts.opacity)))
+                painter.drawEllipse(QPointF(op[1], op[2]), float(op[3]), float(op[3]))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+            elif kind == "text":
+                painter.drawText(QPointF(op[1], op[2]), op[3])
+        # Text panels in the corners, on a translucent plate so they stay readable over any game.
+        fm = QFontMetrics(painter.font())
+        lh = fm.height() + 1
+        W, H = self.width(), self.height()
+        for anchor, lines in frame.panels.items():
+            if not lines:
+                continue
+            pw = max(fm.horizontalAdvance(t) for t, _s in lines) + 12
+            ph = lh * len(lines) + 8
+            px = 8 if anchor in ("tl", "bl") else W - pw - 8
+            py = 8 if anchor in ("tl", "tr") else H - ph - 8
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, int(170 * opts.opacity)))
+            painter.drawRoundedRect(QRectF(px, py, pw, ph), 4, 4)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            ty = py + 4 + fm.ascent()
+            for text, style in lines:
+                painter.setPen(QColor(*_vd.rgba(style, max(opts.opacity, 0.55))))
+                painter.drawText(QPointF(px + 6, ty), text)
+                ty += lh
+        painter.restore()
 
     def _draw_anchor_fov(self, painter: QPainter) -> None:
         """Anchor FOV markers, straight from the controller's published state: the

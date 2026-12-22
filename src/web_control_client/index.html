@@ -42,7 +42,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=56">
+  <link rel="stylesheet" href="styles.css?v=57">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -2621,6 +2621,96 @@
           </div>
           </section>
 
+          <section class="module" id="vis-visual-debug-module" data-advanced="1">
+          <div data-default-collapsed="1" class="field-group-title">Visual Debug</div>
+          <div class="field-group">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Visual Debug</div>
+                <div class="field-desc">Master switch for the debug overlays below. Read-only: they never change what is detected, selected or sent to a device. Off = nothing is built or drawn.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_visuals_enabled" data-key="debug_visuals_enabled" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div id="vis-visual-debug-options">
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Reference Guides</div>
+                <div class="field-desc">Cyan: raw pixel guides (view bounds, centre, ticks). Orange dashed: the transformed crosshair, detection region and configured FOV. If the two disagree, a transform is wrong.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_guides" data-key="debug_guides" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Coordinate Readout</div>
+                <div class="field-desc">Screen / window / DPI / capture size and offsets, with a warning when the overlay and the config disagree, and the live MAKCU connection path.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_readout" data-key="debug_readout" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Raw vs Final Geometry</div>
+                <div class="field-desc">Magenta dotted: the raw detector box and aim point. Yellow lines: raw to drawn and raw to predicted. Red: clipped or off-screen boxes.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_raw_vs_final" data-key="debug_raw_vs_final" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Element Labels</div>
+                <div class="field-desc">Per box: id, confidence, data age, visible / enabled / clipped / stale flags and why a box was skipped.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_labels" data-key="debug_labels" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Timing HUD</div>
+                <div class="field-desc">Render FPS, frame time (avg / p95 / max), data rate vs render rate, stale / dropped counters and queue depth.</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_timing" data-key="debug_timing" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Legend</div>
+                <div class="field-desc">Colour key with the live thresholds behind it (min confidence, FOV, stale limits, opacity).</div>
+              </div>
+              <div class="field-control">
+                <label class="switch"><input type="checkbox" id="vis-debug_legend" data-key="debug_legend" data-type="bool"><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Debug Opacity</div>
+                <div class="field-desc">How strongly the debug drawing shows over the game picture.</div>
+              </div>
+              <div class="field-control">
+                <input type="number" id="vis-debug_opacity" data-key="debug_opacity" data-type="number" min="20" max="100" step="5">
+                <span class="field-slider-value">%</span>
+              </div>
+            </div>
+            <div class="field-card">
+              <div class="field-info">
+                <div class="field-title">Debug Snapshot</div>
+                <div class="field-desc">Write one frame of config, viewport / DPI, raw inputs, transformed coordinates and filter decisions to user/debug_snapshots/ on the Axiom PC.</div>
+              </div>
+              <div class="field-control">
+                <button id="vis-debug-snapshot-btn">Save Snapshot</button>
+              </div>
+            </div>
+            </div>
+          </div>
+          </section>
+
           <section class="module">
           <div data-default-collapsed="1" class="field-group-title">Status Panel</div>
           <div class="field-group">
@@ -3101,6 +3191,6 @@
 
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
-  <script src="app.js?v=56"></script>
+  <script src="app.js?v=57"></script>
 </body>
 </html>

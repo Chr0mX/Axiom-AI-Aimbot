@@ -71,6 +71,7 @@ _SNAPSHOT_EXCLUDED_FIELDS = frozenset({
     'web_esp_enabled',
     'vigem_net_token',
     'show_advanced_settings',      # a UI preference: loading someone's snapshot must not flip your view
+    'debug_visuals_enabled',       # a shared snapshot must not switch the debug HUD on for someone else
     'ui_style',                    # likewise: a shared snapshot must not switch the interface look (restart)
     'mouse_profile_active',        # names a local file in user/mouse_profiles: meaningless (or misleading) on another machine
 })

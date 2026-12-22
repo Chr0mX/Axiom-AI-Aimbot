@@ -16,6 +16,7 @@ import cv2
 import mss
 import numpy as np
 
+from . import visual_debug as _vd
 from .aim_point import calculate_aim_target
 from .anchor_fov import anchor_fov_active, fov_center
 from .logging_config import log_throttled
@@ -443,6 +444,96 @@ def _draw_reason_banner(frame: np.ndarray, text: str, has_alpha: bool) -> None:
     cv2.putText(frame, text, (8, th + 6), cv2.FONT_HERSHEY_SIMPLEX, scale, fg, thick, cv2.LINE_AA)
 
 
+def _cv_dashed(img, pts, color, thickness, dash: int, gap: int, closed: bool = False) -> None:
+    """Dashed polyline (cv2 has none): ``dash``/``gap`` are pixel lengths along the path."""
+    seq = list(pts) + ([pts[0]] if closed else [])
+    carry, on = 0.0, True
+    for (x1, y1), (x2, y2) in zip(seq, seq[1:]):
+        seg = math.hypot(x2 - x1, y2 - y1)
+        if seg <= 0:
+            continue
+        pos = 0.0
+        while pos < seg:
+            want = (dash if on else gap) - carry
+            step = min(want, seg - pos)
+            if on:
+                a = (x1 + (x2 - x1) * pos / seg, y1 + (y2 - y1) * pos / seg)
+                b = (x1 + (x2 - x1) * (pos + step) / seg, y1 + (y2 - y1) * (pos + step) / seg)
+                cv2.line(img, (int(round(a[0])), int(round(a[1]))), (int(round(b[0])), int(round(b[1]))),
+                         color, thickness, cv2.LINE_AA)
+            pos += step
+            carry += step
+            if carry >= (dash if on else gap) - 1e-9:
+                on, carry = not on, 0.0
+
+
+def _draw_debug_cv(frame: np.ndarray, cfg: Any, opts, has_alpha: bool, t_start: float) -> None:
+    """Visual-debug overlay for the baked-in preview (core/visual_debug.py builds the ops; this draws them with
+    real alpha: drawn on a copy of the frame, then blended)."""
+    h, w = frame.shape[:2]
+    mon = _vd.monitor_for("preview")
+    surface = _vd.SurfaceInfo(kind="preview", view_w=w, view_h=h, notes=("frame is the capture; boxes = latest_boxes (FOV-filtered)",))
+    _vd.note_surface(surface)
+    boxes = list(getattr(cfg, 'latest_boxes', []) or [])
+    confs = list(getattr(cfg, 'latest_confidences', []) or [])
+    fr = _vd.build(cfg, opts, surface, boxes, confs, monitor=mon,
+                   counters={"stale": mon.stale, "dropped": mon.dropped})
+    layer = frame.copy()
+
+    def col(style):
+        r, g, b = _vd.STYLES.get(style, _vd.STYLES["text"])[0]
+        return (b, g, r, 255) if has_alpha else (b, g, r)
+
+    def draw_poly(pts, style, closed=False):
+        _c, width, dash = _vd.STYLES.get(style, _vd.STYLES["text"])
+        if dash == "solid":
+            cv2.polylines(layer, [np.array(pts, dtype=np.int32)], closed, col(style), width, cv2.LINE_AA)
+        else:
+            _cv_dashed(layer, pts, col(style), width, 6 if dash == "dash" else 1, 4 if dash == "dash" else 3, closed)
+
+    for op in fr.ops:
+        kind, style = op[0], op[-1]
+        if kind == "line":
+            draw_poly([(op[1], op[2]), (op[3], op[4])], style)
+        elif kind == "rect":
+            x, y, rw, rh = op[1], op[2], op[3], op[4]
+            draw_poly([(x, y), (x + rw, y), (x + rw, y + rh), (x, y + rh)], style, closed=True)
+        elif kind == "ellipse":
+            x, y, rw, rh = op[1], op[2], op[3], op[4]
+            pts = cv2.ellipse2Poly((int(round(x + rw / 2)), int(round(y + rh / 2))),
+                                   (max(1, int(round(rw / 2))), max(1, int(round(rh / 2)))), 0, 0, 360, 6)
+            draw_poly([tuple(p) for p in pts], style, closed=True)
+        elif kind == "cross":
+            draw_poly([(op[1] - op[3], op[2]), (op[1] + op[3], op[2])], style)
+            draw_poly([(op[1], op[2] - op[3]), (op[1], op[2] + op[3])], style)
+        elif kind == "dot":
+            cv2.circle(layer, (int(round(op[1])), int(round(op[2]))), max(1, int(op[3])), col(style), -1, cv2.LINE_AA)
+        elif kind == "text":
+            cv2.putText(layer, op[3], (int(round(op[1])), int(round(op[2]))), cv2.FONT_HERSHEY_SIMPLEX, 0.38,
+                        col(style), 1, cv2.LINE_AA)
+    cv2.addWeighted(layer, opts.opacity, frame, 1.0 - opts.opacity, 0, frame)
+
+    # Text panels go on after the blend: a translucent plate, then full-strength text (readability over a game).
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.4
+    for anchor, lines in fr.panels.items():
+        if not lines:
+            continue
+        sizes = [cv2.getTextSize(t, font, scale, 1)[0] for t, _s in lines]
+        lh = max(s_[1] for s_ in sizes) + 6
+        pw, ph = max(s_[0] for s_ in sizes) + 12, lh * len(lines) + 6
+        px = 8 if anchor in ("tl", "bl") else max(0, w - pw - 8)
+        py = 8 if anchor in ("tl", "tr") else max(0, h - ph - 8)
+        x2, y2 = min(w - 1, px + pw), min(h - 1, py + ph)
+        plate = frame[py:y2, px:x2]
+        if plate.size:
+            frame[py:y2, px:x2] = (plate * 0.35).astype(frame.dtype)
+        ty = py + lh - 2
+        for text, style in lines:
+            cv2.putText(frame, text, (px + 6, ty), font, scale, col(style), 1, cv2.LINE_AA)
+            ty += lh
+    mon.tick(time.perf_counter() - t_start, time.perf_counter(), float(getattr(cfg, 'detection_frame_count', 0) or 0))
+
+
 def _draw_detection_overlay(
     frame: np.ndarray,
     region: dict | None,
@@ -464,6 +555,7 @@ def _draw_detection_overlay(
                    Controls whether color tuples include a 4th alpha byte.
     """
     cfg = config
+    _t_start = time.perf_counter()
     if not bool(getattr(cfg, 'AimToggle', True)):
         return frame
 
@@ -735,6 +827,17 @@ def _draw_detection_overlay(
             cv2.circle(frame, (gx + int(g["dot_dx"]), gy + int(g["dot_dy"])), 5, dot_c, -1, cv2.LINE_AA)
         except Exception:
             pass
+
+    # Optional, read-only visual debugging (off by default): one options() call and nothing else while off.
+    _dbg = _vd.options(cfg)
+    if _dbg is not None:
+        try:
+            _draw_debug_cv(frame, cfg, _dbg, has_alpha, _t_start)
+        except Exception:
+            log_throttled(logger, "preview.debug", logging.WARNING,
+                          "[Preview] Visual debug overlay failed; skipped for this frame", exc_info=True)
+    else:
+        _vd.drop_monitor("preview")
 
     # Why the AI loop is not running (no model installed, failed to load, stopped): say it on the stream.
     _reason = str(getattr(cfg, 'ai_idle_reason', '') or '') if not getattr(cfg, 'Running', False) else ''

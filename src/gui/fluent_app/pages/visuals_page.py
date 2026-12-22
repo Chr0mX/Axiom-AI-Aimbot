@@ -11,6 +11,7 @@ from qfluentwidgets import (
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from ..components.slider_spin_card import SliderLabelCard
+from ..components.visual_debug_group import VisualDebugGroup
 from ..components.no_wheel_widgets import NoWheelSpinBox
 
 from ..base_page import BasePage
@@ -60,6 +61,8 @@ class VisualsPage(BasePage):
         self.fovDisplayGroup = SettingCardGroup(t("display_fov_group", "FOV & Detection Range"), self.scrollWidget)
         self.linesGroup = SettingCardGroup(t("display_lines_group", "Tracer & Markers"), self.scrollWidget)
         self.debugGroup = SettingCardGroup(t("display_debug_group", "Debug Overlays"), self.scrollWidget)
+        # Visual Debug: read-only coordinate / state / timing overlays, all off by default (core/visual_debug.py).
+        self.visualDebugGroup = VisualDebugGroup(self.scrollWidget)
 
         # === Status Panel Settings ===
         self.statusPanelGroup = SettingCardGroup(t("status_panel_settings", "Status Panel"), self.scrollWidget)
@@ -446,6 +449,7 @@ class VisualsPage(BasePage):
         for card in (self.showAnchorDebugCard, self.showStickGaugeCard):
             self.debugGroup.addSettingCard(card)
         self.addContent(self.debugGroup)
+        self.addContent(self.visualDebugGroup)
 
         # Status panel settings
         self.statusPanelGroup.addSettingCard(self.showStatusCard)
@@ -480,7 +484,7 @@ class VisualsPage(BasePage):
         (components/advanced.py). Their values are never touched; the page's own visibility
         rules keep working underneath."""
         self.markAdvancedAttrs(*"""
-fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThicknessCard
+visualDebugGroup fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThicknessCard
             boxThicknessCard boxCornerLengthCard chromaSpeedCard gpuSensorsCard gpuIntervalCard
             webEspHttpPortCard webEspWsPortCard webEspFpsCard
             """.split())
@@ -602,6 +606,7 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
         self.webEspFpsCard.setValue(int(getattr(self._config, 'web_esp_fps', 60) or 60))
         self._updateContextVisibility()
         self._refreshWebEspConnect()
+        self.visualDebugGroup.setConfig(self._config)
 
     # === Callback Functions ===
     def _onShowFovChanged(self, checked):
@@ -927,6 +932,7 @@ fovThicknessCard detectRangeThicknessCard tracerThicknessCard aimMarkerThickness
         self.fovDisplayGroup.titleLabel.setText(t("display_fov_group", "FOV & Detection Range"))
         self.linesGroup.titleLabel.setText(t("display_lines_group", "Tracer & Markers"))
         self.debugGroup.titleLabel.setText(t("display_debug_group", "Debug Overlays"))
+        self.visualDebugGroup.retranslateUi()
         self.statusPanelGroup.titleLabel.setText(t("status_panel_settings", "Status Panel"))
 
         # Display settings

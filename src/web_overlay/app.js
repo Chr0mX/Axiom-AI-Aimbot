@@ -321,9 +321,13 @@
   // a canvas call with a bad argument) used to skip the requestAnimationFrame at the bottom and freeze the
   // overlay until the page was reloaded. The reschedule is now in `finally`.
   let lastRenderErr = 0;
+  const dbgTimes = new Float64Array(240);       // render times (ms); only filled while the server sends `debug`
+  let dbgCount = 0;
   function render() {
     try {
+      const t0 = performance.now();
       renderFrame();
+      if (state && state.debug) dbgTimes[dbgCount++ % dbgTimes.length] = performance.now() - t0;
     } catch (e) {
       const now = performance.now();
       if (now - lastRenderErr > 5000) { lastRenderErr = now; console.error("overlay render error:", e); }
@@ -622,6 +626,7 @@
         }
       }
 
+      if (state.debug) drawDebug(state, { sx, sy, offX, offY }, X, Y);
       drawHud(state, boxes.length);
     } else {
       drawHud(null, 0);          // placeholder rows ("—") until the first packet, like Web Control
@@ -633,6 +638,83 @@
     const now = performance.now();
     if (now - fpsT >= 500) { drawFps = Math.round((frames * 1000) / (now - fpsT)); frames = 0; fpsT = now; }
     if (now - packetsT >= 500) { dataHz = Math.round((packets * 1000) / (now - packetsT)); packets = 0; packetsT = now; }
+  }
+
+  // ── Visual debug ───────────────────────────────────────────────
+  // `state.debug` exists only while the master switch is on (server side, core/visual_debug.py). The server's ops are
+  // TRANSFORMED geometry in screen coordinates (mapped here like boxes); the guides drawn from `view` below use only
+  // this canvas's own pixels, so a wrong scale/letterbox cannot hide inside them.
+  function drawDebug(st, sc, X, Y) {
+    const dbg = st.debug, op = dbg.opacity;
+    const sty = (n) => dbg.styles[n] || dbg.styles.text;
+    const col = (n, a) => { const c = sty(n)[0]; return `rgba(${c[0]},${c[1]},${c[2]},${a == null ? op : a})`; };
+    const dashOf = (n) => { const d = sty(n)[2]; return d === "dash" ? [6, 4] : d === "dot" ? [1, 3] : []; };
+    ctx.save();
+    ctx.font = "10px Consolas, Menlo, monospace";
+
+    if (dbg.opts.guides) {                       // RAW: this canvas only
+      ctx.strokeStyle = col("raw_ref"); ctx.fillStyle = col("raw_ref"); ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.strokeRect(0.5, 0.5, view.w - 1, view.h - 1);
+      ctx.beginPath(); ctx.moveTo(view.w / 2 - 8, view.h / 2); ctx.lineTo(view.w / 2 + 8, view.h / 2);
+      ctx.moveTo(view.w / 2, view.h / 2 - 8); ctx.lineTo(view.w / 2, view.h / 2 + 8); ctx.stroke();
+      for (let x = 0; x <= view.w; x += 100) {
+        const l = x % 500 === 0 ? 12 : 6;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, l); ctx.moveTo(x, view.h - 1); ctx.lineTo(x, view.h - 1 - l); ctx.stroke();
+        if (x && x % 500 === 0) ctx.fillText(String(x), x + 2, 24);
+      }
+      for (let y = 0; y <= view.h; y += 100) {
+        const l = y % 500 === 0 ? 12 : 6;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(l, y); ctx.moveTo(view.w - 1, y); ctx.lineTo(view.w - 1 - l, y); ctx.stroke();
+        if (y && y % 500 === 0) ctx.fillText(String(y), 16, y - 2);
+      }
+    }
+
+    for (const o of dbg.ops) {                   // TRANSFORMED: server ops mapped through the page's scale/letterbox
+      const k = o[0], n = o[o.length - 1];
+      ctx.strokeStyle = ctx.fillStyle = col(n);
+      ctx.lineWidth = sty(n)[1]; ctx.setLineDash(dashOf(n));
+      if (k === "line") { ctx.beginPath(); ctx.moveTo(X(o[1]), Y(o[2])); ctx.lineTo(X(o[3]), Y(o[4])); ctx.stroke(); }
+      else if (k === "rect") ctx.strokeRect(X(o[1]), Y(o[2]), o[3] * sc.sx, o[4] * sc.sy);
+      else if (k === "ellipse") { ctx.beginPath(); ctx.ellipse(X(o[1]) + o[3] * sc.sx / 2, Y(o[2]) + o[4] * sc.sy / 2, Math.max(1, o[3] * sc.sx / 2), Math.max(1, o[4] * sc.sy / 2), 0, 0, Math.PI * 2); ctx.stroke(); }
+      else if (k === "cross") { const r = o[3] * sc.sx; ctx.beginPath(); ctx.moveTo(X(o[1]) - r, Y(o[2])); ctx.lineTo(X(o[1]) + r, Y(o[2])); ctx.moveTo(X(o[1]), Y(o[2]) - r); ctx.lineTo(X(o[1]), Y(o[2]) + r); ctx.stroke(); }
+      else if (k === "dot") { ctx.setLineDash([]); ctx.beginPath(); ctx.arc(X(o[1]), Y(o[2]), Math.max(1.5, o[3]), 0, Math.PI * 2); ctx.fill(); }
+      else if (k === "text") { ctx.setLineDash([]); ctx.fillText(o[3], X(o[1]), Y(o[2])); }
+    }
+    ctx.setLineDash([]);
+
+    // Panels: the server's lines plus what only this page knows (its own raw canvas numbers and render timing).
+    const panels = {};
+    for (const a in dbg.panels) panels[a] = dbg.panels[a].slice();
+    const add = (a, text, style) => (panels[a] = panels[a] || []).push([text, style]);
+    if (dbg.opts.readout) {
+      add("tl", `RAW   canvas ${view.w}x${view.h} css  dpr ${view.dpr} (device ${window.devicePixelRatio})  window ${window.innerWidth}x${window.innerHeight}`, "raw_ref");
+      add("tl", `RAW   scale ${sc.sx.toFixed(4)}  letterbox offset ${sc.offX.toFixed(1)},${sc.offY.toFixed(1)}`, "raw_ref");
+      add("tl", `XFORM server screen ${st.screen.w}x${st.screen.h}  centre ${st.center.x},${st.center.y}`, "xform");
+      if (Math.abs(sc.offX) > 1 || Math.abs(sc.offY) > 1) add("tl", "letterboxed: browser aspect differs from the screen's", "warn");
+      add("tl", `LINK  ${connected ? "connected" : "closed"}  packet age ${Math.round(performance.now() - lastRecvT)} ms  data ${dataHz} Hz  draw ${drawFps} fps`,
+          performance.now() - lastRecvT > dbg.stale_ms ? "warn" : "text");
+    }
+    if (dbg.opts.timing && dbgCount > 0) {
+      const n = Math.min(dbgCount, dbgTimes.length), a = Array.from(dbgTimes.subarray(0, n)).sort((x, y) => x - y);
+      const avg = a.reduce((s, v) => s + v, 0) / n;
+      add("tr", `page render avg ${avg.toFixed(2)}  p95 ${a[Math.min(n - 1, Math.floor(n * 0.95))].toFixed(2)}  max ${a[n - 1].toFixed(2)} ms`, "text");
+      add("tr", `net latency ${latencyMs != null ? latencyMs + " ms" : "-"}  data ${dataHz} Hz vs draw ${drawFps} Hz`, "text");
+    }
+    for (const anchor in panels) {
+      const lines = panels[anchor];
+      if (!lines.length) continue;
+      const lh = 13, pw = Math.max(...lines.map((l) => ctx.measureText(l[0]).width)) + 12, ph = lh * lines.length + 8;
+      const px = (anchor === "tl" || anchor === "bl") ? 8 : view.w - pw - 8;
+      let py = (anchor === "tl" || anchor === "tr") ? 8 : view.h - ph - 8;
+      // Keep clear of the page's own furniture: the status badge (top-right) and the HUD box wherever it was dragged.
+      if (anchor === "tr") py = 44;
+      if (anchor === "tl" && hudRect && hudRect.x < px + pw && hudRect.x + hudRect.w > px) py = Math.max(py, hudRect.y + hudRect.h + 8);
+      ctx.fillStyle = `rgba(0,0,0,${0.66 * op})`;
+      roundRect(px, py, pw, ph, 4); ctx.fill();
+      let ty = py + 4 + 10;
+      for (const [text, style] of lines) { ctx.fillStyle = col(style, Math.max(op, 0.55)); ctx.fillText(text, px + 6, ty); ty += lh; }
+    }
+    ctx.restore();
   }
 
   // ── HUD draw ───────────────────────────────────────────────────

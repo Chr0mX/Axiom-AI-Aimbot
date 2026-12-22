@@ -262,6 +262,14 @@ _FIELD_MAP = {
     'show_aim_prediction_marker': 'display.show_aim_prediction_marker',
     'show_anchor_debug':          'display.show_anchor_debug',
     'show_target_link':           'display.show_target_link',
+    'debug_visuals_enabled':      'display.debug.enabled',
+    'debug_guides':               'display.debug.guides',
+    'debug_readout':              'display.debug.readout',
+    'debug_raw_vs_final':         'display.debug.raw_vs_final',
+    'debug_labels':               'display.debug.labels',
+    'debug_timing':               'display.debug.timing',
+    'debug_legend':               'display.debug.legend',
+    'debug_opacity':              'display.debug.opacity',
     'show_stick_gauge':           'display.show_stick_gauge',
     'box_color_theme':            'display.box_color_theme',
     'chroma_box_speed':           'display.chroma_box_speed',
@@ -777,6 +785,16 @@ class Config:
         self.show_anchor_debug: bool = False
         # Connecting line between the two competing detections (near / far colours). Off by default.
         self.show_target_link: bool = False
+        # Visual debug (core/visual_debug.py): read-only coordinate / state / timing overlays. Everything is OFF by
+        # default; the master switch gates all of it (nothing is built or collected while it is off).
+        self.debug_visuals_enabled: bool = False
+        self.debug_guides: bool = False           # raw-pixel view guides + transformed crosshair / ROI / FOV
+        self.debug_readout: bool = False          # screen / window / DPI / offset numbers (+ live MAKCU path)
+        self.debug_raw_vs_final: bool = False     # raw detector geometry vs what is drawn / predicted, OOB markers
+        self.debug_labels: bool = False           # per-box id, age, V/E/C/S flags and why a box was rejected
+        self.debug_timing: bool = False           # render fps / frame time / data rate / counters HUD
+        self.debug_legend: bool = False           # colour key + the live thresholds behind it
+        self.debug_opacity: int = 70              # 20-100 (%)
         # Runtime-only (unpersisted): the competing pair published by core/target_relations.py,
         # None or (near_x, near_y, far_x, far_y); cleared whenever no pair competes.
         self.target_link = None
@@ -1430,6 +1448,7 @@ def validate_config(config_instance: Config) -> None:
     _validate_data_collection(config_instance)
     _validate_mouse_profile(config_instance)
     _validate_ui_look(config_instance)
+    _validate_debug_visuals(config_instance)
 
     # 向後兼容：修正推理後端選擇
     _validate_inference_backend(config_instance)
@@ -1679,6 +1698,16 @@ def _validate_ui_look(config: Config) -> None:
     config.nav_dock = dock if dock in NAV_DOCKS else 'top'
     style = str(getattr(config, 'ui_style', 'glass') or 'glass').strip().lower()
     config.ui_style = style if style in UI_STYLES else 'glass'
+
+
+def _validate_debug_visuals(config: Config) -> None:
+    """Booleans stay booleans (a stray string from a hand-edited file must not turn the HUD on) and the opacity
+    is clamped to 20-100 %."""
+    for attr in ('debug_visuals_enabled', 'debug_guides', 'debug_readout', 'debug_raw_vs_final',
+                 'debug_labels', 'debug_timing', 'debug_legend'):
+        value = getattr(config, attr, False)
+        setattr(config, attr, value if isinstance(value, bool) else str(value).strip().lower() in ('1', 'true', 'yes', 'on'))
+    config.debug_opacity = int(max(20, min(100, _finite(getattr(config, 'debug_opacity', 70), 70))))
 
 
 def _validate_gpu_monitor(config: Config) -> None:

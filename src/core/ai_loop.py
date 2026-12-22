@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 from . import ai_aiming
 from . import pipeline_stats as _ps
+from . import visual_debug as _visual_debug
 from . import startup_timing as _startup_timing
 from .gpu_preprocess import create_preprocessor, gpu_pre_decide, tensor_spatial_size
 from .makcu_buttons import button_held as _button_held
@@ -1151,14 +1152,23 @@ def ai_logic_loop(
                 # regardless of, the semantic FP filter below — a deliberate
                 # user choice, not a false-positive heuristic. Cheap no-op
                 # when aim_target_class_ids is empty (the default). ---
+                # Visual debug (read-only): how many detections survive each filter stage. Only len() is read,
+                # only while the master switch is on; no filter result is touched.
+                _vd_on = _visual_debug.master_on(config)
+                if _vd_on:
+                    _vd_det = len(boxes)
                 boxes, confidences, class_ids = filter_detections_by_target_class(
                     boxes, confidences, class_ids, config)
+                if _vd_on:
+                    _vd_cls = len(boxes)
 
                 # --- Semantic FP filter (new feature from Someone_idea) ---
                 if getattr(config, 'detect_semantic_filter_enabled', False):
                     from .detection_semantics import filter_detections_by_semantic_class
                     boxes, confidences, class_ids = filter_detections_by_semantic_class(
                         boxes, confidences, class_ids, config)
+                if _vd_on:
+                    _vd_sem = len(boxes)
 
                 # Separate acquisition vs. tracking confidence: the detector ran
                 # at the lower (tracking) bar so a held lock survives a dip;
@@ -1170,6 +1180,8 @@ def ai_logic_loop(
                     state.locked_box, current_time)
 
                 all_boxes, all_confidences = boxes, confidences
+                if _vd_on:
+                    _vd_acq = len(boxes)
                 # --- Reduce FOV size while actively tracking a locked target ---
                 # state.locked_box reflects last frame's selection (process_aiming
                 # writes it further below in this same loop) — using it here to
@@ -1200,6 +1212,8 @@ def ai_logic_loop(
                 boxes, confidences = filter_boxes_by_fov(
                     boxes, confidences, _fov_cx, _fov_cy, _effective_fov_size, config,
                     fov_height=_effective_fov_height)
+                if _vd_on:
+                    _visual_debug.record_filters(_vd_det, _vd_cls, _vd_sem, _vd_acq, len(boxes))
                 # Target relationship analysis (opt-in; core/target_relations.py): runs on the same
                 # FOV-filtered candidates process_aiming scores, before it, so its factor and the
                 # published near/far link describe this frame.

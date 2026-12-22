@@ -30,9 +30,11 @@ from urllib.parse import urlparse
 
 import math
 
+from . import visual_debug as _vd
 from .aim_point import calculate_aim_target
 from .ai_loop_utils import calculate_detection_region, get_capture_dimensions, get_effective_detect_range_size
 from .anchor_fov import anchor_fov_active, fov_center
+from .capture_geometry import screen_and_offset
 from .anchor_prediction import anchor_active
 from . import remote_recorder
 from .box_style import aim_marker_thickness, detect_range_thickness, fov_thickness, tracer_thickness
@@ -122,6 +124,30 @@ def _retention_fov(c) -> dict:
     return {"retention_w": int(wh[0]) if wh else 0, "retention_h": int(wh[1]) if wh else 0}
 
 
+def _debug_payload(c, box_list, screen_w, screen_h, offset_x, offset_y):
+    """The visual-debug ops for the page (core/visual_debug.py), or None while debug is off. The page maps them
+    like boxes (X/Y scale + letterbox) and draws its own RAW canvas guides, so this surface sets raw_refs=False."""
+    opts = _vd.options(c)
+    if opts is None:
+        _vd.drop_monitor("web")
+        return None
+    mon = _vd.monitor_for("web")        # ticked by the broadcast loop (build + encode time of a snapshot)
+    surface = _vd.SurfaceInfo(kind="web", view_w=screen_w, view_h=screen_h, offset=(offset_x, offset_y),
+                              raw_refs=False, notes=("canvas guides + scale/letterbox are drawn by the page",))
+    _vd.note_surface(surface)
+    fr = _vd.build(c, opts, surface, box_list, list(getattr(c, "latest_all_confidences", []) or []), monitor=mon,
+                   counters={"stale": mon.stale, "dropped": mon.dropped})
+    return {
+        "opts": {"guides": opts.guides, "readout": opts.readout, "raw_vs_final": opts.raw_vs_final,
+                 "labels": opts.labels, "timing": opts.timing, "legend": opts.legend},
+        "opacity": opts.opacity,
+        "ops": fr.ops,
+        "panels": fr.panels,
+        "styles": {k: [list(v[0]), v[1], v[2]] for k, v in _vd.STYLES.items()},
+        "stale_ms": int(_vd.STALE_FLAG_S * 1000),
+    }
+
+
 def _build_snapshot() -> dict:
     c = _config
 
@@ -145,31 +171,7 @@ def _build_snapshot() -> dict:
     # an aim tool in the first place. Boxes/center are shifted by that
     # offset so they land at real desktop coordinates, matching how the
     # in-game overlay is meant to be viewed: covering the full screen.
-    screenshot_method = str(getattr(c, "screenshot_method", "")).lower()
-    offset_x = offset_y = 0
-    if screenshot_method == "udp":
-        screen_w = int(getattr(c, "width", cap_w or 1920))
-        screen_h = int(getattr(c, "height", cap_h or 1080))
-        if cap_w > 0 and cap_h > 0:
-            offset_x = (screen_w - cap_w) // 2
-            offset_y = (screen_h - cap_h) // 2
-    elif screenshot_method == "uvc" and str(getattr(c, "uvc_crop_mode", "dynamic")).lower() == "fixed":
-        # Fixed crop mode: get_capture_dimensions() reports the cropped square (e.g. 640x640),
-        # but that square is a window onto the device's real frame (e.g. 1920x1080). Using the
-        # crop as the "screen" made the page stretch the 640x640 region over the whole browser
-        # window (zoomed in). Report the real UVC frame as the screen and shift boxes by the
-        # crop's origin -- centered, with the same even-rounding as _compute_fixed_uvc_crop_region()
-        # -- so everything lands where it is in the device's picture.
-        full_w = int(getattr(c, "uvc_actual_width", 0) or 0) or int(getattr(c, "uvc_width", 0) or 0)
-        full_h = int(getattr(c, "uvc_actual_height", 0) or 0) or int(getattr(c, "uvc_height", 0) or 0)
-        if cap_w > 0 and cap_h > 0 and full_w >= cap_w and full_h >= cap_h:
-            screen_w, screen_h = full_w, full_h
-            offset_x = ((full_w - cap_w) // 2) & ~1
-            offset_y = ((full_h - cap_h) // 2) & ~1
-        else:
-            screen_w, screen_h = cap_w, cap_h
-    else:
-        screen_w, screen_h = cap_w, cap_h
+    screen_w, screen_h, offset_x, offset_y = screen_and_offset(c, cap_w, cap_h)
 
     aim_part = str(getattr(c, "aim_part", "head"))
     head_ratio = float(getattr(c, "head_height_ratio", 0.26))
@@ -345,6 +347,8 @@ def _build_snapshot() -> dict:
         },
         # Unreduced by single_target_mode — matches what the in-game overlay draws,
         # so Web ESP always shows every detection regardless of aiming mode.
+        # Visual debug (core/visual_debug.py): only present while its master switch is on.
+        "debug": _debug_payload(c, box_list, screen_w, screen_h, offset_x, offset_y),
         "boxes": box_list,
         # Aim point of each box above (same index): the real calculate_aim_target, so the page's X marker and
         # tracer end point include the Aim X/Y offsets, adaptive ratio and posture-aware targeting.
@@ -751,7 +755,10 @@ def _broadcast_loop():
                     senders = list(_clients.values())
                 if senders:
                     try:
+                        _t_build = time.perf_counter()
                         frame = _ws_encode_text(_encode_snapshot(_build_snapshot()))
+                        if _vd.master_on(_config):
+                            _vd.monitor_for("web").tick(time.perf_counter() - _t_build, now, float(seq or 0))
                     except Exception:
                         # Was silent: the page just stopped updating with nothing in the log.
                         from .logging_config import log_throttled

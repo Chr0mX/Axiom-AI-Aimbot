@@ -628,6 +628,11 @@ def start(
         running = restart_web_esp_if_running(config)
         return {"ok": True, "running": running}
 
+    @app.post("/api/control/debug_snapshot", dependencies=[Depends(_check_token)])
+    def post_debug_snapshot_route():
+        from .app_controller import save_debug_snapshot
+        return save_debug_snapshot(config)
+
     @app.post("/api/control/web_esp_open", dependencies=[Depends(_check_token)])
     def post_web_esp_open_route():
         from .web_control_settings import open_web_esp_in_browser

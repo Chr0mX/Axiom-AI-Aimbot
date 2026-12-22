@@ -1836,6 +1836,22 @@
       .then(function () { e.target.disabled = false; });
   });
 
+  // Visual Debug: the option cards only exist while the master switch is on (hidden, never greyed), and the
+  // snapshot is written on the Axiom PC (user/debug_snapshots/).
+  (function () {
+    var master = document.getElementById("vis-debug_visuals_enabled");
+    var options = document.getElementById("vis-visual-debug-options");
+    var snapBtn = document.getElementById("vis-debug-snapshot-btn");
+    function sync() { if (master && options) options.classList.toggle("hidden", !master.checked); }
+    if (master) { master.addEventListener("change", sync); setInterval(sync, 1000); sync(); }
+    if (snapBtn) snapBtn.addEventListener("click", function () {
+      snapBtn.disabled = true;
+      actionCall("Could not save the snapshot", "POST", "/api/control/debug_snapshot", {}, "Snapshot saved on the Axiom PC")
+        .then(function (r) { if (r && r.path) notify(r.path); })
+        .then(function () { snapBtn.disabled = false; });
+    });
+  })();
+
   // Opens on the HOST machine running Axiom, not this remote browser tab
   // — same caveat as Model panel's Open Model Folder button.
   document.getElementById("vis-web-esp-open-btn").addEventListener("click", function () {
@@ -3195,7 +3211,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "56") return;
+    if (cssVer !== "57") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

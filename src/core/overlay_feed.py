@@ -75,6 +75,7 @@ class OverlayFeed:
         self.updates = 0                            # pairs published (a data-rate counter for the debug HUD)
         self.dropped_boxes = 0                      # non-finite boxes removed so far
         self.torn_holds = 0                         # times a pair was held back because the halves disagreed
+        self.expired = 0                            # times the boxes were dropped because the producer went quiet
         self._pb: Optional[list] = None
         self._pc: Optional[list] = None
         self._hold = 0
@@ -114,6 +115,7 @@ class OverlayFeed:
         if age is None or age <= max_age_s or not self.boxes:
             return False
         self.boxes, self.confidences = [], []
+        self.expired += 1
         return True
 
     def clear(self) -> None:

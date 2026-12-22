@@ -497,6 +497,17 @@ def _remember_connected_port(config: "Config") -> None:
         logger.debug("[MAKCU] could not read the connected port", exc_info=True)
 
 
+def save_debug_snapshot(config: "Config") -> dict:
+    """Write one visual-debug snapshot (config subset, viewport/DPI, raw inputs, transformed coordinates, filter
+    decisions) to ``user/debug_snapshots/`` and return its path. Read-only: nothing live is touched."""
+    from . import visual_debug
+    try:
+        return {"ok": True, "path": visual_debug.save_snapshot(config)}
+    except OSError as exc:
+        logger.warning("[Debug] Could not write the visual-debug snapshot: %s", exc)
+        return {"ok": False, "reason": "write_failed", "detail": str(exc)}
+
+
 def makcu_connect_error() -> str:
     """Why the last MAKCU connect failed, as a sentence ('' when unknown or win_utils is unavailable)."""
     try:

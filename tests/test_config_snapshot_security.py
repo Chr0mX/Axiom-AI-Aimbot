@@ -23,7 +23,8 @@ SECRET_FIELDS = ("web_control_enabled", "web_control_port", "web_control_token",
                  "vigem_net_token",      # the vigem_network pairing secret: credential, never travels
                  "show_advanced_settings",   # not a secret: a UI preference a shared snapshot must not flip
                  "ui_style",                 # likewise: the interface look (glass/classic) is per machine
-                 "mouse_profile_active")     # names a local file in user/mouse_profiles: per machine
+                 "mouse_profile_active",     # names a local file in user/mouse_profiles: per machine
+                 "debug_visuals_enabled")    # a shared snapshot must not switch the debug HUD on for someone else
 
 
 def _config():
