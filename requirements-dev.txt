@@ -15,3 +15,7 @@ pyserial
 pytest
 ruff
 mypy
+# The real web stack, for tests/test_web_control_live.py (the copy under src/python is a Windows build that cannot be
+# imported on Linux); the test is skipped where these are not installed.
+fastapi
+uvicorn

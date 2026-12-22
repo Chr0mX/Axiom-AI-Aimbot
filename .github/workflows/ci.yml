@@ -28,6 +28,30 @@ jobs:
         continue-on-error: true
         run: pytest tests -q -rf
 
+  gui-offscreen:
+    # Builds the real window on Qt's offscreen platform and churns it (page switches, theme / accent / dock changes,
+    # resizes, slider drags), then runs the GUI worker tests. Informational until a few runs on this runner confirm it
+    # (the Windows-only parts - acrylic, native snap layouts, Segoe fonts - cannot be checked here).
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries Qt links against
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0
+      - name: Install
+        run: pip install "PyQt6==6.10.0" numpy pyserial pytest
+      - name: Stress the window (glass look)
+        run: python tools/ui_render.py stress --style glass
+      - name: Stress the window (classic look)
+        run: python tools/ui_render.py stress --style classic
+      - name: GUI worker registry
+        run: python -m pytest tests/test_gui_workers.py -q
+
   typecheck:
     runs-on: ubuntu-latest
     steps:

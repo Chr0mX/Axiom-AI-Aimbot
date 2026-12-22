@@ -1123,7 +1123,7 @@
           if (typeof value === "number" && typeof shown === "number") adjusted = !sameNumber(shown, value);
           applyTabData(tab, applied, el);
         }
-        // Held in memory until Axiom saves (at exit, a restart, a finished build, or a saved preset) — not "Saved".
+        // Applied in memory at once; the autosave thread writes it to disk a few seconds later — so "Applied", not "Saved".
         notify(adjusted ? fieldTitleFor(el, key) + " adjusted to " + shown : "Applied");
       })
       .catch(function (err) {
@@ -3442,7 +3442,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "63") return;
+    if (cssVer !== "64") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
