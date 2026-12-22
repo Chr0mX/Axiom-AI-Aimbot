@@ -147,6 +147,12 @@ class MouseRecorderWindow(QWidget):
             self.finished.emit(self.session)
         else:
             self._cleanup()
+        app = QApplication.instance()
+        if app is not None:
+            try:
+                app.aboutToQuit.disconnect(self._cleanup)     # one connection per recorder window would pile up
+            except (TypeError, RuntimeError):
+                pass                                          # not connected (or already gone)
         super().closeEvent(ev)
 
     # ── input ──────────────────────────────────────────────────────────────────────────────────

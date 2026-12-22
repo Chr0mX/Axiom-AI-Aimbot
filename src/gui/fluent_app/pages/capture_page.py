@@ -18,6 +18,7 @@ from ..components.ui_kit import Card, SettingCard, SwitchSettingCard, SettingCar
 from ..components.slider_spin_card import SliderSpinCard
 from .capture_data_view import DataCollectionView
 from ..components.notify import notify
+from ..components.workers import run_in_worker, track as track_worker
 from ..base_page import BasePage
 from ..language_manager import t
 from core.hud_categories import CATEGORY_ORDER, CATEGORY_LABELS, parse_hud_status
@@ -133,8 +134,36 @@ class _WeaponStatusPanel(Card):
         combo.blockSignals(False)
 
 
+def _run_installer_script(python_exe: str, script_path: str, timeout_s: float = 900.0):
+    """Run an installer script and return ``(ok, text, command)``: ``text`` is stdout on success, the error otherwise."""
+    command = f"{python_exe} {script_path}"
+    try:
+        result = subprocess.run([python_exe, script_path], check=True, text=True, capture_output=True,
+                                timeout=timeout_s)
+        return True, (result.stdout or "").strip(), command
+    except subprocess.CalledProcessError as exc:
+        parts = [p.strip() for p in (getattr(exc, "stderr", None), getattr(exc, "stdout", None)) if p]
+        return False, "\n".join(parts) if parts else str(exc), command
+    except subprocess.TimeoutExpired:
+        return False, f"The installer did not finish within {int(timeout_s // 60)} minutes and was stopped.", command
+
+
+_local_ips_cache: "list[str] | None" = None
+
+
 def _get_local_ips() -> list[str]:
-    """Return non-loopback IPv4 addresses for this machine."""
+    """Return non-loopback IPv4 addresses for this machine.
+
+    getaddrinfo(gethostname()) can wait seconds on a machine with a broken resolver, so this is only called from a
+    worker thread (see CapturePage._refreshLocalIps); the GUI reads the cached result.
+    """
+    global _local_ips_cache
+    ips = _lookup_local_ips()
+    _local_ips_cache = list(ips)
+    return ips
+
+
+def _lookup_local_ips() -> list[str]:
     ips: list[str] = []
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None):
@@ -216,6 +245,8 @@ class CapturePage(BasePage):
         self._scan_started: float = 0.0
         self._uvc_probe_generation = 0
         self._uvc_probe_worker = None
+        self._ndiInstalling = False
+        self._localIps: list = list(_local_ips_cache or [])
         self._last_device_refresh = 0.0  # monotonic time of the last _refreshDevices()
         self._devices_method = ''  # screenshot_method the device lists were built for
         self._view = 'capture'                # 'capture' | 'data' (segmented tab at the top of the page)
@@ -226,6 +257,24 @@ class CapturePage(BasePage):
         self._connectSignals()
         self._markAdvancedCards()
         self.addAdvancedSwitch()
+        self._refreshLocalIps()
+
+    def _refreshLocalIps(self) -> None:
+        """Look up this PC's addresses off the GUI thread (a slow resolver used to stall start-up and every
+        language switch) and fill in the UDP cards when they arrive."""
+        run_in_worker(_get_local_ips, on_done=self._onLocalIpsReady, name="local-ips")
+
+    def _onLocalIpsReady(self, ips) -> None:
+        self._localIps = list(ips or [])
+        self.udpSystemIpCard.contentLabel.setText(f"Stream to: {', '.join(self._localIps) if self._localIps else '—'}")
+        combo = self.udpBindIpCombo
+        wanted = str(getattr(self._config, 'udp_bind_ip', '0.0.0.0')) if self._config else combo.currentText()
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItems(["0.0.0.0"] + self._localIps)
+        idx = combo.findText(wanted)
+        combo.setCurrentIndex(idx if idx >= 0 else 0)
+        combo.blockSignals(False)
 
     def setConfig(self, config):
         """Full load: widgets plus device work (UVC probe, NDI discovery)."""
@@ -533,7 +582,7 @@ class CapturePage(BasePage):
         # === UDP Stream ===
         self.udpGroup = SettingCardGroup("UDP Stream", self.scrollWidget)
 
-        local_ips = _get_local_ips()
+        local_ips = list(_local_ips_cache or [])          # filled in by a worker right after construction
         system_ip_text = ", ".join(local_ips) if local_ips else "—"
         self.udpSystemIpCard = SettingCard(
             FluentIcon.WIFI,
@@ -1088,7 +1137,7 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         # a new one outright rather than relying on the generation counter
         # (which only discards a stale *result*, not a stale *in-flight
         # open*).
-        if self._uvc_probe_worker is not None and self._uvc_probe_worker.isRunning():
+        if self._uvcProbeBusy():
             return
         self._uvc_probe_generation += 1
         generation = self._uvc_probe_generation
@@ -1097,9 +1146,20 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         width = int(getattr(self._config, 'uvc_width', 1920))
         height = int(getattr(self._config, 'uvc_height', 1080))
         logger.info(f"[Capture][UVC] Probing supported resolutions/FPS (device={device}, method={method})...")
-        self._uvc_probe_worker = _UvcProbeWorker(generation, device, method, width, height, parent=self)
-        self._uvc_probe_worker.resultReady.connect(self._onUvcProbeResult)
-        self._uvc_probe_worker.start()
+        worker = _UvcProbeWorker(generation, device, method, width, height)   # no parent: the registry frees it
+        worker.resultReady.connect(self._onUvcProbeResult)
+        self._uvc_probe_worker = worker
+        track_worker(worker).start()
+
+    def _uvcProbeBusy(self) -> bool:
+        worker = self._uvc_probe_worker
+        if worker is None:
+            return False
+        try:
+            return worker.isRunning()
+        except RuntimeError:                       # finished and already deleted
+            self._uvc_probe_worker = None
+            return False
 
     def _onUvcProbeResult(self, generation, resolutions, fps_list, device_names=None):
         if generation != self._uvc_probe_generation:
@@ -1248,33 +1308,45 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
             return python_exe
         return sys.executable
 
-    def _runLocalInstallerScript(self, script_name: str, feature_name: str, capture_output: bool = True) -> bool:
-        script_path = os.path.join(src_dir(), script_name)
+    def _installNdiRuntime(self) -> None:
+        """Run the bundled cyndilib installer (a pip install) on a worker thread.
+
+        It used to run on the GUI thread with no timeout: the window and the in-game overlay froze for as long
+        as pip took (minutes on a slow link) and a hung installer froze them for good."""
+        if self._ndiInstalling:
+            return
+        script_path = os.path.join(src_dir(), "install_cyndilib.py")
         if not os.path.exists(script_path):
-            notify(self, "error", f"{feature_name} install failed", f"Missing installer script:\n{script_path}")
-            return False
+            notify(self, "error", "NDI install failed", f"Missing installer script:\n{script_path}")
+            self._refreshNdiSources()
+            return
+        self._ndiInstalling = True
+        notify(self, "info", t("ndi_installing_title", "Installing the NDI runtime"),
+               t("ndi_installing_desc", "This can take a minute. Axiom keeps working meanwhile."))
         python_exe = self._getEmbeddedPythonExe()
-        install_cmd = [python_exe, script_path]
-        try:
-            if capture_output:
-                result = subprocess.run(install_cmd, check=True, text=True, capture_output=True)
-                if result.stdout:
-                    logger.info("[Dependency][%s][stdout]\n%s", feature_name, result.stdout)
-            else:
-                subprocess.run(install_cmd, check=True, text=True)
-            return True
-        except subprocess.CalledProcessError as exc:
-            parts = []
-            if getattr(exc, 'stderr', None):
-                parts.append(exc.stderr.strip())
-            if getattr(exc, 'stdout', None):
-                parts.append(exc.stdout.strip())
-            error_text = "\n".join(parts) if parts else str(exc)
+        run_in_worker(lambda: _run_installer_script(python_exe, script_path),
+                      on_done=self._onNdiInstallFinished, on_error=self._onNdiInstallError, name="ndi-installer")
+
+    def _onNdiInstallFinished(self, result) -> None:
+        self._ndiInstalling = False
+        ok, text, command = result
+        if ok:
+            if self._config is not None:
+                self._config.ndi_installer_ran_once = True
+            if text:
+                logger.info("[Dependency][NDI][stdout]\n%s", text)
+            notify(self, "success", t("ndi_installed_title", "NDI runtime installed"), "")
+        else:
             QMessageBox.warning(
-                self, f"{feature_name} install failed",
-                f"Failed command: {' '.join(install_cmd)}\n\n{error_text}\n\nPlease run the installer script manually and try again."
-            )
-            return False
+                self, "NDI install failed",
+                f"Failed command: {command}\n\n{text}\n\nPlease run the installer script manually and try again.")
+        self._refreshNdiSources()                  # discovery needs the runtime: run it now that the install is over
+
+    def _onNdiInstallError(self, exc) -> None:
+        self._ndiInstalling = False
+        logger.warning("[Dependency][NDI] installer could not run: %s", exc)
+        notify(self, "error", "NDI install failed", str(exc))
+        self._refreshNdiSources()
 
     # ──────────────────────────────────────────────
     # Callbacks
@@ -1290,10 +1362,10 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         if str(text).strip().lower() == "ndi" and not self._isLoadingConfig:
             has_ran = bool(getattr(self._config, "ndi_installer_ran_once", False))
             if not has_ran:
-                if self._runLocalInstallerScript("install_cyndilib.py", "NDI"):
-                    self._config.ndi_installer_ran_once = True
-            # Discovery used to happen on the next 1 s refresh; do it here now.
-            self._refreshNdiSources()
+                self._installNdiRuntime()          # refreshes the sources itself once the install is over
+            else:
+                # Discovery used to happen on the next 1 s refresh; do it here now.
+                self._refreshNdiSources()
         self._updateCaptureControlsVisibility(text)
         main_window = self.window()
         if main_window and hasattr(main_window, 'updatePreviewPanelVisibility'):
@@ -1680,9 +1752,8 @@ uvcEngineCard uvcCropModeCard uvcFfmpegPathCard hudUdpEnabledCard hudUdpPortCard
         self.ndiRefreshInfoBtn.setText("Refresh Info")
         self.udpGroup.titleLabel.setText("UDP Stream")
         self.udpSystemIpCard.titleLabel.setText("System IP Address")
-        _local_ips = _get_local_ips()
         self.udpSystemIpCard.contentLabel.setText(
-            f"Stream to: {', '.join(_local_ips) if _local_ips else '—'}"
+            f"Stream to: {', '.join(self._localIps) if self._localIps else '—'}"
         )
         self.udpBindIpCard.titleLabel.setText("Bind IP")
         self.udpBindIpCard.contentLabel.setText("Listen on a specific interface, or 0.0.0.0 for all")

@@ -19,6 +19,7 @@ from core.aim_coupling import click_method_for_move
 from core.paths import src_dir
 from ..components.combo_utils import reset_items
 from ..components.notify import notify
+from ..components.workers import run_in_worker, track as track_worker
 from core.config import AIM_START_DELAY_MAX_MS
 
 from ..components.slider_spin_card import SliderLabelCard, SliderSpinCard
@@ -249,6 +250,40 @@ class _ArduinoConnectWorker(QThread):
         except Exception:
             ok = False
         self.finishedResult.emit(ok)
+
+
+def _draw_test_heart(com_port: str, baud: int) -> str:
+    """Worker body of the Arduino "test heart": connect if needed, then trace a heart with relative moves.
+
+    Returns "ok", "no_port" (nothing configured) or "connect_failed". Stops early when the app is closing.
+    """
+    import math
+    import time
+    from PyQt6.QtCore import QThread
+    from win_utils.arduino_mouse import arduino_mouse
+    if not arduino_mouse.is_connected():
+        if not com_port:
+            return "no_port"
+        if not arduino_mouse.connect(com_port, baud):
+            return "connect_failed"
+    num_steps = 120
+    scale = 3.0
+    points = []
+    for i in range(num_steps + 1):
+        angle = 2 * math.pi * i / num_steps
+        x = 16 * (math.sin(angle) ** 3)
+        y = -(13 * math.cos(angle) - 5 * math.cos(2 * angle) - 2 * math.cos(3 * angle) - math.cos(4 * angle))
+        points.append((x * scale, y * scale))
+    me = QThread.currentThread()
+    for i in range(1, len(points)):
+        if me.isInterruptionRequested():
+            break
+        dx = int(round(points[i][0] - points[i - 1][0]))
+        dy = int(round(points[i][1] - points[i - 1][1]))
+        if dx != 0 or dy != 0:
+            arduino_mouse.move(dx, dy)
+        time.sleep(0.015)
+    return "ok"
 
 
 class AimPage(BasePage):
@@ -1836,15 +1871,20 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
     def _startArduinoConnect(self, com_port: str) -> None:
         """Run connect_arduino() on a background thread instead of blocking
         the GUI thread for its 2s post-connect wait (Leonardo auto-restart)."""
-        if self._arduinoConnectWorker is not None and self._arduinoConnectWorker.isRunning():
-            return  # a connect attempt is already in flight
+        worker = self._arduinoConnectWorker
+        if worker is not None:
+            try:
+                if worker.isRunning():
+                    return  # a connect attempt is already in flight
+            except RuntimeError:                   # finished and already deleted by the worker registry
+                self._arduinoConnectWorker = None
         self.arduinoConnectBtn.setEnabled(False)
         self.connectionLabel.setText(t("connecting", "Connecting..."))
         baud = int(getattr(self._config, 'arduino_baud_rate', 115200) or 115200) if self._config else 115200
-        self._arduinoConnectWorker = _ArduinoConnectWorker(com_port, baud, parent=self)
-        self._arduinoConnectWorker.finishedResult.connect(
-            lambda ok, port=com_port: self._onArduinoConnectFinished(ok, port))
-        self._arduinoConnectWorker.start()
+        worker = _ArduinoConnectWorker(com_port, baud)       # no Qt parent: the registry frees it once finished
+        worker.finishedResult.connect(lambda ok, port=com_port: self._onArduinoConnectFinished(ok, port))
+        self._arduinoConnectWorker = worker
+        track_worker(worker).start()
 
     def _onArduinoConnectFinished(self, ok: bool, com_port: str) -> None:
         self.arduinoConnectBtn.setEnabled(True)
@@ -1912,46 +1952,41 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
             notify(self, "error", t("verify_fail_title"), f"Error: {e}")
 
     def _onTestHeart(self):
-        import math as _math
-        import threading as _threading
-        import time as _time
+        """Draw a heart with the Arduino mouse to check that it moves. One test at a time: a second click used
+        to start a second drawing thread, and the two interleaved their moves."""
+        if self._heartTestBusy():
+            notify(self, "info", t("test_heart_confirm_title"), t("test_heart_running", "The test is still running."))
+            return
         reply = QMessageBox.question(
             self, t("test_heart_confirm_title"),
             t("test_heart_confirm_msg").replace("\\n", "\n"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
-        if reply == QMessageBox.StandardButton.Yes:
-            from win_utils.arduino_mouse import arduino_mouse
-            if not arduino_mouse.is_connected():
-                com_port = self._config.arduino_com_port if self._config else ""
-                if not com_port:
-                    notify(self, "warning", t("test_heart_confirm_title"),
-                                        "Arduino not connected. Please set COM port first.")
-                    return
-                baud = int(getattr(self._config, 'arduino_baud_rate', 115200) or 115200)
-                if not arduino_mouse.connect(com_port, baud):
-                    notify(self, "warning", t("test_heart_confirm_title"),
-                                        f"Failed to connect to {com_port}.")
-                    return
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        com_port = self._config.arduino_com_port if self._config else ""
+        baud = int(getattr(self._config, 'arduino_baud_rate', 115200) or 115200) if self._config else 115200
+        # Connecting waits 2 s for the Leonardo to restart: that happens in the worker too, not on the GUI thread.
+        self._heartWorker = run_in_worker(
+            lambda: _draw_test_heart(com_port, baud), on_done=self._onTestHeartDone, name="arduino-heart")
 
-            def _draw_heart():
-                num_steps = 120
-                scale = 3.0
-                points = []
-                for i in range(num_steps + 1):
-                    angle = 2 * _math.pi * i / num_steps
-                    x = 16 * (_math.sin(angle) ** 3)
-                    y = -(13 * _math.cos(angle) - 5 * _math.cos(2 * angle)
-                           - 2 * _math.cos(3 * angle) - _math.cos(4 * angle))
-                    points.append((x * scale, y * scale))
-                for i in range(1, len(points)):
-                    dx = int(round(points[i][0] - points[i - 1][0]))
-                    dy = int(round(points[i][1] - points[i - 1][1]))
-                    if dx != 0 or dy != 0:
-                        arduino_mouse.move(dx, dy)
-                    _time.sleep(0.015)
+    def _heartTestBusy(self) -> bool:
+        worker = getattr(self, "_heartWorker", None)
+        if worker is None:
+            return False
+        try:
+            return worker.isRunning()
+        except RuntimeError:                       # finished and already deleted
+            self._heartWorker = None
+            return False
 
-            _threading.Thread(target=_draw_heart, daemon=True).start()
+    def _onTestHeartDone(self, outcome: str) -> None:
+        if outcome == "no_port":
+            notify(self, "warning", t("test_heart_confirm_title"), "Arduino not connected. Please set COM port first.")
+        elif outcome == "connect_failed":
+            notify(self, "warning", t("test_heart_confirm_title"),
+                   f"Failed to connect to {self._config.arduino_com_port if self._config else ''}.")
+        self._updateArduinoConnectionStatus()
 
     # ── Xbox Callbacks ───────────────────────────
 
@@ -1993,16 +2028,40 @@ pidUnsafeCard pidTimeNormCard maxMovePerFrameCard pidYReduceDelayCard pidYReduce
 
     def _onXboxConnectToggle(self):
         try:
-            from win_utils import is_xbox_connected, connect_xbox, disconnect_xbox
+            from win_utils import is_xbox_connected, connect_xbox, disconnect_xbox, xbox_controller
             if is_xbox_connected():
                 disconnect_xbox()
             else:
                 self._applyXboxSettings()
-                connect_xbox()
+                if not connect_xbox():
+                    self._reportXboxConnectFailure(xbox_controller)
             self._updateXboxConnectionStatus()
         except ImportError:
             notify(self, "warning", t("config_error"),
                                  "vgamepad not installed.\npip install vgamepad\nInstall ViGEmBus driver.")
+
+    def _reportXboxConnectFailure(self, controller) -> None:
+        """Say why the virtual Xbox controller could not be created. A missing ViGEmBus driver is the one case with
+        a fix Axiom can offer: its bundled installer, started only if the user agrees. (It used to start the
+        installer and kill the whole process by itself, from whichever thread happened to call connect().)"""
+        if getattr(controller, "driver_missing", False):
+            reply = QMessageBox.question(
+                self, t("xbox_driver_missing_title", "ViGEmBus driver not found"),
+                t("xbox_driver_missing_ask",
+                  "The virtual Xbox controller needs the ViGEmBus driver, and it is not installed. "
+                  "Start its installer now? Restart Axiom when the installation has finished."),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if reply == QMessageBox.StandardButton.Yes:
+                from win_utils.xbox_controller import launch_vigem_installer
+                if launch_vigem_installer():
+                    notify(self, "info", t("xbox_installer_started", "ViGEmBus installer started"),
+                           t("xbox_restart_after_install", "Restart Axiom when the installation has finished."))
+                else:
+                    notify(self, "error", t("xbox_installer_failed", "Could not start the installer"),
+                           "https://github.com/nefarius/ViGEmBus/releases")
+            return
+        notify(self, "error", t("xbox_connect_failed", "Could not create the virtual Xbox controller"),
+               getattr(controller, "last_error", "") or "")
 
     def _updateXboxConnectionStatus(self):
         try:

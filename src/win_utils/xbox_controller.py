@@ -18,35 +18,45 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# After a failed connect, the aim loop waits this long before it asks vgamepad for a gamepad again.
+_RETRY_BACKOFF_S = 5.0
+
 # ViGEmBus installer path (relative to this file)
 _VIGEM_INSTALLER = os.path.join(os.path.dirname(__file__), "ViGEmBus_1.22.0_x64_x86_arm64.exe")
 
 
-def _is_vigem_error(exc: Exception) -> bool:
-    """Determine if exception is caused by ViGEmBus driver not installed"""
-    msg = str(exc).lower()
-    return any(kw in msg for kw in [
-        "vigem", "vigembus", "bus not found", "driver", "not found",
-        "cannot connect", "failed to connect", "0xE0000001".lower(),
-    ])
+# vgamepad raises a bare ``Exception(<VIGEM_ERRORS member name>)`` when the ViGEmBus *driver* is missing or too old.
+# Only these names mean "the driver has to be (re)installed". The old check matched any message containing
+# "driver", "not found" or "failed to connect" and then ran the installer and killed the process with os._exit,
+# which also hit an unrelated vgamepad/DLL problem, skipped the shutdown (config unsaved, devices not released),
+# and did it on whichever thread called connect() (the aim loop included).
+_DRIVER_MISSING_MARKERS = ("vigem_error_bus_not_found", "vigem_error_bus_version_mismatch", "bus not found")
 
 
-def _launch_vigem_installer_and_exit() -> None:
-    """Launch ViGEmBus installer and exit current program"""
-    if os.path.exists(_VIGEM_INSTALLER):
-        import subprocess
-        logger.info("[Xbox] ViGEmBus driver not detected, launching installer...")
-        try:
-            subprocess.Popen([_VIGEM_INSTALLER], shell=False)
-        except Exception as launch_err:
-            logger.error("[Xbox] Could not launch installer: %s", launch_err)
-    else:
-        logger.error("[Xbox] Could not find ViGEmBus installer: %s", _VIGEM_INSTALLER)
-        logger.error("[Xbox] Please manually download and install from https://github.com/nefarius/ViGEmBus/releases")
+def is_vigem_driver_missing(exc_or_text) -> bool:
+    """True when a vgamepad failure means the ViGEmBus driver is not installed (or is too old)."""
+    text = str(exc_or_text).lower()
+    return any(marker in text for marker in _DRIVER_MISSING_MARKERS)
 
-    logger.info("[Xbox] Please restart Axiom after installation. Program will now close...")
-    time.sleep(2)
-    os._exit(0)
+
+def launch_vigem_installer() -> bool:
+    """Start the bundled ViGEmBus installer. Only ever called because the user asked for it; never exits Axiom.
+
+    Returns whether the installer was started.
+    """
+    if not os.path.exists(_VIGEM_INSTALLER):
+        logger.error("[Xbox] Could not find the ViGEmBus installer: %s", _VIGEM_INSTALLER)
+        logger.error("[Xbox] Download and install it from https://github.com/nefarius/ViGEmBus/releases")
+        return False
+    import subprocess
+    try:
+        subprocess.Popen([_VIGEM_INSTALLER], shell=False)
+    except Exception as launch_err:
+        logger.error("[Xbox] Could not launch the ViGEmBus installer: %s", launch_err)
+        return False
+    logger.info("[Xbox] ViGEmBus installer started. Restart Axiom after the installation.")
+    return True
+
 
 # vgamepad uses lazy import, only loaded when connect() is called
 # to avoid triggering ViGEmBus driver check during module import
@@ -54,22 +64,30 @@ vg = None
 
 
 def _import_vgamepad():
-    """Attempt to import vgamepad; if ViGEmBus is not installed, launch installer and exit program"""
-    global vg
+    """Import vgamepad lazily. Returns False (and keeps the reason in ``import_error``) when it cannot be loaded.
+
+    Never starts an installer or exits: the caller reports the failure, and the user decides about the driver.
+    """
+    global vg, import_error
     if vg is not None:
         return True
     try:
         import vgamepad as _vg
         vg = _vg
+        import_error = ""
         return True
     except ImportError:
+        import_error = "vgamepad is not installed (pip install vgamepad)"
         logger.error("[Xbox] vgamepad not installed, please run: pip install vgamepad")
         return False
     except Exception as e:
-        # ViGEmBus driver not installed (e.g., VIGEM_ERROR_BUS_NOT_FOUND)
+        # A driver problem (VIGEM_ERROR_BUS_NOT_FOUND) or a damaged vgamepad / ViGEmClient.dll.
+        import_error = str(e)
         logger.error("[Xbox] vgamepad load failed: %s", e)
-        _launch_vigem_installer_and_exit()
         return False
+
+
+import_error = ""        # why the last _import_vgamepad() failed ('' = it did not)
 
 
 class XboxController:
@@ -90,6 +108,8 @@ class XboxController:
         self._lock = threading.Lock()
         self._connected = False
         self._init_attempted = False
+        self.driver_missing: bool = False       # the last connect() failed because ViGEmBus is not installed
+        self._next_retry_at: float = 0.0        # ensure_initialized() does not retry before this (monotonic)
         
         # Adjustable parameters
         self.sensitivity: float = 1.0
@@ -114,13 +134,20 @@ class XboxController:
         """檢查虛擬手把是否已連線"""
         return self._connected and self._gamepad is not None
     
+    @property
+    def last_error(self) -> str:
+        """Why the last connect() failed ('' when it did not)."""
+        return self._last_error or import_error
+
     def connect(self) -> bool:
         """建立虛擬 Xbox 360 控制器
-        
+
         Returns:
-            是否成功建立
+            是否成功建立. On failure ``driver_missing`` says whether the ViGEmBus driver is the cause, and
+            ``last_error`` has the reason; nothing is installed or closed behind the caller's back.
         """
         if not _import_vgamepad():
+            self.driver_missing = is_vigem_driver_missing(import_error)
             return False
 
         with self._lock:
@@ -132,6 +159,9 @@ class XboxController:
                 self._connected = True
                 self._init_attempted = True
                 self._error_count = 0
+                self._last_error = ""
+                self.driver_missing = False
+                self._next_retry_at = 0.0
                 logger.info("[Xbox] 虛擬 Xbox 360 控制器已建立")
                 return True
             except Exception as e:
@@ -139,13 +169,12 @@ class XboxController:
                 self._connected = False
                 self._gamepad = None
                 self._init_attempted = True
-                logger.error("[Xbox] %s", self._last_error)
-
-                # 若為 ViGEmBus 驅動未安裝，自動啟動安裝程式並結束程序
-                if _is_vigem_error(e):
-                    _launch_vigem_installer_and_exit()
-
-                logger.error("[Xbox] Please ensure ViGEmBus driver is installed: https://github.com/nefarius/ViGEmBus/releases")
+                self.driver_missing = is_vigem_driver_missing(e)
+                if self.driver_missing:
+                    logger.error("[Xbox] %s - the ViGEmBus driver is not installed (or too old).", self._last_error)
+                else:
+                    logger.error("[Xbox] %s", self._last_error)
+                    logger.error("[Xbox] Please ensure ViGEmBus driver is installed: https://github.com/nefarius/ViGEmBus/releases")
                 return False
     
     def disconnect(self) -> None:
@@ -163,11 +192,21 @@ class XboxController:
             logger.info("[Xbox] 虛擬手把已斷開")
     
     def ensure_initialized(self) -> bool:
-        """確保手把已初始化，如果未初始化則嘗試連線"""
+        """確保手把已初始化，如果未初始化則嘗試連線
+
+        Called from the aim loop on every move: after a failed attempt it does not try again for a few seconds
+        (a missing driver used to be fatal, so this was never reached repeatedly; now it would log and construct a
+        gamepad on every frame). An explicit connect() from the GUI always tries."""
         if self._connected and self._gamepad is not None:
             return True
-        return self.connect()
-    
+        now = time.monotonic()
+        if now < self._next_retry_at:
+            return False
+        ok = self.connect()
+        if not ok:
+            self._next_retry_at = now + _RETRY_BACKOFF_S
+        return ok
+
     def move_right_stick(self, dx: float, dy: float) -> bool:
         """移動右搖桿
         

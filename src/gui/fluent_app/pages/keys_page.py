@@ -16,6 +16,7 @@ from ..components.slider_spin_card import SliderDoubleSpinCard, SliderSpinCard
 from ..base_page import BasePage
 from ..components.combo_utils import reset_items
 from ..components.notify import notify
+from ..components.workers import track as _track_worker
 from ..language_manager import t
 from .mouse_profile_view import MouseProfileView
 from ..theme_colors import ThemeColors
@@ -317,6 +318,7 @@ class KeysPage(BasePage):
         self._makcuAutoFailedSet = ""    # background retry: this candidate set failed; skip it for 30 s / until it changes
         self._makcuAutoTryingSet = ""
         self._makcuAutoFailedAt = 0.0
+        self._makcuAutoNextScanAt = 0.0   # background retry: no scan before this time (an empty scan backs off)
         self._makcuLinkShown = ""         # the connection path the status label was last drawn for
         self._makcuConnectManual = False  # the connect in flight was asked for by the user (report a failure)
         self._view = 'keys'                   # 'keys' | 'mouse' (segmented tab at the top of the page)
@@ -1318,16 +1320,39 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         the GUI thread (it never holds its own lock across a sleep), the
         problem was purely that both call sites here used to invoke it
         synchronously."""
-        if self._makcuConnectWorker is not None and self._makcuConnectWorker.isRunning():
+        if self._makcuWorkerBusy():
             return  # a connect attempt is already in flight
         self._makcuConnectManual = manual
         self.makcuConnectBtn.setEnabled(False)
         self.makcuConnectionLabel.setText(t("connecting", "Connecting..."))
-        self._makcuConnectWorker = _MakcuConnectWorker(
-            port, baud, parent=self, udp=udp,
+        worker = _MakcuConnectWorker(
+            port, baud, udp=udp,
             preferred=getattr(self._config, 'makcu_com_port', '') if self._config else "")
-        self._makcuConnectWorker.finishedResult.connect(self._onMakcuConnectFinished)
-        self._makcuConnectWorker.start()
+        worker.finishedResult.connect(self._onMakcuConnectFinished)
+        self._makcuConnectWorker = worker
+        _track_worker(worker).start()
+
+    def _makcuWorkerBusy(self) -> bool:
+        """A connect/scan thread is running. Tolerates a finished thread that was already deleted (deleteLater)."""
+        worker = self._makcuConnectWorker
+        if worker is None:
+            return False
+        try:
+            return worker.isRunning()
+        except RuntimeError:                       # the C++ object is gone: it finished and was freed
+            self._makcuConnectWorker = None
+            return False
+
+    def _makcuAutoScanWanted(self) -> bool:
+        """The background MAKCU scan costs a port enumeration and a probe every few seconds, so it only runs while its
+        result is used: the MAKCU is the mouse method, its buttons/keys are used as hotkeys, or the user is looking
+        at this page (to plug one in)."""
+        cfg = self._config
+        if cfg is None:
+            return False
+        if getattr(cfg, 'mouse_move_method', '') == 'makcu' or getattr(cfg, 'makcu_device_hotkeys', False):
+            return True
+        return self.isVisible()
 
     def _onMakcuConnectFinished(self, ok: bool) -> None:
         self._isMakcuConnected = ok
@@ -1370,11 +1395,14 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         cfg = self._config
         if cfg is None or getattr(cfg, 'makcu_user_disconnected', False):
             return
+        now = time.monotonic()
+        if now < self._makcuAutoNextScanAt or not self._makcuAutoScanWanted():
+            return
         # A candidate set that failed gets another try after 30 s (a MAKCU that was still booting, a Toolkit that
         # was still starting), or at once when the set changes (a port appears or disappears) - not every 3 s.
-        if self._makcuAutoFailedSet and time.monotonic() - self._makcuAutoFailedAt >= 30.0:
+        if self._makcuAutoFailedSet and now - self._makcuAutoFailedAt >= 30.0:
             self._makcuAutoFailedSet = ""
-        if self._makcuConnectWorker is not None and self._makcuConnectWorker.isRunning():
+        if self._makcuWorkerBusy():
             return
         try:
             from win_utils.makcu_mouse import is_makcu_connected, is_makcu_watchdog_active
@@ -1388,20 +1416,26 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
             if not host:
                 return
             udp = (host, int(getattr(cfg, 'makcu_udp_port', 8080)))
-        worker = _MakcuConnectWorker(None, 4_000_000, parent=self, udp=udp,
+        # No Qt parent and tracked: a finished thread parented to this page was never freed (one per tick, about
+        # 100 MB a day), and a worker with no parent is released by the registry once it has finished.
+        worker = _MakcuConnectWorker(None, 4_000_000, udp=udp,
                                      skip_ports=self._makcuAutoFailedSet,
                                      preferred=getattr(cfg, 'makcu_com_port', ''))
         worker.scanned.connect(self._onMakcuAutoScanned)
         worker.portFound.connect(self._onMakcuAutoPortFound)
         worker.finishedResult.connect(self._onMakcuAutoConnectFinished)
         self._makcuConnectWorker = worker
-        worker.start()
+        _track_worker(worker).start()
 
     def _onMakcuAutoScanned(self, signature: str) -> None:
         # The candidate set changed since the failure (a port came or went): try again right away.
         if signature != self._makcuAutoFailedSet:
             self._makcuAutoFailedSet = ""
         self._makcuAutoTryingSet = signature
+        if not signature:
+            # Nothing to connect to: scanning again in 3 s finds nothing again. While the user watches this page the
+            # next tick may look (a MAKCU being plugged in); otherwise wait a good while.
+            self._makcuAutoNextScanAt = 0.0 if self.isVisible() else time.monotonic() + 15.0
 
     def _onMakcuAutoPortFound(self, port: str) -> None:
         self.makcuConnectBtn.setEnabled(False)
@@ -1530,7 +1564,13 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
         callback, a language switch) — a connect/disconnect triggered from
         elsewhere (e.g. the Web Control API) would leave this page's button
         showing the stale state until one of those happened to fire.
+
+        Nothing here is visible while another page is shown, so the tick does nothing then (the first tick after
+        the page comes back brings it up to date), and the label is only restyled when its text or colour changes
+        (Qt re-polishes a widget on every setStyleSheet(), even for an identical sheet).
         """
+        if not self.isVisible():
+            return
         try:
             from win_utils.makcu_mouse import is_makcu_connected
             connected = is_makcu_connected()
@@ -1544,19 +1584,23 @@ makcuBaudCard makcuDeviceHotkeysCard makcuMoveLockCard makcuSpreadEnableCard mak
                 self._makcuLinkShown = link
                 self._updateMakcuConnectionStatus()
             if not connected:
-                self.makcuAimStatusLabel.setText("—")
-                self.makcuAimStatusLabel.setStyleSheet("font-weight: bold;")
+                self._showMakcuAimStatus("—", "font-weight: bold;")
                 return
             aiming = bool(getattr(self._config, 'makcu_aim_active', False))
             if aiming:
-                self.makcuAimStatusLabel.setText(t("aiming", "Aiming"))
-                self.makcuAimStatusLabel.setStyleSheet(f"color: {ThemeColors.SUCCESS.get()}; font-weight: bold;")
+                self._showMakcuAimStatus(t("aiming", "Aiming"), f"color: {ThemeColors.SUCCESS.get()}; font-weight: bold;")
             else:
-                self.makcuAimStatusLabel.setText(t("idle", "Idle"))
-                self.makcuAimStatusLabel.setStyleSheet(f"color: {ThemeColors.TEXT_SECONDARY.get()}; font-weight: bold;")
+                self._showMakcuAimStatus(t("idle", "Idle"), f"color: {ThemeColors.TEXT_SECONDARY.get()}; font-weight: bold;")
         except Exception:
-            self.makcuAimStatusLabel.setText("—")
-            self.makcuAimStatusLabel.setStyleSheet("font-weight: bold;")
+            self._showMakcuAimStatus("—", "font-weight: bold;")
+
+    def _showMakcuAimStatus(self, text: str, css: str) -> None:
+        label = self.makcuAimStatusLabel
+        if label.text() != text:
+            label.setText(text)
+        if getattr(self, "_makcuAimCss", None) != css:
+            self._makcuAimCss = css
+            label.setStyleSheet(css)
 
     # ──────────────────────────────────────────────
     # Retranslate

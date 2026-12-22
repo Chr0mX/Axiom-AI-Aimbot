@@ -2,6 +2,7 @@
 """Model Page — model selection, inference backend, and model inspector."""
 
 import json
+import logging
 import os
 import subprocess
 import time
@@ -20,6 +21,8 @@ from ..base_page import BasePage
 from ..components.notify import notify
 from ..language_manager import t
 from ..theme_colors import ThemeColors
+
+logger = logging.getLogger(__name__)
 
 
 # ──────────────────────────────────────────────
@@ -156,7 +159,9 @@ class _ModelInspectWorker(QThread):
                 if info.get("file_size"):
                     parts.append(info["file_size"])
                 text = "  •  ".join(parts)
-        except BaseException as exc:
+        except Exception as exc:
+            # The card shows only the first 120 characters; the full traceback is what diagnoses a broken model.
+            logger.warning("[Model] inspecting %s failed: %s", self._inspect_path, exc, exc_info=True)
             text = str(exc)[:120]
         self.resultReady.emit(text)
 

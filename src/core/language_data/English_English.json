@@ -912,5 +912,15 @@
   "debug_panel_off": "off",
   "open_log_folder": "Log Files",
   "open_log_folder_desc": "Where Axiom writes its log (axiom.log) and, after a crash, crash.log. Attach them when reporting a problem.",
-  "open_log_folder_btn": "Open"
+  "open_log_folder_btn": "Open",
+  "xbox_driver_missing_title": "ViGEmBus driver not found",
+  "xbox_driver_missing_ask": "The virtual Xbox controller needs the ViGEmBus driver, and it is not installed. Start its installer now? Restart Axiom when the installation has finished.",
+  "xbox_installer_started": "ViGEmBus installer started",
+  "xbox_restart_after_install": "Restart Axiom when the installation has finished.",
+  "xbox_installer_failed": "Could not start the installer",
+  "xbox_connect_failed": "Could not create the virtual Xbox controller",
+  "test_heart_running": "The test is still running.",
+  "ndi_installing_title": "Installing the NDI runtime",
+  "ndi_installing_desc": "This can take a minute. Axiom keeps working meanwhile.",
+  "ndi_installed_title": "NDI runtime installed"
 }

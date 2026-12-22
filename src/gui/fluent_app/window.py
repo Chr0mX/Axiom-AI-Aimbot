@@ -11,6 +11,7 @@ from qfluentwidgets import (FluentWindow, FluentIcon, RoundMenu, Action,
                             Theme, setTheme, setThemeColor, qconfig, InfoBar, InfoBarPosition)
 from qfluentwidgets.common.style_sheet import setCustomStyleSheet
 
+from .components.workers import track as _track_worker
 from .pages.visuals_page import VisualsPage
 
 from .pages.model_page import ModelPage
@@ -299,12 +300,18 @@ class AxiomWindow(ClassicWindowMixin, FluentWindow):
         _stt.span("AxiomWindow: init tail (timers, preview panel)", _w0)
 
     def check_for_updates(self):
-        """Starts a background thread to check for updates"""
-        self.update_checker = UpdateChecker()
-        self.update_checker.update_available.connect(self.on_update_available)
-        # self.update_checker.up_to_date.connect(lambda: print("Alredy latest version")) # Debug
-        # self.update_checker.check_failed.connect(lambda e: print(f"Update check failed: {e}"))
-        self.update_checker.start()
+        """Starts a background thread to check for updates (one at a time)."""
+        previous = getattr(self, "update_checker", None)
+        if previous is not None:
+            try:
+                if previous.isRunning():
+                    return                          # replacing a running QThread would abort the process
+            except RuntimeError:
+                pass                                # finished and already deleted by the worker registry
+        checker = UpdateChecker()
+        checker.update_available.connect(self.on_update_available)
+        self.update_checker = checker
+        _track_worker(checker).start()
 
     def on_update_available(self, new_version, url, body):
         """Displays update notification dialog"""

@@ -13,6 +13,7 @@ from qfluentwidgets import (
 )
 from ..components.ui_kit import SettingCard, SwitchSettingCard, SettingCardGroup
 from ..components.appearance_group import AppearanceGroup
+from ..components.workers import run_in_worker
 
 from ..base_page import BasePage
 from core.paths import src_dir
@@ -36,6 +37,7 @@ class OtherPage(BasePage):
     def __init__(self, parent=None):
         super().__init__("tab_program_control", parent)
         self._config = None
+        self._makcuInfoBusy = False
         # Debounces a Web Control server restart after a port-field edit —
         # same reasoning as visuals_page.py's Web ESP restart timer: a
         # restart is a real socket rebind, not a cheap config write.
@@ -709,6 +711,10 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
         self._refreshMakcuHwInfo()
         self._refreshAttachmentIconsText()      # also picks up a library built with the command line tool
 
+    def _onMakcuInfoReady(self, _result=None) -> None:
+        self._makcuInfoBusy = False
+        self._refreshMakcuHwInfo(query=False)
+
     def _refreshMakcuHwInfo(self, query: bool = True):
         """Update the MAKCU Hardware labels. query=True also asks the device
         for its info (version, temperature, ...) — only while this page is
@@ -740,11 +746,12 @@ pyGroup trtLibsCard trtCacheCard trtAppdataCard dmlEmbeddedPathCard webControlPo
             baud = getattr(self._config, 'makcu_baud_rate', 115200) if self._config else 115200
         self.makcuHwBaudCard.contentLabel.setText(f"{int(baud):,}")
 
-        if connected and query and self.isVisible():
-            try:
-                _makcu_mouse.query_info()
-            except Exception:
-                pass
+        if connected and query and self.isVisible() and not self._makcuInfoBusy:
+            # The device query waits for the reply (~150 ms on V3 firmware): ask on a worker and redraw when it is
+            # back, instead of freezing the window (and the overlay that shares this thread) every 3 s.
+            self._makcuInfoBusy = True
+            run_in_worker(_makcu_mouse.query_info, on_done=self._onMakcuInfoReady,
+                          on_error=self._onMakcuInfoReady, name="makcu-info")
 
         ver  = getattr(_makcu_mouse, 'version_string', '')
         info = getattr(_makcu_mouse, 'device_info', {})
