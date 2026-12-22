@@ -21,6 +21,9 @@
   // that is still open means the host stopped answering: the picture is stale, not current.
   let lastRecvT = 0;
   const STALE_MS = 2500;
+  // Cross arm = this x crosshair_size (mirrors core/box_style.py CROSSHAIR_ARM_FACTOR; tests/test_visual_surfaces.py
+  // checks the two agree). The dot's radius is the size itself.
+  const CROSSHAIR_ARM_FACTOR = 3;
   // Render-side FPS + packet-rate tracking for the HUD.
   // Newest undecoded packet (JSON text). Decoding happens once per drawn frame in render(), so
   // a burst of packets between two frames costs one JSON.parse, not one each.
@@ -364,8 +367,9 @@
       const afov = state.afov || null;
       const afovLost = !!(afov && afov.lost);
 
-      // Detect range — sx === sy (see scaler()), so this stays a true
-      // square/circle regardless of the browser window's own aspect ratio.
+      // Detect range — always a rectangle: the detector crops a square whatever the FOV shape is (the FOV itself
+      // can be an ellipse/circle, drawn below). sx === sy (see scaler()), so it stays a true square regardless of
+      // the browser window's own aspect ratio.
       if (st.show_detect_range) {
         // The region the detector really crops (clipped at the screen edge), when the server sends it;
         // otherwise a square of detect_range_size centred on the crosshair, as before.
@@ -374,11 +378,7 @@
         const rcx = dr ? X(dr.x) + rsx / 2 : cx, rcy = dr ? Y(dr.y) + rsy / 2 : cy;
         ctx.strokeStyle = "rgba(120,120,120,0.7)";
         ctx.lineWidth = st.detect_range_line_thickness || 1;
-        if (st.fov_circle_filter_enabled) {
-          ctx.beginPath(); ctx.ellipse(rcx, rcy, rsx / 2, rsy / 2, 0, 0, Math.PI * 2); ctx.stroke();
-        } else {
-          ctx.strokeRect(rcx - rsx / 2, rcy - rsy / 2, rsx, rsy);
-        }
+        ctx.strokeRect(rcx - rsx / 2, rcy - rsy / 2, rsx, rsy);
       }
 
       // FOV — fov_height defaults to fov_size server-side when a config
@@ -606,22 +606,23 @@
         ctx.beginPath(); ctx.arc(gcx + kx * gr, gcy + ky * gr, 5, 0, Math.PI * 2); ctx.fill();
       }
 
-      // Crosshair — scaled per axis like everything else above; previously
-      // drawn at the raw crosshair_size with no scaling at all.
+      // Crosshair — scaled per axis like everything else above. Same shape as the in-game overlay and the preview
+      // (core/box_style.py crosshair_geometry): a dot of radius `size`, a cross arm of CROSSHAIR_ARM_FACTOR x size.
       if (st.show_crosshair) {
         const cc = st.crosshair_color;
         const sxr = st.crosshair_size * sx, syr = st.crosshair_size * sy;
+        const axr = sxr * CROSSHAIR_ARM_FACTOR, ayr = syr * CROSSHAIR_ARM_FACTOR;
         ctx.strokeStyle = `rgb(${cc[0]},${cc[1]},${cc[2]})`;
         ctx.fillStyle   = `rgb(${cc[0]},${cc[1]},${cc[2]})`;
         ctx.lineWidth = 1;
         if (st.crosshair_style === "cross") {
           ctx.beginPath();
-          ctx.moveTo(cx - sxr, cy); ctx.lineTo(cx + sxr, cy);
-          ctx.moveTo(cx, cy - syr); ctx.lineTo(cx, cy + syr);
+          ctx.moveTo(cx - axr, cy); ctx.lineTo(cx + axr, cy);
+          ctx.moveTo(cx, cy - ayr); ctx.lineTo(cx, cy + ayr);
           ctx.stroke();
         } else {
           ctx.beginPath();
-          ctx.ellipse(cx, cy, Math.max(1, sxr / 2), Math.max(1, syr / 2), 0, 0, Math.PI * 2);
+          ctx.ellipse(cx, cy, Math.max(1, sxr), Math.max(1, syr), 0, 0, Math.PI * 2);
           ctx.fill();
         }
       }

@@ -94,3 +94,39 @@ def tracer_thickness(config) -> int:
 
 def aim_marker_thickness(config) -> int:
     return line_thickness(config, 'aim_marker_line_thickness', AIM_MARKER_LINE_DEFAULT)
+
+
+# ── Crosshair (Show Crosshair) ───────────────────────────────────────────────────────────────────────────────────
+# One shape for every surface. The Qt overlay drew a dot of radius `size` and a cross arm of 3 x size; the Web ESP
+# page drew radius size/2 and arm `size`, and the capture preview drew none, so "Crosshair Size 4" meant three
+# different pictures. Now: the dot's radius is the size, the cross arm is CROSSHAIR_ARM_FACTOR x the size.
+CROSSHAIR_ARM_FACTOR = 3
+
+
+def crosshair_geometry(config) -> dict:
+    """What to draw for the crosshair, in screen/frame pixels: ``style`` ('dot' | 'cross'), ``size``,
+    ``dot_radius``, ``arm`` (half-length of each cross line) and ``rgb``. Bad / missing values fall back to the
+    defaults (dot, size 4, white); colour channels are clamped to 0-255."""
+    def _int(name, default):
+        try:
+            return int(getattr(config, name, default))
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+    size = max(1, min(200, _int('crosshair_size', 4)))
+    style = 'cross' if str(getattr(config, 'crosshair_style', 'dot')) == 'cross' else 'dot'
+    rgb = tuple(max(0, min(255, _int(f'crosshair_color_{c}', 255))) for c in 'rgb')
+    return {'style': style, 'size': size, 'dot_radius': size, 'arm': size * CROSSHAIR_ARM_FACTOR, 'rgb': rgb}
+
+
+def crosshair_key(config) -> tuple:
+    """Everything that changes how/where the crosshair is drawn (position, visibility, shape, colour). The Qt overlay
+    compares it while Aim Toggle is off, so it repaints exactly when the crosshair changes and not every tick."""
+    if not getattr(config, 'show_crosshair', False):
+        return (False,)
+    g = crosshair_geometry(config)
+    try:
+        pos = (int(getattr(config, 'crosshairX', 0)), int(getattr(config, 'crosshairY', 0)))
+    except (TypeError, ValueError, OverflowError):
+        pos = (0, 0)
+    return (True, pos, g['style'], g['size'], g['rgb'])

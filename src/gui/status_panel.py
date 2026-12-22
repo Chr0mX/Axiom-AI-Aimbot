@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (QWidget, QApplication, QVBoxLayout, QHBoxLayout,
 from PyQt6.QtGui import (QPainter, QColor, QPixmap, QBrush, QPainterPath)
 from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal
 
+from core.aim_status import aim_engaged
 from core.gpu_monitor import (SENSOR_KEYS, STATUS_NO_GPU, STATUS_NO_NVML, STATUS_OK,
                               GpuMonitor, format_reading, nvml_installed, short_gpu_name)
 from core.language_manager import get_text
@@ -811,28 +812,10 @@ class StatusPanel(QWidget):
             self._applyAcrylicEffect()
 
         # 3. 獲取數據
-        # In MAKCU hold mode read the stream directly so the indicator reflects
-        # the physical button state immediately, not system key state.
-        _mm_method = getattr(self.config, 'mouse_move_method', '')
-        _mm_btn    = getattr(self.config, 'makcu_aim_button', 'lmb')
-        _mm_mode   = getattr(self.config, 'makcu_aim_mode', 'hold')
-        if _mm_method == 'makcu' and _mm_btn != 'off' and _mm_mode != 'toggle':
-            try:
-                from win_utils.makcu_mouse import is_makcu_connected, makcu_mouse as _mmd
-                if is_makcu_connected():
-                    # The same mapping ai_loop uses (lmb/rmb/mmb/side1/side2). This used to test only rmb, so
-                    # a middle/side trigger showed "Aiming" while LEFT was held.
-                    from core.makcu_buttons import button_held
-                    _btn_held = button_held(_mmd, _mm_btn)
-                    current_aim = self.config.AimToggle and (
-                        bool(getattr(self.config, 'always_aim', False)) or _btn_held
-                    )
-                else:
-                    current_aim = False
-            except Exception:
-                current_aim = self.config.AimToggle and getattr(self.config, 'makcu_aim_active', False)
-        else:
-            current_aim = self.config.AimToggle and getattr(self.config, 'makcu_aim_active', False)
+        # Aim Status = the aim loop's own verdict (config.makcu_aim_active: keys, MAKCU/remote button, Always Aim and
+        # the disengage delay) while Aim Toggle is on — see core/aim_status.py. It used to re-read the physical MAKCU
+        # button here, which flipped to Idle at the release while the loop kept aiming for the disengage delay.
+        current_aim = aim_engaged(self.config)
         current_model = getattr(self.config, 'model_path', '')
         current_method = getattr(self.config, 'mouse_move_method', 'ddxoft')
         current_screenshot_method = getattr(self.config, 'screenshot_method', 'mss')

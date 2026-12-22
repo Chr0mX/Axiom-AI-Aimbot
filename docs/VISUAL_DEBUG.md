@@ -83,17 +83,29 @@ Status: **fixed** = changed and covered by a test; **kept** = deliberately not c
 | V16 | `core/screen_capture.py` / `capture_preview.py` | Preview frame and region published and read under separate locks | cleanup | fixed — `set_preview()` / `get_preview()` |
 | V17 | `core/config.py`, `gui/overlay.py` | Overlay geometry is the primary monitor size read once at start-up; a resolution change or a game on a negative-origin monitor is not covered | risk | kept — needs a design; the debug readout now shows the mismatch |
 
-Questions left open (behaviour that may be intentional, not changed):
+Questions that were left open (behaviour that might have been intentional) and how they were decided:
 
-1. The Qt overlay and the preview draw nothing — crosshair included — while Aim Toggle is off.
-2. The preview draws `latest_boxes` (FOV-filtered, single-target-reduced) while the in-game overlay and Web ESP draw every detection, so out-of-FOV boxes never show on the preview.
-3. Detection Range is an ellipse when the FOV circle filter is on (Qt, Web) but a rectangle on the preview, and the real crop is always a square.
-4. The status panel's Aim Status ignores `makcu_disengage_delay`.
-5. Crosshair size differs per surface (Qt dot radius = size, cross arm = 3 × size; web dot radius = size/2, arm = size; the preview draws none).
+1. **Crosshair while Aim Toggle is off — changed.** The Qt overlay and the preview draw only the crosshair (when Show
+   Crosshair is on) while the toggle is off; boxes, FOV, Detection Range, tracer and markers stay hidden. The overlay
+   repaints on the toggle's edges and when the crosshair changes (shown, moved, resized, recoloured), not every tick.
+   The Web ESP page is unchanged (it draws everything it is sent and its HUD says `Aim Toggle: OFF`).
+2. **Preview draws `latest_boxes` (FOV-filtered, single-target-reduced) while the overlay and Web ESP draw every
+   detection — kept.** Decided: leave it. The Visual Debug labels still show why a box is skipped.
+3. **Detection Range shape — changed.** A rectangle on every surface (the detector crops a square whatever the FOV
+   shape is). The FOV itself can still be a rectangle, an ellipse or a circle (`fov_circle_filter_enabled`) and is drawn
+   as such on all of them.
+4. **Aim Status vs. the MAKCU disengage delay — changed.** The status panel's Aim Status is `core/aim_status.py`
+   `aim_engaged()`: Aim Toggle on and the aim loop's own verdict (`config.makcu_aim_active`, which includes the
+   disengage delay). It no longer re-reads the physical MAKCU button, so it stays "Aiming" for the delay window like
+   the crosshair does, and matches the Keys & HW status and the web sidebar. The row now follows the loop's tick rather
+   than the button edge itself.
+5. **Crosshair size — changed.** One shape for every surface (`core/box_style.py` `crosshair_geometry()`): a dot of
+   radius `size`, a cross arm of `3 × size` (`CROSSHAIR_ARM_FACTOR`), colour clamped to 0–255. The Web ESP page used to
+   draw radius `size/2` and arm `size`, and the preview drew no crosshair at all; it does now.
 
 ## Verification
 
-`tests/test_visual_debug.py`, `tests/test_visual_fixes.py` cover: option gating and read-only behaviour, raw vs
+`tests/test_visual_debug.py`, `tests/test_visual_fixes.py`, `tests/test_visual_surfaces.py` cover: option gating and read-only behaviour, raw vs
 transformed guides, capture offsets (UDP centred, fixed UVC even-rounded), DPI mismatch and negative-origin monitors,
 clipping / off-screen / NaN / zero-size / absurd-size inputs, stale flags and expiry, rejection reasons, legend values
 read from config, the snapshot (strict JSON, no secrets, pruning) and zero output when the master switch is off.

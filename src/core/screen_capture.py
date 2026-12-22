@@ -22,7 +22,7 @@ from .anchor_fov import anchor_fov_active, fov_center
 from .logging_config import log_throttled
 from . import pipeline_stats as _pipeline_stats
 from .box_style import (
-    aim_marker_thickness, box_thickness, corner_length, detect_range_thickness, fov_thickness,
+    aim_marker_thickness, box_thickness, corner_length, crosshair_geometry, detect_range_thickness, fov_thickness,
     highlight_thickness, tracer_thickness,
 )
 
@@ -534,6 +534,29 @@ def _draw_debug_cv(frame: np.ndarray, cfg: Any, opts, has_alpha: bool, t_start: 
     mon.tick(time.perf_counter() - t_start, time.perf_counter(), float(getattr(cfg, 'detection_frame_count', 0) or 0))
 
 
+def _draw_crosshair_cv(frame: np.ndarray, cfg: Any, has_alpha: bool) -> None:
+    """Show Crosshair on the baked-in preview frame — the same shape (dot radius = size, cross arm = 3 x size) and
+    colour the in-game overlay and the Web ESP page draw (box_style.crosshair_geometry). It used to be missing here,
+    so the preview was the one surface without a crosshair."""
+    if not bool(getattr(cfg, 'show_crosshair', False)):
+        return
+    h, w = frame.shape[:2]
+    try:
+        cx = int(getattr(cfg, 'crosshairX', w // 2))
+        cy = int(getattr(cfg, 'crosshairY', h // 2))
+    except (TypeError, ValueError, OverflowError):
+        return
+    g = crosshair_geometry(cfg)
+    r, gg, b = g['rgb']
+    colour = (b, gg, r, 255) if has_alpha else (b, gg, r)
+    if g['style'] == 'cross':
+        a = g['arm']
+        cv2.line(frame, (cx - a, cy), (cx + a, cy), colour, 1, cv2.LINE_AA)
+        cv2.line(frame, (cx, cy - a), (cx, cy + a), colour, 1, cv2.LINE_AA)
+    else:
+        cv2.circle(frame, (cx, cy), g['dot_radius'], colour, -1, cv2.LINE_AA)
+
+
 def _draw_detection_overlay(
     frame: np.ndarray,
     region: dict | None,
@@ -557,6 +580,8 @@ def _draw_detection_overlay(
     cfg = config
     _t_start = time.perf_counter()
     if not bool(getattr(cfg, 'AimToggle', True)):
+        # Aim Toggle off: no boxes / FOV / markers, but the crosshair is a plain reference and stays.
+        _draw_crosshair_cv(frame, cfg, has_alpha)
         return frame
 
     h, w = frame.shape[:2]
@@ -827,6 +852,8 @@ def _draw_detection_overlay(
             cv2.circle(frame, (gx + int(g["dot_dx"]), gy + int(g["dot_dy"])), 5, dot_c, -1, cv2.LINE_AA)
         except Exception:
             pass
+
+    _draw_crosshair_cv(frame, cfg, has_alpha)
 
     # Optional, read-only visual debugging (off by default): one options() call and nothing else while off.
     _dbg = _vd.options(cfg)

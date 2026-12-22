@@ -17,6 +17,7 @@ import ctypes
 from core.aim_point import calculate_aim_target as _aim_point
 from core.anchor_fov import anchor_fov_active, fov_center
 from core import visual_debug as _vd
+from core.box_style import crosshair_geometry as _crosshair_geometry, crosshair_key as _crosshair_key
 from core.overlay_feed import OverlayFeed, stale_after_s
 
 if TYPE_CHECKING:
@@ -206,6 +207,7 @@ class PyQtOverlay(QWidget):
         self.setGeometry(0, 0, config.width, config.height)
         self.feed = OverlayFeed()
         self._was_active = False       # AimToggle at the last tick: the on->off edge needs one clearing repaint
+        self._passive_key = None       # crosshair_key() last painted while Aim Toggle was off
         self._dbg_monitor = None       # visual-debug render timing; exists only while the debug master switch is on
 
         self.timer = QTimer(self)
@@ -265,6 +267,14 @@ class PyQtOverlay(QWidget):
         active = bool(self.config.AimToggle)
         if active or self._was_active:
             self.update()
+            self._passive_key = _crosshair_key(self.config) if not active else None
+        else:
+            # Aim Toggle stays off: the only thing on screen is the crosshair, so repaint only when it changes
+            # (shown / hidden / moved / resized / recoloured), not every tick.
+            key = _crosshair_key(self.config)
+            if key != self._passive_key:
+                self._passive_key = key
+                self.update()
         self._was_active = active
 
         # Visual debug timing exists only while its master switch is on (nothing is allocated otherwise).
@@ -393,8 +403,14 @@ class PyQtOverlay(QWidget):
         if getattr(self.config, 'screenshot_method', 'mss') in ('uvc', 'ndi', 'udp'):
             return
         if not self.config.AimToggle:
+            # Aim Toggle off: nothing about aiming is drawn (no boxes, FOV, markers), but the crosshair is a plain
+            # reference and stays visible — it used to vanish the moment the toggle key was pressed.
+            if getattr(self.config, 'show_crosshair', False):
+                painter = QPainter(self)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                self._draw_crosshair(painter)
             return
-            
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         
@@ -415,10 +431,9 @@ class PyQtOverlay(QWidget):
             pen_range = QPen(detect_range_color, detect_range_thickness(self.config))
             painter.setPen(pen_range)
             if reg['width'] > 0 and reg['height'] > 0:
-                if getattr(self.config, 'fov_circle_filter_enabled', False):
-                    painter.drawEllipse(reg['left'], reg['top'], reg['width'], reg['height'])
-                else:
-                    painter.drawRect(reg['left'], reg['top'], reg['width'], reg['height'])
+                # Always a rectangle: the detector crops a square whatever the FOV shape is (the FOV itself can
+                # still be an ellipse/circle — that is drawn above and used for target selection).
+                painter.drawRect(reg['left'], reg['top'], reg['width'], reg['height'])
 
         # 繪製 FOV 框（只顯示四角）- 使用主題顏色
         if show_fov:
@@ -805,24 +820,21 @@ class PyQtOverlay(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
     def _draw_crosshair(self, painter: QPainter) -> None:
-        """Draw a configurable crosshair dot or cross at the crosshair position."""
+        """Draw a configurable crosshair dot or cross at the crosshair position (shape from
+        box_style.crosshair_geometry(), the same one the preview and the Web ESP page use)."""
         if not getattr(self.config, 'show_crosshair', False):
             return
         cx = int(self.config.crosshairX)
         cy = int(self.config.crosshairY)
-        size = max(1, int(getattr(self.config, 'crosshair_size', 4)))
-        r = int(getattr(self.config, 'crosshair_color_r', 255))
-        g = int(getattr(self.config, 'crosshair_color_g', 255))
-        b = int(getattr(self.config, 'crosshair_color_b', 255))
-        color = QColor(r, g, b, 220)
-        pen = QPen(color, 1)
-        painter.setPen(pen)
+        g = _crosshair_geometry(self.config)
+        color = QColor(*g['rgb'], 220)
+        painter.setPen(QPen(color, 1))
         painter.setBrush(color)
-        style = str(getattr(self.config, 'crosshair_style', 'dot'))
-        if style == 'cross':
+        if g['style'] == 'cross':
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawLine(cx - size * 3, cy, cx + size * 3, cy)
-            painter.drawLine(cx, cy - size * 3, cx, cy + size * 3)
+            painter.drawLine(cx - g['arm'], cy, cx + g['arm'], cy)
+            painter.drawLine(cx, cy - g['arm'], cx, cy + g['arm'])
         else:
-            painter.drawEllipse(cx - size, cy - size, size * 2, size * 2)
+            r = g['dot_radius']
+            painter.drawEllipse(cx - r, cy - r, r * 2, r * 2)
         painter.setBrush(Qt.BrushStyle.NoBrush)
