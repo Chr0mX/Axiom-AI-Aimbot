@@ -272,14 +272,29 @@ class TestHudModels:
 
 
 class TestGetModelInfo:
+    @pytest.fixture(autouse=True)
+    def _model_root(self, tmp_path, monkeypatch):
+        """Model paths from a web request must lie inside <root>/Model: point the root at the test's folder."""
+        from core import app_controller
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+        (tmp_path / "Model").mkdir(exist_ok=True)
+
+    def test_a_path_outside_the_model_folder_is_refused(self, tmp_path):
+        outside = tmp_path / "elsewhere.onnx"
+        outside.write_bytes(b"")
+        config = _config(current_provider="")
+        assert wcs.get_model_info(config, str(outside)) == {"ok": False, "reason": "outside_model_folder"}
+        assert wcs.get_model_info(config, "Model/../elsewhere.onnx") == {"ok": False, "reason": "outside_model_folder"}
+        assert wcs.get_model_info(config, "\\\\attacker\\share\\m.onnx") == {"ok": False, "reason": "outside_model_folder"}
+
     def test_missing_file_returns_reason(self, tmp_path, monkeypatch):
         monkeypatch.setattr(wcs, "project_root", str(tmp_path))
         config = _config(current_provider="")
-        result = wcs.get_model_info(config, "does/not/exist.onnx")
+        result = wcs.get_model_info(config, "Model/does_not_exist.onnx")
         assert result == {"ok": False, "reason": "not_found"}
 
     def test_happy_path_formats_parts_string(self, tmp_path, monkeypatch):
-        model_file = tmp_path / "real.onnx"
+        model_file = tmp_path / "Model" / "real.onnx"
         model_file.write_bytes(b"")
         monkeypatch.setattr(wcs, "project_root", str(tmp_path))
 
@@ -299,7 +314,7 @@ class TestGetModelInfo:
         assert result["runtime"]["state"] == "idle"
 
     def test_prefers_cached_trt_engine_when_tensorrt_active(self, tmp_path, monkeypatch):
-        model_file = tmp_path / "real.onnx"
+        model_file = tmp_path / "Model" / "real.onnx"
         model_file.write_bytes(b"")
         trt_cache = tmp_path / "trt_cache"
         trt_cache.mkdir()
@@ -342,7 +357,7 @@ class TestGetModelInfo:
             delattr(core, "session_utils")
 
     def test_model_detect_unavailable(self, tmp_path, monkeypatch):
-        model_file = tmp_path / "real.onnx"
+        model_file = tmp_path / "Model" / "real.onnx"
         model_file.write_bytes(b"")
         monkeypatch.setattr(wcs, "project_root", str(tmp_path))
         monkeypatch.setitem(sys.modules, "model_detect", None)  # forces ImportError on import
@@ -353,7 +368,7 @@ class TestGetModelInfo:
         assert result["reason"] == "model_detect_unavailable"
 
     def test_inspect_failure_returns_message_as_text(self, tmp_path, monkeypatch):
-        model_file = tmp_path / "real.onnx"
+        model_file = tmp_path / "Model" / "real.onnx"
         model_file.write_bytes(b"")
         monkeypatch.setattr(wcs, "project_root", str(tmp_path))
 
@@ -882,6 +897,29 @@ class TestExportImportConfigPreset:
         result = wcs.import_config_preset_content("[1, 2, 3]")
         assert result == {"ok": False, "reason": "invalid_json"}
 
+    @pytest.mark.parametrize("content", [
+        "{}", '{"name": "x"}', '{"config": {}}', '{"settings": {}}', '{"hello": "world", "n": 3}',
+        '{"config": {"not_a_setting": 1}}', '{"kind": "preset", "settings": []}'])
+    def test_import_of_a_file_without_settings_is_refused(self, content):
+        result = wcs.import_config_preset_content(content)
+        assert result["ok"] is False and result["reason"] == "no_settings" and result["detail"]
+        assert wcs.list_config_presets() == []                      # nothing was written
+
+    def test_an_aim_preset_import_needs_aim_settings(self):
+        import json
+        only_capture = json.dumps({"name": "cap", "config": {"screenshot_method": "mss"}})
+        assert wcs.import_config_preset_content(only_capture)["reason"] == "no_settings"      # not an aim setting
+        assert wcs.import_full_config_content(only_capture)["ok"] is True                     # a full config may
+
+    def test_import_is_written_atomically(self, monkeypatch):
+        import json
+        calls = []
+        import core.config as cfg_mod
+        real = cfg_mod._atomic_write_text
+        monkeypatch.setattr(cfg_mod, "_atomic_write_text", lambda path, text: calls.append(path) or real(path, text))
+        assert wcs.import_config_preset_content(json.dumps({"name": "n1", "config": {"fov_size": 3}}))["ok"]
+        assert len(calls) == 1 and calls[0].endswith("n1.json")
+
     def test_import_uses_name_field_from_content(self):
         import json
         content = json.dumps({"name": "imported_preset", "config": {"fov_size": 111}})
@@ -908,7 +946,7 @@ class TestExportImportConfigPreset:
 
     def test_import_sanitizes_unsafe_name(self):
         import json
-        content = json.dumps({"name": "../../evil", "config": {}})
+        content = json.dumps({"name": "../../evil", "config": {"fov_size": 5}})
         result = wcs.import_config_preset_content(content)
         assert result["ok"] is True
         # basename() strips the path traversal — only "evil" (or its

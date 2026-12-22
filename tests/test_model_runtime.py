@@ -125,7 +125,7 @@ class TestText:
 class TestWebModelInfo:
     def test_get_model_info_returns_text_and_structured_runtime(self, monkeypatch, tmp_path):
         from core import app_controller, web_control_settings as wcs
-        monkeypatch.setattr(app_controller, "resolve_model_path", lambda p: (str(tmp_path / "a.onnx"), None))
+        monkeypatch.setattr(app_controller, "resolve_model_path", lambda p, **kw: (str(tmp_path / "a.onnx"), None))
         fake = types.ModuleType("model_detect")
         seen = {}
         fake.inspect_model = lambda path: seen.setdefault("p", path) and {

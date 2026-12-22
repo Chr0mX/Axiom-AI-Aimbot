@@ -467,8 +467,14 @@ class TestRequestModelChange:
     needs onnxruntime, unavailable in this sandbox).
     """
 
+    @pytest.fixture(autouse=True)
+    def _model_root(self, tmp_path, monkeypatch):
+        """A model path from a web request must lie inside <root>/Model: point the root at this test's folder."""
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+
     def _model_file(self, tmp_path):
-        model_file = tmp_path / "real.onnx"
+        (tmp_path / "Model").mkdir(exist_ok=True)
+        model_file = tmp_path / "Model" / "real.onnx"
         model_file.write_bytes(b"")
         return str(model_file)
 
@@ -486,9 +492,25 @@ class TestRequestModelChange:
 
     def test_refuses_missing_file(self):
         config = _FakeConfig()
-        result = app_controller.request_model_change(config, "does/not/exist.onnx")
+        result = app_controller.request_model_change(config, "Model/does_not_exist.onnx")
         assert result == {"ok": False, "reason": "not_found"}
         assert config.model_path == ""
+
+    @pytest.mark.parametrize("bad", [
+        "does/not/exist.onnx",                      # relative, but not under Model/
+        "Model/../secret.onnx",                     # a dot-dot out of Model/
+        "C:/Windows/evil.onnx",
+        "/etc/evil.onnx",
+        "\\\\attacker\\share\\m.onnx",       # a network path: Windows would send credentials to that host
+    ])
+    def test_refuses_a_path_outside_the_model_folder(self, bad, tmp_path):
+        outside = tmp_path / "secret.onnx"
+        outside.write_bytes(b"")
+        config = _FakeConfig()
+        config.model_path = "unchanged"
+        assert app_controller.request_model_change(config, bad) == {"ok": False, "reason": "outside_model_folder"}
+        assert app_controller.request_model_change(config, str(outside)) == {"ok": False, "reason": "outside_model_folder"}
+        assert config.model_path == "unchanged"
 
     def test_refuses_bad_extension(self, tmp_path):
         bad_file = tmp_path / "real.txt"
@@ -747,10 +769,15 @@ def _reset_convert_state():
 
 
 class TestStartConversion:
-    def _model_file(self, tmp_path, under_model_dir=False):
+    @pytest.fixture(autouse=True)
+    def _model_root(self, tmp_path, monkeypatch):
+        """A web request may only name a model inside <root>/Model: point the root at this test's folder."""
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+
+    def _model_file(self, tmp_path, under_model_dir=True):
         if under_model_dir:
             model_dir = tmp_path / "Model"
-            model_dir.mkdir()
+            model_dir.mkdir(exist_ok=True)
             model_file = model_dir / "real.onnx"
         else:
             model_file = tmp_path / "real.onnx"
@@ -759,9 +786,20 @@ class TestStartConversion:
 
     def test_refuses_missing_model_path(self, _reset_convert_state):
         config = _FakeConfig()
-        result = app_controller.start_conversion(config, "does/not/exist.onnx")
+        result = app_controller.start_conversion(config, "Model/does_not_exist.onnx")
         assert result == {"ok": False, "reason": "not_found"}
         assert app_controller._convert_state["running"] is False
+
+    def test_a_web_request_cannot_name_a_model_outside_the_model_folder(self, tmp_path, _reset_convert_state):
+        outside = self._model_file(tmp_path, under_model_dir=False)
+        result = app_controller.start_conversion(_FakeConfig(), outside)
+        assert result == {"ok": False, "reason": "outside_model_folder"}
+        assert app_controller._convert_state["running"] is False
+
+    def test_the_convert_page_may_pick_any_onnx_file(self, tmp_path, monkeypatch, _reset_convert_state):
+        outside = self._model_file(tmp_path, under_model_dir=False)
+        monkeypatch.setattr(app_controller.threading, "Thread", lambda *a, **k: types.SimpleNamespace(start=lambda: None))
+        assert app_controller.start_conversion(_FakeConfig(), outside, source="local") == {"ok": True}
 
     def test_refuses_when_already_running(self, tmp_path, _reset_convert_state):
         app_controller._convert_state["running"] = True
@@ -810,9 +848,9 @@ class TestStartConversion:
         meet = threading.Barrier(2, timeout=5)
         real_resolve = app_controller.resolve_model_path
 
-        def _both_past_the_first_check(path):
+        def _both_past_the_first_check(path, **kwargs):
             meet.wait()
-            return real_resolve(path)
+            return real_resolve(path, **kwargs)
 
         started = []
         release = threading.Event()
@@ -1182,15 +1220,29 @@ class TestConfirmModelChangeWithRestart:
     logic, with no background thread/timing involved.
     """
 
+    @pytest.fixture(autouse=True)
+    def _model_root(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
+
     def _model_file(self, tmp_path):
-        model_file = tmp_path / "real.onnx"
+        (tmp_path / "Model").mkdir(exist_ok=True)
+        model_file = tmp_path / "Model" / "real.onnx"
         model_file.write_bytes(b"")
         return str(model_file)
 
     def test_refuses_missing_model_path(self):
         config = _FakeConfig()
-        result = app_controller.confirm_model_change_with_restart(config, "does/not/exist.onnx")
+        result = app_controller.confirm_model_change_with_restart(config, "Model/does_not_exist.onnx")
         assert result == {"ok": False, "reason": "not_found"}
+
+    def test_refuses_a_model_outside_the_model_folder_without_restarting(self, tmp_path, monkeypatch):
+        called = []
+        monkeypatch.setattr(app_controller, "restart_axiom", lambda cfg: called.append(1) or {"ok": True})
+        config = _FakeConfig()
+        config.model_path = "unchanged"
+        result = app_controller.confirm_model_change_with_restart(config, str(tmp_path / "x.onnx"))
+        assert result == {"ok": False, "reason": "outside_model_folder"}
+        assert called == [] and config.model_path == "unchanged"
 
     def test_refuses_invalid_backend(self, tmp_path):
         config = _FakeConfig()
@@ -1202,7 +1254,7 @@ class TestConfirmModelChangeWithRestart:
         config = _FakeConfig()
         config.model_path = "unchanged.onnx"
         config.inference_backend = "unchanged_backend"
-        app_controller.confirm_model_change_with_restart(config, "does/not/exist.onnx")
+        app_controller.confirm_model_change_with_restart(config, "Model/does_not_exist.onnx")
         assert config.model_path == "unchanged.onnx"
         assert config.inference_backend == "unchanged_backend"
 
@@ -1309,7 +1361,7 @@ class TestConversionLogCursor:
         model.write_bytes(b"")
         monkeypatch.setattr(app_controller, "project_root", str(tmp_path))
         monkeypatch.setattr(app_controller.threading, "Thread", lambda *a, **k: types.SimpleNamespace(start=lambda: None))
-        assert app_controller.start_conversion(_FakeConfig(), str(model))["ok"] is True
+        assert app_controller.start_conversion(_FakeConfig(), str(model), source="local")["ok"] is True
         status = app_controller.get_conversion_status(since=13)       # the previous build ended at line 13
         assert status["log_lines"] == [] and status["next_since"] == 13
         app_controller._append_convert_log("first line of the new build")

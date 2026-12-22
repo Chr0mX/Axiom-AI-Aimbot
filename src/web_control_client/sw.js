@@ -10,7 +10,7 @@
  */
 "use strict";
 
-var SHELL_VERSION = "60";
+var SHELL_VERSION = "62";
 var CACHE = "axiom-shell-v" + SHELL_VERSION;
 var SHELL = [
   "./",
@@ -62,8 +62,12 @@ self.addEventListener("fetch", function (event) {
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req).then(function (res) {
-        var copy = res.clone();
-        caches.open(CACHE).then(function (c) { c.put("index.html", copy); });
+        // Only a good page becomes the offline copy: a 404 / 5xx used to replace it, and the "offline" shell was
+        // then an error page.
+        if (res && res.ok) {
+          var copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put("index.html", copy); });
+        }
         return res;
       }).catch(function () {
         return caches.match("index.html").then(function (hit) { return hit || caches.match("offline.html"); });

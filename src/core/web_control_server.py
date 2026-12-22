@@ -68,6 +68,7 @@ from typing import Literal, Optional
 from . import speedtest as _speedtest
 from .port_probe import describe_port_conflict, port_in_use
 from .request_limits import BodyLimitMiddleware
+from .auth_throttle import AuthThrottle, TicketBook
 
 # Fixed short log name ("core.web_control: [WebControl] ..."), not the module name.
 logger = logging.getLogger("core.web_control")
@@ -353,22 +354,40 @@ def start(
 
     if not getattr(config, "web_control_token", ""):
         config.web_control_token = secrets.token_urlsafe(24)
-        logger.warning(
-            "[WebControl] generated a new access token (shown once — copy it "
-            "into your web client now): %s", config.web_control_token,
-        )
+        # Never write the token itself to a log: the log is a file now (user/logs/axiom.log), meant to be attached
+        # to bug reports. It is shown in Settings > Other > Remote Control.
+        logger.warning("[WebControl] generated a new access token; copy it from Settings > Other > Remote Control")
     token = config.web_control_token
 
-    def _check_token(x_axiom_token: str = Header(default="")) -> None:
-        if not _tokens_match(x_axiom_token, token):
-            raise HTTPException(status_code=401, detail="invalid or missing X-Axiom-Token")
+    # Wrong tokens from one address are damped (HTTP 429 for a minute after 30 in a minute), and the preview
+    # stream's URL carries a short-lived single-use ticket instead of the access token.
+    throttle = AuthThrottle()
+    tickets = TicketBook()
 
-    async def _check_token_async(x_axiom_token: str = Header(default="")) -> None:
+    def _client_of(request) -> str:
+        client = getattr(request, "client", None)
+        return getattr(client, "host", "") or ""
+
+    def _authorize(request, supplied: str, what: str = "X-Axiom-Token") -> None:
+        client = _client_of(request)
+        wait = throttle.blocked_for(client)
+        if wait > 0:
+            raise HTTPException(status_code=429, detail="too many failed attempts; try again in a minute",
+                                headers={"Retry-After": str(int(wait) + 1)})
+        if _tokens_match(supplied, token):
+            throttle.success(client)
+            return
+        throttle.failure(client)
+        raise HTTPException(status_code=401, detail=f"invalid or missing {what}")
+
+    def _check_token(request: Request, x_axiom_token: str = Header(default="")) -> None:
+        _authorize(request, x_axiom_token)
+
+    async def _check_token_async(request: Request, x_axiom_token: str = Header(default="")) -> None:
         # Same check as _check_token, but a coroutine: FastAPI runs a plain `def` dependency in
         # the anyio threadpool, and each hop needs the GIL, which the AI loop keeps busy. The
         # latency probes use this one so they are answered on the event loop with no hand-off.
-        if not _tokens_match(x_axiom_token, token):
-            raise HTTPException(status_code=401, detail="invalid or missing X-Axiom-Token")
+        _authorize(request, x_axiom_token)
 
     class AlwaysAimBody(BaseModel):
         enabled: bool
@@ -873,16 +892,22 @@ def start(
     _PREVIEW_JPEG_QUALITY = 60
     _PREVIEW_MAX_EDGE_PX = 640
 
-    def _check_preview_token(preview_token: str = "") -> None:
-        # <img src="..."> can't set a custom header, so this one route
-        # accepts the token as a query param instead of X-Axiom-Token — a
-        # deliberate, scoped exception to every other route's
-        # header-only auth (_check_token above), matching the standard
-        # pattern for embedding authenticated media in <img>/<video> tags
-        # (e.g. pre-signed URLs). Same comparison, just a different
-        # source for the value.
-        if not _tokens_match(preview_token, token):
-            raise HTTPException(status_code=401, detail="invalid or missing preview_token")
+    @app.post("/api/preview_ticket", dependencies=[Depends(_check_token)])
+    def post_preview_ticket_route():
+        # <img src="..."> can't set the X-Axiom-Token header, and the access token must not sit in a URL (browser
+        # history, proxy logs, referrers). The page asks for a ticket here - an ordinary authenticated request - and
+        # opens the stream with only that: random, single use, valid for 30 s.
+        return {"ok": True, "ticket": tickets.issue(), "expires_in": tickets.ttl_s}
+
+    def _check_preview_ticket(request: Request, ticket: str = "") -> None:
+        client = _client_of(request)
+        wait = throttle.blocked_for(client)
+        if wait > 0:
+            raise HTTPException(status_code=429, detail="too many failed attempts; try again in a minute",
+                                headers={"Retry-After": str(int(wait) + 1)})
+        if not tickets.redeem(ticket):
+            throttle.failure(client)
+            raise HTTPException(status_code=401, detail="invalid, used or expired preview ticket")
 
     def _preview_jpeg_frames():
         """Generator body for the MJPEG stream. Starlette's
@@ -945,7 +970,7 @@ def start(
             # switched client-side) — nothing to clean up, just stop.
             return
 
-    @app.get("/api/preview_stream", dependencies=[Depends(_check_preview_token)])
+    @app.get("/api/preview_stream", dependencies=[Depends(_check_preview_ticket)])
     def get_preview_stream_route():
         from fastapi.responses import StreamingResponse
         return StreamingResponse(

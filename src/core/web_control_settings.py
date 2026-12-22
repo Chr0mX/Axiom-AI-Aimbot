@@ -835,7 +835,7 @@ def get_model_info(config, model_path: str) -> dict:
     """
     from .app_controller import resolve_model_path
 
-    resolved, reason = resolve_model_path(model_path)
+    resolved, reason = resolve_model_path(model_path, confine=True)   # the path comes from the request
     if resolved is None:
         return {"ok": False, "reason": reason}
 
@@ -853,10 +853,12 @@ def get_model_info(config, model_path: str) -> dict:
 
     try:
         info = inspect_model(inspect_path)
-    except BaseException as exc:
+    except Exception as exc:
         # Mirrors the GUI worker's own broad except — inspection failures
         # (corrupt file, unsupported opset, missing TRT bindings) are
-        # displayed as the info text itself, not treated as a request error.
+        # displayed as the info text itself, not treated as a request error. (Exception, not BaseException: a
+        # Ctrl+C or SystemExit must not be turned into text.)
+        logger.warning("[WebControl] inspecting %s failed: %s", inspect_path, exc, exc_info=True)
         return {"ok": True, "text": str(exc)[:120], "runtime": runtime}
 
     return {"ok": True, "text": compose_info_text(info, runtime), "runtime": runtime}
@@ -1339,6 +1341,16 @@ def export_full_config_content(name: str) -> dict:
     return _export_content(_full_config_manager(), name)
 
 
+def _recognised_setting_count(mgr, data: dict) -> int:
+    """How many of the file's values are settings this manager would actually apply."""
+    from core.config_manager import _filter_to_aim_preset_fields, _settings_from_file
+    flat = _settings_from_file(data)
+    if getattr(mgr, "aim_only", False):
+        flat = _filter_to_aim_preset_fields(flat)
+    from core.config import _FIELD_MAP
+    return sum(1 for key in flat if key in _FIELD_MAP or key == "humanization")
+
+
 def _import_content(mgr, content: str) -> dict:
     """Web equivalent of ConfigManager.import_config(path) — that method
     takes a HOST-side file path, which a browser's file picker can never
@@ -1346,6 +1358,10 @@ def _import_content(mgr, content: str) -> dict:
     a locally-picked file, never its path on the picking machine). This
     reimplements the same name-extraction/uniqueness/write logic directly
     against parsed JSON content instead of a path.
+
+    The content must hold at least one setting the manager would apply (an empty object, or any other JSON that is
+    not a preset/config, used to import "successfully" as a useless file), and the file is written atomically so
+    a failure never leaves a half-written preset in the list.
     """
     try:
         data = json.loads(content)
@@ -1353,6 +1369,9 @@ def _import_content(mgr, content: str) -> dict:
         return {"ok": False, "reason": "invalid_json"}
     if not isinstance(data, dict):
         return {"ok": False, "reason": "invalid_json"}
+    if _recognised_setting_count(mgr, data) == 0:
+        return {"ok": False, "reason": "no_settings",
+                "detail": "This file contains no settings Axiom can use (is it a preset or config exported from Axiom?)"}
 
     from core.config_manager import _sanitize_config_name
 
@@ -1370,8 +1389,9 @@ def _import_content(mgr, content: str) -> dict:
     data["name"] = name
     path = os.path.join(mgr.configs_dir, f"{name}.json")
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        from core.config import _atomic_write_text
+        os.makedirs(mgr.configs_dir, exist_ok=True)
+        _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
     except OSError:
         return {"ok": False, "reason": "write_failed"}
     return {"ok": True, "name": name}

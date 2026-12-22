@@ -131,10 +131,46 @@
   // One place for auth header, 401, non-OK status and network errors.
   // Resolves to parsed JSON; rejects with an Error whose message is already
   // user-presentable (and `.status` set for HTTP failures).
-  function api(method, path, body) {
+  // timedFetch() with a time limit, for the few places that keep their own response handling. A request with no
+  // answer within `ms` (default 20 s) is cancelled and rejects, like a network failure.
+  function timedFetch(path, opts, ms) {
+    opts = opts || {};
+    if (typeof AbortController !== "function" || opts.signal) return fetch(path, opts);
+    var ctl = new AbortController();
+    opts.signal = ctl.signal;
+    var timer = setTimeout(function () { ctl.abort(); }, ms || 20000);
+    return fetch(path, opts).then(function (res) { clearTimeout(timer); return res; },
+                                  function (err) { clearTimeout(timer); throw err; });
+  }
+
+  // A request that gets no answer within `timeoutMs` (default 20 s) is cancelled: without a limit a half-open
+  // connection left the caller waiting for ever (the status poll's "in flight" flag never cleared, so the page sat
+  // on a stale "connected").
+  function api(method, path, body, timeoutMs) {
     var opts = { method: method, headers: authHeaders() };
     if (body !== undefined) opts.body = JSON.stringify(body);
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = null;
+    if (ctl) {
+      opts.signal = ctl.signal;
+      timer = setTimeout(function () { ctl.abort(); }, timeoutMs || 20000);
+    }
+    var done = function () { if (timer) clearTimeout(timer); };
+    return apiRequest(path, opts).then(function (v) { done(); return v; }, function (e) {
+      done();
+      if (e && e.name === "AbortError") throw new Error("The Axiom host did not answer in time");   // cut off while reading the answer
+      if (e && e.name === "SyntaxError") throw new Error("The Axiom host sent an answer this page cannot read");
+      throw e;
+    });
+  }
+
+  function apiRequest(path, opts) {
     return fetch(path, opts).then(function (res) {
+      if (res.status === 429) {
+        var e429 = new Error("Too many failed attempts — wait a minute");
+        e429.status = 429;
+        throw e429;
+      }
       if (res.status === 401) {
         // With no token at all poll() owns the "enter token" badge; only a
         // token the server actually rejected is "bad".
@@ -152,9 +188,36 @@
         throw e;
       }
       return res.json();
-    }, function () {
-      throw new Error("Cannot reach the Axiom host");
+    }, function (err) {
+      throw new Error(err && err.name === "AbortError" ? "The Axiom host did not answer in time" : "Cannot reach the Axiom host");
     });
+  }
+
+  // Plain-language text for the machine-readable "reason" codes the server answers a refusal with.
+  var REASON_TEXT = {
+    outside_model_folder: "the model must be inside the Model folder",
+    no_model_path: "no model selected",
+    invalid_model_path: "that is not a .onnx file",
+    not_found: "not found on the Axiom PC",
+    invalid_backend: "unknown inference backend",
+    already_running: "already running",
+    not_running: "nothing is running",
+    start_failed: "it could not start",
+    queues_not_configured: "the AI queues are not set up yet (restart Axiom)",
+    no_settings: "the file has no Axiom settings in it",
+    invalid_json: "that is not valid JSON",
+    write_failed: "the Axiom PC could not write the file",
+    read_failed: "the file could not be read",
+    unknown_field: "unknown setting",
+    invalid_value: "that value is not allowed",
+    invalid_choice: "that choice is not available"
+  };
+
+  // The sentence for a refusal: the server's own "detail" first (a taken port, a missing driver...), then the code.
+  function failureText(data) {
+    if (data && data.detail) return String(data.detail);
+    var reason = data && data.reason ? String(data.reason) : "refused";
+    return REASON_TEXT[reason] || reason.replace(/_/g, " ");
   }
 
   // One call for an action route: toasts the reason when the request fails or is refused (no more silent
@@ -163,8 +226,7 @@
     return api(method, path, body)
       .then(function (data) {
         if (data && data.ok === false) {
-          // "detail" is the server's own sentence (a taken port, a missing driver...); the reason code is the fallback.
-          notify(label + ": " + (data.detail ? String(data.detail) : String(data.reason || "refused").replace(/_/g, " ")), true);
+          notify(label + ": " + failureText(data), true);
           return null;
         }
         if (okMessage) notify(okMessage);
@@ -371,7 +433,7 @@
   }
 
   function loadModelList() {
-    fetch("/api/models", { headers: authHeaders() })
+    timedFetch("/api/models", { headers: authHeaders() })
       .then(function (res) {
         if (res.status === 401) {
           setModelListHint("Unauthorized — check the Access Token, then Save.", true);
@@ -683,7 +745,7 @@
     // relative path directly against project_root, not project_root/Model
     // — same "Model/" prefix the Switch button already adds, needed here
     // too since modelSelect's options are bare basenames.
-    fetch("/api/model_info?model=" + encodeURIComponent("Model/" + name), { headers: authHeaders() })
+    timedFetch("/api/model_info?model=" + encodeURIComponent("Model/" + name), { headers: authHeaders() })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
         if (!data) { infoEl.textContent = "\u2014"; return; }
@@ -714,7 +776,7 @@
     }
     refreshModelInfo();
 
-    fetch("/api/model_notes?model=" + encodeURIComponent(name), { headers: authHeaders() })
+    timedFetch("/api/model_notes?model=" + encodeURIComponent(name), { headers: authHeaders() })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
         notesEl.value = data && data.text ? data.text : "";
@@ -1311,7 +1373,7 @@
       if (kpX._pairedRange) kpX._pairedRange.value = kpX.value;
       if (kpY._pairedRange) kpY._pairedRange.value = kpY.value;
     }
-    fetch("/api/settings/aim", {
+    timedFetch("/api/settings/aim", {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify(body),
@@ -1387,7 +1449,7 @@
   function ensureVkOptionsLoaded() {
     if (vkOptionsLoaded) return;
     vkOptionsLoaded = true;
-    fetch("/api/vk_options", { headers: authHeaders() })
+    timedFetch("/api/vk_options", { headers: authHeaders() })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
         if (!data || !data.options) return;
@@ -1536,6 +1598,24 @@
   // Setting/clearing img.src (rather than just hiding the element with CSS)
   // is what actually opens/closes the underlying connection — a hidden
   // <img> with a live src would keep pulling frames in the background.
+  // An <img src> cannot send the X-Axiom-Token header, and the token must not sit in a URL (history, proxy logs,
+  // referrers): ask for a short-lived single-use ticket with a normal authenticated request and open the stream
+  // with only that. Every (re)connect needs a fresh ticket.
+  function openPreviewStream(img, stateEl) {
+    api("POST", "/api/preview_ticket", {}).then(function (data) {
+      if (!img.dataset.streaming) return;           // hidden or left the tab while the ticket was on its way
+      if (!data || !data.ticket) throw new Error("no ticket");
+      img.src = "/api/preview_stream?ticket=" + encodeURIComponent(data.ticket) + "&t=" + Date.now();
+    }).catch(function (err) {
+      if (!img.dataset.streaming) return;
+      stateEl.textContent = "Preview unavailable: " + (err && err.message ? err.message : "no ticket") + " — retrying…";
+      clearTimeout(img._retryTimer);
+      img._retryTimer = setTimeout(function () {
+        if (img.dataset.streaming) openPreviewStream(img, stateEl);
+      }, 3000);
+    });
+  }
+
   function updatePreviewStream() {
     var group = document.getElementById("cap-preview-group");
     var groupTitle = document.getElementById("cap-preview-group-title");
@@ -1560,9 +1640,7 @@
         stateEl.textContent = "Preview interrupted — retrying…";
         clearTimeout(img._retryTimer);
         img._retryTimer = setTimeout(function () {
-          if (img.dataset.streaming) {
-            img.src = "/api/preview_stream?preview_token=" + encodeURIComponent(getToken()) + "&t=" + Date.now();
-          }
+          if (img.dataset.streaming) openPreviewStream(img, stateEl);
         }, 3000);
       });
     }
@@ -1570,7 +1648,7 @@
       if (!img.dataset.streaming) {
         img.dataset.streaming = "1";
         stateEl.textContent = "Waiting for the first frame from the capture source…";
-        img.src = "/api/preview_stream?preview_token=" + encodeURIComponent(getToken());
+        openPreviewStream(img, stateEl);
       }
     } else if (img.dataset.streaming) {
       clearTimeout(img._retryTimer);
@@ -1647,7 +1725,7 @@
       "&method=" + encodeURIComponent(method) +
       "&width=" + encodeURIComponent(width) +
       "&height=" + encodeURIComponent(height);
-    fetch(url, { headers: authHeaders() })
+    timedFetch(url, { headers: authHeaders() })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
         if (!data || data.ok === false) return;
@@ -1695,7 +1773,7 @@
   document.getElementById("cap-ndi-refresh-btn").addEventListener("click", function () {
     var btn = document.getElementById("cap-ndi-refresh-btn");
     btn.disabled = true;
-    fetch("/api/ndi_sources", { headers: authHeaders() })
+    timedFetch("/api/ndi_sources", { headers: authHeaders() })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
         if (!data || data.ok === false) return;
@@ -1733,7 +1811,7 @@
     loadModelLibrary(true);
     if (!gameProfilesLoaded) {
       gameProfilesLoaded = true;
-      fetch("/api/game_profiles", { headers: authHeaders() })
+      timedFetch("/api/game_profiles", { headers: authHeaders() })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           if (!data) return;
@@ -1753,7 +1831,7 @@
     }
     if (!hudModelsLoaded) {
       hudModelsLoaded = true;
-      fetch("/api/hud_models", { headers: authHeaders() })
+      timedFetch("/api/hud_models", { headers: authHeaders() })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           if (!data || !data.models) return;
@@ -2121,9 +2199,29 @@
     var reasonEl = document.getElementById(cfg.reasonId);
     var cardList = enhanceConfigList(selectEl, cfg.noun, document.getElementById(cfg.loadBtnId));
 
+    // The server answers "ok": false with a reason for a refusal and an HTTP error for a broken request; say which
+    // (with the action and the name) both in the line under the buttons and as a toast, instead of "failed to X".
+    function say(text, isError) {
+      reasonEl.textContent = text;
+      if (isError) notify(text, true);
+    }
+
+    function call(method, path, body, failure) {
+      return api(method, path, body).then(function (data) {
+        if (data && data.ok === false) {
+          say(failure + (data.detail || data.reason ? ": " + failureText(data) : " (it may no longer exist)"), true);
+          return null;
+        }
+        return data || {};
+      }).catch(function (err) {
+        say(failure + ": " + (err && err.message ? err.message : "request failed"), true);
+        return null;
+      });
+    }
+
     function refreshList() {
-      fetch(cfg.apiBase, { headers: authHeaders() })
-        .then(function (res) { return res.ok ? res.json() : null; })
+      if (!getToken()) return;                           // nothing to ask yet: the status badge already says "enter token"
+      api("GET", cfg.apiBase)
         .then(function (data) {
           if (!data || !data.presets) return;
           var current = selectEl.value;
@@ -2140,7 +2238,10 @@
           cardList.render();
           if (cfg.onListRefreshed) cfg.onListRefreshed(data.presets);
         })
-        .catch(function () {});
+        .catch(function (err) {
+          if (err && err.status === 401) return;         // the badge says "bad token"; one toast per list at every page load is noise
+          say("Could not list the " + cfg.noun + "s: " + (err && err.message ? err.message : "request failed"), true);
+        });
     }
 
     document.getElementById(cfg.refreshBtnId).addEventListener("click", refreshList);
@@ -2153,37 +2254,20 @@
       var wanted = name.trim().toLowerCase();
       var exists = Array.prototype.some.call(selectEl.options, function (o) { return o.value.trim().toLowerCase() === wanted; });
       if (exists && !window.confirm('A ' + cfg.noun + ' named "' + name.trim() + '" already exists. Overwrite it with the current live settings?')) return;
-      fetch(cfg.apiBase + "/save", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ name: name }),
-      })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) {
-          if (!data || data.ok === false) {
-            reasonEl.textContent = (data && data.reason) || "failed to create";
-          } else {
-            reasonEl.textContent = "created \"" + name + "\"";
-            refreshList();
-          }
-        })
-        .catch(function () { reasonEl.textContent = "request failed"; });
+      call("POST", cfg.apiBase + "/save", { name: name }, "Could not create \"" + name + "\"").then(function (data) {
+        if (!data) return;
+        say("created \"" + name + "\"");
+        refreshList();
+      });
     });
 
     document.getElementById(cfg.saveBtnId).addEventListener("click", function () {
       var name = selectEl.value;
       if (!name) { reasonEl.textContent = "select a " + cfg.noun + " first"; return; }
       if (!window.confirm('Overwrite "' + name + '" with the current live settings?')) return;
-      fetch(cfg.apiBase + "/save", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ name: name }),
-      })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) {
-          reasonEl.textContent = (data && data.ok) ? "saved \"" + name + "\"" : ((data && data.reason) || "failed to save");
-        })
-        .catch(function () { reasonEl.textContent = "request failed"; });
+      call("POST", cfg.apiBase + "/save", { name: name }, "Could not save \"" + name + "\"").then(function (data) {
+        if (data) say("saved \"" + name + "\"");
+      });
     });
 
     document.getElementById(cfg.loadBtnId).addEventListener("click", function () {
@@ -2193,8 +2277,8 @@
       // ConfigManager.preview_config_changes()) so the operator sees what
       // would actually change before it's applied, instead of silently
       // overwriting the live config.
-      fetch(cfg.apiBase + "/preview?name=" + encodeURIComponent(name), { headers: authHeaders() })
-        .then(function (res) { return res.ok ? res.json() : null; })
+      api("GET", cfg.apiBase + "/preview?name=" + encodeURIComponent(name))
+        .catch(function () { return null; })              // a failed preview falls through to the load, whose own error says why
         .then(function (data) {
           var changes = data && data.changes;
           var proceed = true;
@@ -2205,26 +2289,15 @@
           // (null) both fall through to loading directly, same as the Qt
           // page's own fallback behavior.
           if (!proceed) return;
-          fetch(cfg.apiBase + "/load", {
-            method: "POST",
-            headers: authHeaders(),
-            body: JSON.stringify({ name: name }),
-          })
-            .then(function (res) { return res.ok ? res.json() : null; })
-            .then(function (loadData) {
-              if (loadData && loadData.ok) {
-                reasonEl.textContent = "loaded \"" + name + "\"";
-                // The just-loaded preset/config can touch fields on any
-                // tab — resync every generic-schema tab so the whole
-                // client reflects the new live config, not just Configs.
-                resyncAllTabs();
-              } else {
-                reasonEl.textContent = (loadData && loadData.reason) || "failed to load";
-              }
-            })
-            .catch(function () { reasonEl.textContent = "request failed"; });
-        })
-        .catch(function () { reasonEl.textContent = "request failed"; });
+          return call("POST", cfg.apiBase + "/load", { name: name }, "Could not load \"" + name + "\"").then(function (loadData) {
+            if (!loadData) return;
+            say("loaded \"" + name + "\"");
+            // The just-loaded preset/config can touch fields on any
+            // tab — resync every generic-schema tab so the whole
+            // client reflects the new live config, not just Configs.
+            resyncAllTabs();
+          });
+        });
     });
 
     document.getElementById(cfg.renameBtnId).addEventListener("click", function () {
@@ -2232,42 +2305,23 @@
       if (!oldName) { reasonEl.textContent = "select a " + cfg.noun + " first"; return; }
       var newName = window.prompt("Rename \"" + oldName + "\" to:", oldName);
       if (!newName || newName === oldName) return;
-      fetch(cfg.apiBase + "/rename", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ old_name: oldName, new_name: newName }),
-      })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) {
-          if (data && data.ok) {
-            reasonEl.textContent = "renamed to \"" + newName + "\"";
-            refreshList();
-          } else {
-            reasonEl.textContent = (data && data.reason) || "failed to rename";
-          }
-        })
-        .catch(function () { reasonEl.textContent = "request failed"; });
+      call("POST", cfg.apiBase + "/rename", { old_name: oldName, new_name: newName },
+           "Could not rename \"" + oldName + "\" to \"" + newName + "\"").then(function (data) {
+        if (!data) return;
+        say("renamed to \"" + newName + "\"");
+        refreshList();
+      });
     });
 
     document.getElementById(cfg.deleteBtnId).addEventListener("click", function () {
       var name = selectEl.value;
       if (!name) { reasonEl.textContent = "select a " + cfg.noun + " first"; return; }
       if (!window.confirm('Delete "' + name + '"? This cannot be undone.')) return;
-      fetch(cfg.apiBase + "/delete", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ name: name }),
-      })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) {
-          if (data && data.ok) {
-            reasonEl.textContent = "deleted \"" + name + "\"";
-            refreshList();
-          } else {
-            reasonEl.textContent = (data && data.reason) || "failed to delete";
-          }
-        })
-        .catch(function () { reasonEl.textContent = "request failed"; });
+      call("POST", cfg.apiBase + "/delete", { name: name }, "Could not delete \"" + name + "\"").then(function (data) {
+        if (!data) return;
+        say("deleted \"" + name + "\"");
+        refreshList();
+      });
     });
 
     // Export downloads the raw JSON via a Blob + temporary <a download>
@@ -2276,25 +2330,19 @@
     document.getElementById(cfg.exportBtnId).addEventListener("click", function () {
       var name = selectEl.value;
       if (!name) { reasonEl.textContent = "select a " + cfg.noun + " first"; return; }
-      fetch(cfg.apiBase + "/export?name=" + encodeURIComponent(name), { headers: authHeaders() })
-        .then(function (res) { return res.ok ? res.json() : null; })
-        .then(function (data) {
-          if (!data || data.ok === false) {
-            reasonEl.textContent = (data && data.reason) || "failed to export";
-            return;
-          }
-          var blob = new Blob([data.content], { type: "application/json" });
-          var url = URL.createObjectURL(blob);
-          var a = document.createElement("a");
-          a.href = url;
-          a.download = name + ".json";
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-          reasonEl.textContent = "exported \"" + name + "\"";
-        })
-        .catch(function () { reasonEl.textContent = "request failed"; });
+      call("GET", cfg.apiBase + "/export?name=" + encodeURIComponent(name), undefined, "Could not export \"" + name + "\"").then(function (data) {
+        if (!data) return;
+        var blob = new Blob([data.content], { type: "application/json" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = name + ".json";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        say("exported \"" + name + "\"");
+      });
     });
 
     // Import reads the chosen file's content client-side (FileReader) and
@@ -2310,29 +2358,18 @@
       importFileEl.value = ""; // allow re-selecting the same file later
       if (!file) return;
       if (file.size > IMPORT_MAX_BYTES) {
-        reasonEl.textContent = "file is larger than " + (IMPORT_MAX_BYTES / 1048576) + " MB";
-        notify("That file is too large to be a " + cfg.noun + " (limit " + (IMPORT_MAX_BYTES / 1048576) + " MB)", true);
+        say("That file is too large to be a " + cfg.noun + " (limit " + (IMPORT_MAX_BYTES / 1048576) + " MB)", true);
         return;
       }
       var reader = new FileReader();
       reader.onload = function () {
-        fetch(cfg.apiBase + "/import", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ content: reader.result }),
-        })
-          .then(function (res) { return res.ok ? res.json() : null; })
-          .then(function (data) {
-            if (data && data.ok) {
-              reasonEl.textContent = "imported as \"" + data.name + "\"";
-              refreshList();
-            } else {
-              reasonEl.textContent = (data && data.reason) || "failed to import";
-            }
-          })
-          .catch(function () { reasonEl.textContent = "request failed"; });
+        call("POST", cfg.apiBase + "/import", { content: reader.result }, "Could not import \"" + file.name + "\"").then(function (data) {
+          if (!data) return;
+          say("imported as \"" + data.name + "\"");
+          refreshList();
+        });
       };
-      reader.onerror = function () { reasonEl.textContent = "failed to read file"; };
+      reader.onerror = function () { say("Could not read \"" + file.name + "\"", true); };
       reader.readAsText(file);
     });
 
@@ -2448,7 +2485,7 @@
   }
 
   function fetchPresetSlotAssignments() {
-    fetch("/api/preset_slots", { headers: authHeaders() })
+    timedFetch("/api/preset_slots", { headers: authHeaders() })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (data) {
         if (!data || !data.slots) return;
@@ -2468,7 +2505,7 @@
   presetSlotSelects.forEach(function (sel, i) {
     sel.addEventListener("change", function () {
       var name = sel.value;
-      fetch("/api/preset_slots", {
+      timedFetch("/api/preset_slots", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ index: i, name: name }),
@@ -2503,7 +2540,7 @@
       var name = presetSlotSelects[i].value;
       if (!name) return;
       btn.disabled = true;
-      fetch("/api/configs/load", {
+      timedFetch("/api/configs/load", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ name: name }),
@@ -2930,12 +2967,17 @@
     tokenInput.classList.remove("attn");
 
     pollInFlight = true;
-    fetch("/api/status", { headers: authHeaders() })
+    timedFetch("/api/status", { headers: authHeaders() }, 8000)
       .then(function (res) {
         if (res.status === 401) {
           authState = "bad";
           pollFailures = 0;
           setStatusBadge(false, "bad token", "The server rejected the access token");
+          return null;
+        }
+        if (res.status === 429) {
+          pollFailures++;
+          setStatusBadge(false, "too many attempts", "The Axiom host is rate-limiting this browser after too many wrong tokens — retrying shortly");
           return null;
         }
         if (!res.ok) {
@@ -2985,21 +3027,10 @@
   alwaysAimToggle.addEventListener("change", function () {
     if (suppressToggleEcho) return;
     var enabled = alwaysAimToggle.checked;
-    fetch("/api/control/always_aim", {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ enabled: enabled }),
-    })
-      .then(function (res) {
-        if (!res.ok) {
-          // Rejected (bad token, server error) — revert the optimistic UI
-          // flip rather than show a control that silently didn't take.
-          alwaysAimToggle.checked = !enabled;
-        }
-      })
-      .catch(function () {
-        alwaysAimToggle.checked = !enabled;
-      });
+    actionCall("Always Aim", "POST", "/api/control/always_aim", { enabled: enabled }).then(function (data) {
+      // Refused or unreachable (the reason was toasted): show the truth again, not a switch that did not take.
+      if (!data) alwaysAimToggle.checked = !enabled;
+    });
   });
 
   makcuToggle.addEventListener("change", function () {
@@ -3008,34 +3039,12 @@
     var path = connecting ? "/api/control/makcu_connect" : "/api/control/makcu_disconnect";
 
     makcuToggle.disabled = true;
-    fetch(path, { method: "POST", headers: authHeaders() })
-      .then(function (res) {
-        if (!res.ok) {
-          // Bad token / server error — not a normal "connect failed", so
-          // there's no JSON body worth reading.
-          makcuToggle.checked = !connecting;
-          return;
-        }
-        return res.json();
-      })
-      .then(function (data) {
-        // Unlike always_aim (which can't fail), a MAKCU connect attempt
-        // can come back 200 with {"ok": false, "reason": ...} — a bad/
-        // unset COM port or a failed handshake, not a request error — so
-        // the toggle has to be reverted based on the body, not just
-        // res.ok.
-        if (data && data.ok === false) {
-          makcuToggle.checked = false;
-          // Say why (a physical port the MAKCU Toolkit holds in Forwarding mode, no port found, ...).
-          if (connecting && data.detail) notify(String(data.detail), true);
-        }
-      })
-      .catch(function () {
-        makcuToggle.checked = !connecting;
-      })
-      .then(function () {
-        makcuToggle.disabled = false;
-      });
+    // Unlike always_aim, a MAKCU connect can come back 200 with {"ok": false, ...} (no port, a port the Toolkit holds,
+    // a failed handshake): actionCall toasts the server's own sentence for that, and the switch goes back.
+    actionCall(connecting ? "MAKCU connect" : "MAKCU disconnect", "POST", path).then(function (data) {
+      if (!data) makcuToggle.checked = !connecting;
+      makcuToggle.disabled = false;
+    });
   });
 
   if (vigemNetToggle) {
@@ -3044,16 +3053,10 @@
       var connecting = vigemNetToggle.checked;
       var path = connecting ? "/api/control/vigem_network_connect" : "/api/control/vigem_network_disconnect";
       vigemNetToggle.disabled = true;
-      fetch(path, { method: "POST", headers: authHeaders() })
-        .then(function (res) {
-          if (!res.ok) { vigemNetToggle.checked = !connecting; return; }
-          return res.json();
-        })
-        .then(function (data) {
-          if (data && data.ok === false) vigemNetToggle.checked = false;
-        })
-        .catch(function () { vigemNetToggle.checked = !connecting; })
-        .then(function () { vigemNetToggle.disabled = false; });
+      actionCall(connecting ? "ViGEm network connect" : "ViGEm network disconnect", "POST", path).then(function (data) {
+        if (!data) vigemNetToggle.checked = !connecting;
+        vigemNetToggle.disabled = false;
+      });
     });
   }
 
@@ -3061,25 +3064,17 @@
     aiStartBtn.disabled = true;
     aiStopBtn.disabled = true;
     aiControlReason.textContent = "";
-    fetch(path, { method: "POST", headers: authHeaders() })
-      .then(function (res) {
-        if (!res.ok) {
-          aiControlReason.textContent = "request failed";
-          return null;
-        }
-        return res.json();
-      })
+    // Neither route has anything to optimistically flip (there's no checkbox here): on success the next status poll
+    // is the source of truth for s-running; on failure the reason is shown inline (and toasted) in plain words.
+    api("POST", path)
       .then(function (data) {
-        // Neither route has anything to optimistically flip (there's no
-        // checkbox here) — on success, the next status poll is the sole
-        // source of truth for s-running; on failure, show the reason
-        // inline instead.
         if (data && data.ok === false) {
-          aiControlReason.textContent = data.reason || "failed";
+          aiControlReason.textContent = failureText(data);
+          notify((path.indexOf("ai_start") >= 0 ? "Start AI: " : "Stop AI: ") + failureText(data), true);
         }
       })
-      .catch(function () {
-        aiControlReason.textContent = "request failed";
+      .catch(function (err) {
+        aiControlReason.textContent = err && err.message ? err.message : "request failed";
       })
       .then(function () {
         aiStartBtn.disabled = false;
@@ -3158,7 +3153,7 @@
       return;
     }
     modelSwitchReason.textContent = "restarting Axiom…";
-    fetch("/api/control/model_restart", {
+    timedFetch("/api/control/model_restart", {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
@@ -3213,7 +3208,7 @@
     modelSwitchPending = true;
     modelSwitchBtn.disabled = true;
     modelSwitchReason.textContent = "";
-    fetch("/api/control/model", {
+    timedFetch("/api/control/model", {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({
@@ -3387,7 +3382,7 @@
     // Bail out (keep native selects) unless the matching stylesheet is the
     // one that loaded — see the --axiom-css sentinel in styles.css.
     var cssVer = getComputedStyle(document.documentElement).getPropertyValue("--axiom-css").trim();
-    if (cssVer !== "60") return;
+    if (cssVer !== "62") return;
     var proto = HTMLSelectElement.prototype;
     var valueDesc = Object.getOwnPropertyDescriptor(proto, "value");
     var indexDesc = Object.getOwnPropertyDescriptor(proto, "selectedIndex");

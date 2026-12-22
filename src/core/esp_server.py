@@ -42,6 +42,8 @@ from .anchor_prediction import anchor_active
 from . import remote_recorder
 from .box_style import aim_marker_thickness, detect_range_thickness, fov_thickness, tracer_thickness
 from .port_probe import describe_port_conflict, port_in_use
+from . import origin_policy
+from .logging_config import log_throttled
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,17 @@ _broadcast_thread: Optional[threading.Thread] = None
 # broadcaster and stop() all share one registry.
 _clients: Dict[socket.socket, "_ClientSender"] = {}
 _clients_lock = threading.Lock()
+
+# Connection limits. The handshake used to run inline in the accept loop with a 5 s timeout per read: one idle
+# connection delayed a real viewer by 5 s (measured), and a client trickling a byte every few seconds could hold the
+# loop for minutes. Each connection now gets its own short-lived thread with a hard 3 s deadline, and one address may
+# hold only a few connections.
+_HANDSHAKE_DEADLINE_S = 3.0
+_MAX_PENDING_HANDSHAKES = 16
+_MAX_CONN_PER_IP = 8
+_ip_open: Dict[str, int] = {}              # connections (handshaking or live) per client address
+_conn_ip: Dict[socket.socket, str] = {}
+_pending_handshakes = 0
 
 # Per-client send deadline for the shared broadcast thread. Generous relative
 # to a broadcast tick (typically 16 ms at 60 Hz) so an ordinary scheduling
@@ -444,11 +457,24 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _origin_ok(self) -> bool:
+        """The recorder endpoints are unauthenticated: only pages served by this server may call them."""
+        allowed, why = origin_policy.check(self.headers.get("Origin"), self.headers.get("Host"),
+                                           own=_own_names(), extra=origin_policy.extra_allowed_hosts())
+        if not allowed:
+            log_throttled(logger, f"rec-origin:{self.headers.get('Origin')}", logging.WARNING,
+                          "[WebESP] refused a recorder request from %s: %s", self.client_address[0], why,
+                          interval_s=60.0)
+            self._send_json(403, {"ok": False, "reason": "origin_not_allowed"})
+        return allowed
+
     def do_POST(self):
         """Only the Mouse Profile recorder posts here (``core/remote_recorder.py``); nothing else is writable."""
         path = urlparse(self.path).path
         if not path.startswith("/api/rec/"):
             self._send_json(404, {"ok": False, "reason": "not_found"})
+            return
+        if not self._origin_ok():
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -469,6 +495,8 @@ class _Handler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path.startswith("/api/rec/"):
+            if not self._origin_ok():
+                return
             status, payload = remote_recorder.handle_http("GET", path, b"", self.client_address[0])
             self._send_json(status, payload)
             return
@@ -538,25 +566,54 @@ def _ws_encode_text(payload: str) -> bytes:
     return bytes(header) + data
 
 
-def _ws_handshake(conn: socket.socket) -> bool:
-    """Read the client upgrade request and send 101. Returns success."""
-    conn.settimeout(5.0)
+def _read_request_head(conn: socket.socket, deadline_s: float) -> Optional[str]:
+    """Read up to the blank line that ends an HTTP request head, within ``deadline_s`` seconds in total."""
+    deadline = time.monotonic() + deadline_s
     request = b""
     while b"\r\n\r\n" not in request:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        conn.settimeout(max(0.05, left))
         chunk = conn.recv(1024)
         if not chunk:
-            return False
+            return None
         request += chunk
         if len(request) > 8192:
-            return False
-    text = request.decode("latin-1", errors="ignore")
+            return None
+    return request.decode("latin-1", errors="ignore")
+
+
+def _ws_handshake(conn: socket.socket, peer: str = "", deadline_s: float = _HANDSHAKE_DEADLINE_S) -> bool:
+    """Read the client upgrade request and send 101. Returns success.
+
+    The whole exchange has a hard deadline, and a browser page that was not served by this server (a different
+    Origin, or a host name that is not a local one) is answered 403 - see core/origin_policy.py.
+    """
+    try:
+        text = _read_request_head(conn, deadline_s)
+    except OSError:                                    # includes socket.timeout: the client was too slow, or went away
+        return False
+    if text is None:
+        return False
     lines = text.split("\r\n")
-    key = ""
+    headers = {}
     for line in lines[1:]:
-        if line.lower().startswith("sec-websocket-key:"):
-            key = line.split(":", 1)[1].strip()
-            break
+        if ":" in line:
+            name, _, value = line.partition(":")
+            headers.setdefault(name.strip().lower(), value.strip())
+    key = headers.get("sec-websocket-key", "")
     if not key:
+        return False
+    allowed, why = origin_policy.check(headers.get("origin"), headers.get("host"),
+                                       own=_own_names(), extra=origin_policy.extra_allowed_hosts())
+    if not allowed:
+        log_throttled(logger, f"ws-origin:{headers.get('origin')}:{headers.get('host')}", logging.WARNING,
+                      "[WebESP] refused a WebSocket connection from %s: %s", peer or "?", why, interval_s=60.0)
+        try:
+            conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        except Exception:
+            pass
         return False
     accept = base64.b64encode(hashlib.sha1((key + _WS_GUID).encode()).digest()).decode()
     resp = (
@@ -580,8 +637,66 @@ def _ws_handshake(conn: socket.socket) -> bool:
     return True
 
 
+_own_names_cache: Optional[tuple] = None
+
+
+def _own_names() -> tuple:
+    global _own_names_cache
+    if _own_names_cache is None:
+        _own_names_cache = origin_policy.own_names()
+    return _own_names_cache
+
+
+def _admit(conn: socket.socket, ip: str) -> bool:
+    """Count a new connection against the limits; False = refuse it (too many pending / too many from one address)."""
+    global _pending_handshakes
+    with _clients_lock:
+        if _pending_handshakes >= _MAX_PENDING_HANDSHAKES or _ip_open.get(ip, 0) >= _MAX_CONN_PER_IP:
+            return False
+        _ip_open[ip] = _ip_open.get(ip, 0) + 1
+        _conn_ip[conn] = ip
+        _pending_handshakes += 1
+        return True
+
+
+def _release(conn: socket.socket) -> None:
+    with _clients_lock:
+        ip = _conn_ip.pop(conn, None)
+        if ip is not None:
+            left = _ip_open.get(ip, 1) - 1
+            if left <= 0:
+                _ip_open.pop(ip, None)
+            else:
+                _ip_open[ip] = left
+
+
+def _serve_connection(conn: socket.socket, ip: str) -> None:
+    """One accepted connection: the handshake (on this thread, with a deadline), then hand it to a sender."""
+    global _pending_handshakes
+    ok = False
+    try:
+        ok = _ws_handshake(conn, peer=ip)
+    except Exception:
+        ok = False
+    finally:
+        with _clients_lock:
+            _pending_handshakes = max(0, _pending_handshakes - 1)
+    if ok and not _stop.is_set():
+        sender = _ClientSender(conn, _drop_client)
+        with _clients_lock:
+            _clients[conn] = sender
+            total = len(_clients)
+        logger.info("[WebESP] client connected (%d total)", total)
+        return
+    try:
+        conn.close()
+    except Exception:
+        pass
+    _release(conn)
+
+
 def _accept_loop(port: int):
-    global _ws_listener, _actual_ws_port, _ws_error
+    global _ws_listener, _actual_ws_port, _ws_error, _pending_handshakes
     for attempt in range(10):
         try:
             if port_in_use(port + attempt):
@@ -629,19 +744,25 @@ def _accept_loop(port: int):
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except Exception:
             pass
-        try:
-            if _ws_handshake(conn):
-                sender = _ClientSender(conn, _drop_client)
-                with _clients_lock:
-                    _clients[conn] = sender
-                logger.info("[WebESP] client connected (%d total)", len(_clients))
-            else:
-                conn.close()
-        except Exception:
+        ip = str(_addr[0]) if _addr else ""
+        if not _admit(conn, ip):
+            log_throttled(logger, f"ws-limit:{ip}", logging.WARNING,
+                          "[WebESP] too many connections from %s; refusing another", ip or "?", interval_s=30.0)
             try:
                 conn.close()
             except Exception:
                 pass
+            continue
+        try:
+            threading.Thread(target=_serve_connection, args=(conn, ip), name="webesp-handshake", daemon=True).start()
+        except Exception:
+            with _clients_lock:
+                _pending_handshakes = max(0, _pending_handshakes - 1)
+            try:
+                conn.close()
+            except Exception:
+                pass
+            _release(conn)
 
 
 # ---------------------------------------------------------------------------
@@ -743,6 +864,7 @@ def _drop_client(conn: socket.socket) -> None:
         conn.close()
     except Exception:
         pass
+    _release(conn)
 
 
 def _broadcast_due(now: float, last_sent: float, seq, last_seq, min_interval: float) -> bool:
@@ -944,6 +1066,8 @@ def stop():
             except Exception:
                 pass
         _clients.clear()
+        _ip_open.clear()
+        _conn_ip.clear()
     for thread in (_http_thread, _ws_accept_thread, _broadcast_thread):
         if thread is not None:
             thread.join(timeout=2.0)

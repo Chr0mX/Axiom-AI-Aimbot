@@ -192,7 +192,18 @@ def resume_ai_inference(config: "Config") -> None:
     _inference_controller.resume()
 
 
-def resolve_model_path(model_path: str) -> tuple[str | None, str | None]:
+def inside_folder(path: str, folder: str) -> bool:
+    """True when ``path`` lies inside ``folder``. Purely lexical (no filesystem access): a network path such as
+    ``\\\\host\\share\\m.onnx`` is judged without Windows contacting that host."""
+    try:
+        a = os.path.normcase(os.path.normpath(os.path.abspath(path)))
+        b = os.path.normcase(os.path.normpath(os.path.abspath(folder)))
+        return os.path.commonpath([a, b]) == b
+    except ValueError:                             # another drive
+        return False
+
+
+def resolve_model_path(model_path: str, confine: bool = False) -> tuple[str | None, str | None]:
     """Validate + resolve a model path exactly like start_ai_threads()'s own
     pre-flight checks: must end in .onnx, must exist once resolved relative
     to project_root.
@@ -202,10 +213,15 @@ def resolve_model_path(model_path: str) -> tuple[str | None, str | None]:
     faking. Shared by start_ai_threads() and request_model_change() so both
     callers apply the identical validation.
 
+    ``confine=True`` (used for every path that comes from a web request) accepts only files inside ``<Axiom>/Model``.
+    Without it a token holder could point the model loader, the TensorRT builder or the model inspector at any
+    ONNX file on the machine, or at a network path (Windows would then send the PC's credentials to that host).
+    The check runs before the file is touched.
+
     Returns:
         (absolute_path, None) on success, or (None, reason) on failure,
         where reason is one of "no_model_path" / "invalid_model_path" /
-        "not_found".
+        "outside_model_folder" / "not_found".
     """
     if not model_path:
         return None, "no_model_path"
@@ -218,6 +234,8 @@ def resolve_model_path(model_path: str) -> tuple[str | None, str | None]:
     # result mixes separators on Windows and never string-compares equal to
     # the same path built any other way.
     resolved = os.path.normpath(resolved)
+    if confine and not inside_folder(resolved, os.path.join(project_root, "Model")):
+        return None, "outside_model_folder"
     if not os.path.exists(resolved):
         return None, "not_found"
     return resolved, None
@@ -632,7 +650,7 @@ def request_model_change(
     explains why the TensorRT build in particular must never run inline
     (a synchronous 1-5 minute call that would freeze this whole request).
     """
-    resolved_path, reason = resolve_model_path(model_path)
+    resolved_path, reason = resolve_model_path(model_path, confine=True)
     if resolved_path is None:
         return {"ok": False, "reason": reason}
 
@@ -822,7 +840,7 @@ def confirm_model_change_with_restart(
     the backend-choice check would give — a confirmed restart is never a
     license to restart into a broken configuration.
     """
-    resolved_path, reason = resolve_model_path(model_path)
+    resolved_path, reason = resolve_model_path(model_path, confine=True)
     if resolved_path is None:
         return {"ok": False, "reason": reason}
 
@@ -914,7 +932,9 @@ def start_conversion(config: "Config", model_path: str, fp16: bool = True, works
         if _convert_state["running"]:
             return {"ok": False, "reason": "already_running"}
 
-    resolved_path, reason = resolve_model_path(model_path)
+    # A path that arrived in a web request must be inside Model/; the Convert page's Browse button (source "local")
+    # may pick any ONNX file, as before.
+    resolved_path, reason = resolve_model_path(model_path, confine=(source != "local"))
     if resolved_path is None:
         return {"ok": False, "reason": reason}
 

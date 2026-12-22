@@ -96,10 +96,11 @@ def _install_fake_fastapi_stack(monkeypatch):
     fastapi_mod.Header = lambda default=None, **kwargs: default
 
     class _HTTPException(Exception):
-        def __init__(self, status_code=500, detail=""):
+        def __init__(self, status_code=500, detail="", headers=None):
             super().__init__(detail)
             self.status_code = status_code
             self.detail = detail
+            self.headers = headers
 
     fastapi_mod.HTTPException = _HTTPException
     fastapi_mod.Request = type("Request", (), {})
@@ -169,6 +170,12 @@ def started_server(monkeypatch):
         yield wcserver, app
     finally:
         wcserver.stop()
+
+
+class _Req:
+    """What a dependency reads from the request: the client's address."""
+    def __init__(self, host="192.168.1.50"):
+        self.client = types.SimpleNamespace(host=host)
 
 
 def _routes_by_path(app):
@@ -715,10 +722,10 @@ class TestLatencyProbeIsCheap:
         _wcserver, app = started_server
         (dep,) = app.route_deps[("GET", "/api/speedtest/ping")]
         assert inspect.iscoroutinefunction(dep)
-        asyncio.run(dep("test-token"))                      # ok: no exception
+        asyncio.run(dep(_Req("192.168.1.9"), "test-token"))            # ok: no exception
         for bad in ("", "nope"):
             with pytest.raises(Exception) as exc:
-                asyncio.run(dep(bad))
+                asyncio.run(dep(_Req("192.168.1.9"), bad))
             assert getattr(exc.value, "status_code", None) == 401
 
     def test_other_routes_keep_the_sync_dependency(self, started_server):
@@ -756,3 +763,91 @@ class TestUdpStatsInStatus:
         import core.web_control_server as wcserver
         cfg = self._cfg(udp_stats_t=time.perf_counter() - 10.0)
         assert wcserver._build_status(cfg)["udp_stats"] == {"active": False}
+
+
+class TestAuthDamping:
+    """Wrong tokens from one address are answered 429 after a while; others (and loopback) are unaffected."""
+
+    def _dep(self, app):
+        (dep,) = app.route_deps[("GET", "/api/status")]
+        return dep
+
+    def test_thirty_wrong_tokens_in_a_minute_block_that_client(self, started_server):
+        _wcserver, app = started_server
+        dep = self._dep(app)
+        for _ in range(30):
+            with pytest.raises(Exception) as exc:
+                dep(_Req("10.0.0.9"), "wrong")
+            assert exc.value.status_code == 401
+        with pytest.raises(Exception) as blocked:
+            dep(_Req("10.0.0.9"), "test-token")                 # even the right token waits: that is the point
+        assert blocked.value.status_code == 429 and int(blocked.value.headers["Retry-After"]) >= 1
+        dep(_Req("10.0.0.10"), "test-token")                    # another client is fine
+
+    def test_a_correct_token_clears_the_count(self, started_server):
+        _wcserver, app = started_server
+        dep = self._dep(app)
+        for _ in range(20):
+            with pytest.raises(Exception):
+                dep(_Req("10.0.0.9"), "wrong")
+        dep(_Req("10.0.0.9"), "test-token")
+        for _ in range(20):
+            with pytest.raises(Exception) as exc:
+                dep(_Req("10.0.0.9"), "wrong")
+            assert exc.value.status_code == 401                 # not 429: the count started over
+
+    def test_loopback_is_never_blocked(self, started_server):
+        _wcserver, app = started_server
+        dep = self._dep(app)
+        for _ in range(100):
+            with pytest.raises(Exception) as exc:
+                dep(_Req("127.0.0.1"), "wrong")
+            assert exc.value.status_code == 401
+
+
+class TestPreviewTicket:
+    def test_a_ticket_opens_the_stream_once_and_the_token_does_not(self, started_server):
+        _wcserver, app = started_server
+        issue = _route_by_method_and_path(app, "POST", "/api/preview_ticket")
+        (token_dep,) = app.route_deps[("POST", "/api/preview_ticket")]
+        token_dep(_Req(), "test-token")                         # issuing needs the real token
+        with pytest.raises(Exception) as exc:
+            token_dep(_Req(), "")
+        assert exc.value.status_code == 401
+        result = issue()
+        assert result["ok"] is True and result["expires_in"] == 30 and len(result["ticket"]) >= 20
+
+        (stream_dep,) = app.route_deps[("GET", "/api/preview_stream")]
+        stream_dep(_Req(), result["ticket"])                    # works once
+        with pytest.raises(Exception) as again:
+            stream_dep(_Req(), result["ticket"])
+        assert again.value.status_code == 401
+        with pytest.raises(Exception) as raw:
+            stream_dep(_Req(), "test-token")                    # the access token itself is no longer accepted
+        assert raw.value.status_code == 401
+
+    def test_bad_tickets_count_towards_the_throttle(self, started_server):
+        _wcserver, app = started_server
+        (stream_dep,) = app.route_deps[("GET", "/api/preview_stream")]
+        for _ in range(30):
+            with pytest.raises(Exception):
+                stream_dep(_Req("10.0.0.5"), "guess")
+        with pytest.raises(Exception) as blocked:
+            stream_dep(_Req("10.0.0.5"), "guess")
+        assert blocked.value.status_code == 429
+
+
+def test_a_generated_token_is_never_written_to_the_log(monkeypatch, caplog):
+    import importlib
+    import logging
+    _install_fake_fastapi_stack(monkeypatch)
+    import core.web_control_server as wcserver
+    importlib.reload(wcserver)
+    config = types.SimpleNamespace(web_control_token="", web_control_port=0, model_path="", inference_backend="auto")
+    with caplog.at_level(logging.DEBUG):
+        assert wcserver.start(config) is True
+    try:
+        assert config.web_control_token and len(config.web_control_token) >= 20
+        assert all(config.web_control_token not in record.getMessage() for record in caplog.records)
+    finally:
+        wcserver.stop()

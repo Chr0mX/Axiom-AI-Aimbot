@@ -8,7 +8,10 @@ Covers:
 
 import json
 import socket
+import threading
 import time
+
+import pytest
 
 
 from core import esp_server
@@ -806,3 +809,201 @@ class TestUvcFixedCropUsesRealFrame:
     def test_crop_larger_than_frame_falls_back_to_the_crop(self):
         s = self._snap(uvc_actual_width=500, uvc_actual_height=500)
         assert s["boxes"][0][0] == 100
+
+
+# ---------------------------------------------------------------------------
+# Who may connect, and how long a connection may take
+# ---------------------------------------------------------------------------
+
+def _upgrade_request(origin=None, host="192.168.1.5:8765"):
+    lines = ["GET / HTTP/1.1", f"Host: {host}", "Upgrade: websocket", "Connection: Upgrade",
+             "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version: 13"]
+    if origin is not None:
+        lines.append(f"Origin: {origin}")
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+def _handshake_result(request_bytes, **kwargs):
+    a, b = socket.socketpair()
+    try:
+        b.sendall(request_bytes)
+        ok = esp_server._ws_handshake(a, **kwargs)
+        b.settimeout(0.5)
+        try:
+            reply = b.recv(4096)
+        except OSError:
+            reply = b""
+        return ok, reply
+    finally:
+        a.close()
+        b.close()
+
+
+class TestHandshakeOrigin:
+    def test_a_page_served_by_this_server_connects(self):
+        ok, reply = _handshake_result(_upgrade_request(origin="http://192.168.1.5:8080"))
+        assert ok is True and reply.startswith(b"HTTP/1.1 101")
+
+    def test_a_client_that_is_not_a_browser_page_connects(self):
+        ok, reply = _handshake_result(_upgrade_request(origin=None))
+        assert ok is True and reply.startswith(b"HTTP/1.1 101")
+
+    def test_another_website_is_refused_with_403(self):
+        ok, reply = _handshake_result(_upgrade_request(origin="http://evil.example"))
+        assert ok is False and reply.startswith(b"HTTP/1.1 403")
+
+    def test_a_sandboxed_page_is_refused(self):
+        ok, reply = _handshake_result(_upgrade_request(origin="null"))
+        assert ok is False and reply.startswith(b"HTTP/1.1 403")
+
+    def test_dns_rebinding_is_refused(self):
+        ok, reply = _handshake_result(_upgrade_request(origin="http://evil.example:8080", host="evil.example:8765"))
+        assert ok is False and reply.startswith(b"HTTP/1.1 403")
+
+    def test_the_machines_own_name_works(self, monkeypatch):
+        monkeypatch.setattr(esp_server, "_own_names_cache", ("corp-pc.example.com",))
+        ok, _ = _handshake_result(_upgrade_request(origin="http://corp-pc.example.com:8080", host="corp-pc.example.com:8765"))
+        assert ok is True
+
+
+class TestHandshakeDeadline:
+    def test_a_silent_connection_is_dropped_at_the_deadline_not_after_five_seconds(self):
+        a, b = socket.socketpair()
+        try:
+            t0 = time.monotonic()
+            assert esp_server._ws_handshake(a, deadline_s=0.3) is False
+            assert time.monotonic() - t0 < 1.0
+        finally:
+            a.close(); b.close()
+
+    def test_a_trickling_client_cannot_stretch_the_deadline(self):
+        a, b = socket.socketpair()
+        stop = threading.Event()
+
+        def trickle():
+            while not stop.is_set():
+                try:
+                    b.sendall(b"G")
+                except OSError:
+                    return
+                time.sleep(0.1)
+        th = threading.Thread(target=trickle, daemon=True)
+        th.start()
+        try:
+            t0 = time.monotonic()
+            assert esp_server._ws_handshake(a, deadline_s=0.5) is False
+            assert time.monotonic() - t0 < 1.5
+        finally:
+            stop.set(); a.close(); b.close(); th.join(timeout=1)
+
+
+class TestConnectionLimits:
+    @pytest.fixture(autouse=True)
+    def _clean(self):
+        esp_server._ip_open.clear(); esp_server._conn_ip.clear(); esp_server._pending_handshakes = 0
+        yield
+        esp_server._ip_open.clear(); esp_server._conn_ip.clear(); esp_server._pending_handshakes = 0
+
+    def test_one_address_is_capped(self):
+        socks = [object() for _ in range(esp_server._MAX_CONN_PER_IP + 3)]
+        admitted = [esp_server._admit(s, "10.0.0.8") for s in socks]
+        # _MAX_PENDING_HANDSHAKES (16) is larger than the per-address cap (8): the cap that bites is the address one
+        assert admitted.count(True) == esp_server._MAX_CONN_PER_IP
+        assert esp_server._admit(object(), "10.0.0.9") is True        # another address is unaffected
+
+    def test_releasing_frees_a_slot(self):
+        socks = [object() for _ in range(esp_server._MAX_CONN_PER_IP)]
+        for s in socks:
+            assert esp_server._admit(s, "10.0.0.8")
+        assert esp_server._admit(object(), "10.0.0.8") is False
+        esp_server._release(socks[0])
+        assert esp_server._admit(object(), "10.0.0.8") is True
+
+    def test_too_many_handshakes_at_once_are_refused(self):
+        for i in range(esp_server._MAX_PENDING_HANDSHAKES):
+            assert esp_server._admit(object(), f"10.0.1.{i}")
+        assert esp_server._admit(object(), "10.0.2.1") is False
+
+
+class TestAnIdleConnectionDoesNotBlockARealViewer:
+    """Measured before the fix: one idle TCP connection delayed the next real viewer by 5.0 s."""
+
+    def test_idle_connection_then_real_viewer(self):
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = _free_tcp_port()
+        assert esp_server.start(cfg) is True
+        idle = socket.create_connection(("127.0.0.1", esp_server._actual_ws_port), timeout=2)
+        try:
+            time.sleep(0.1)
+            viewer = socket.create_connection(("127.0.0.1", esp_server._actual_ws_port), timeout=3)
+            try:
+                viewer.sendall(_upgrade_request(origin="http://127.0.0.1:8080", host=f"127.0.0.1:{esp_server._actual_ws_port}"))
+                t0 = time.monotonic()
+                reply = viewer.recv(4096)
+                assert reply.startswith(b"HTTP/1.1 101")
+                assert time.monotonic() - t0 < 1.0
+            finally:
+                viewer.close()
+        finally:
+            idle.close()
+            esp_server.stop()
+
+    def test_a_flood_from_one_address_is_cut_off(self):
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = _free_tcp_port()
+        assert esp_server.start(cfg) is True
+        socks = []
+        try:
+            for _ in range(esp_server._MAX_CONN_PER_IP + 6):
+                socks.append(socket.create_connection(("127.0.0.1", esp_server._actual_ws_port), timeout=2))
+            time.sleep(0.3)
+            closed = 0
+            for s in socks:
+                s.settimeout(0.05)
+                try:
+                    if s.recv(1) == b"":
+                        closed += 1
+                except OSError:
+                    pass
+            assert closed >= 6                                  # the surplus connections were closed by the server
+        finally:
+            for s in socks:
+                s.close()
+            esp_server.stop()
+
+
+class TestRecorderEndpointsCheckTheOrigin:
+    def _server(self):
+        cfg = _FakeConfig()
+        cfg.web_esp_http_port = _free_tcp_port()
+        cfg.web_esp_ws_port = _free_tcp_port()
+        assert esp_server.start(cfg) is True
+        return cfg.web_esp_http_port
+
+    def _request(self, port, method, path, headers):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request(method, path, body=b"{}" if method == "POST" else None, headers=headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, data
+
+    def test_cross_site_requests_are_refused_same_origin_ones_are_not(self):
+        port = self._server()
+        try:
+            status, _ = self._request(port, "GET", "/api/rec/state", {"Origin": "http://evil.example"})
+            assert status == 403
+            status, _ = self._request(port, "POST", "/api/rec/join", {"Origin": "http://evil.example",
+                                                                      "Content-Type": "application/json"})
+            assert status == 403
+            status, _ = self._request(port, "GET", "/api/rec/state", {})              # same-origin GET: no Origin
+            assert status != 403
+            status, _ = self._request(port, "GET", "/api/rec/state", {"Origin": f"http://127.0.0.1:{port}"})
+            assert status != 403
+            status, _ = self._request(port, "GET", "/api/rec/state", {"Host": "evil.example"})   # rebinding
+            assert status == 403
+        finally:
+            esp_server.stop()

@@ -227,13 +227,21 @@
 
   // ── WebSocket ──────────────────────────────────────────────────
   let ws = null;
+  // Reconnect with a growing pause (1 s -> 10 s, a little jitter): a fixed 1 s retry hammered a host that was off,
+  // or one that refused this page, once a second for as long as the tab stayed open.
+  let reconnectDelay = 1000;
   function connect() {
     const url = `ws://${location.hostname}:${WS_PORT}/`;
     ws = new WebSocket(url);
-    ws.onopen  = () => { connected = true; badgeKey = null; };
+    ws.onopen  = () => { connected = true; badgeKey = null; reconnectDelay = 1000; };
     // Dropping `state` on close matters: render() draws whatever `state` holds, so without this the last boxes,
     // FOV and HUD stayed on screen for as long as the badge said "disconnected".
-    ws.onclose = () => { connected = false; state = null; pendingRaw = null; setStatus(false); setTimeout(connect, 1000); };
+    ws.onclose = () => {
+      connected = false; state = null; pendingRaw = null; setStatus(false);
+      const wait = reconnectDelay + Math.floor(Math.random() * 250);
+      reconnectDelay = Math.min(10000, Math.round(reconnectDelay * 1.6));
+      setTimeout(connect, wait);
+    };
     ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onmessage = (ev) => {
       pendingRaw = ev.data;      // keep only the newest; decoded in render()
